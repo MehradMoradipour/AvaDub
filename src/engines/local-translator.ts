@@ -1,7 +1,11 @@
 import { pipeline } from '@huggingface/transformers';
 import { normalizePersianText } from '../shared/persian';
 import type { ProgressCallback, TranslatorEngine } from '../shared/providers';
-import { NLLB_LANG_CODES } from '../shared/tiers';
+import {
+  findModelOption,
+  NLLB_LANG_CODES,
+  resolveEffectiveDevice,
+} from '../shared/tiers';
 import type { HardwareTierId, LanguageCode } from '../shared/types';
 import {
   configureTransformersEnv,
@@ -9,7 +13,6 @@ import {
 } from './local-asr';
 
 const NLLB_DEFAULT_MODEL = 'Xenova/nllb-200-distilled-600M';
-const OLLAMA_ENDPOINT = 'http://127.0.0.1:11434';
 
 interface ChromeTranslatorSession {
   translate(input: string): Promise<string>;
@@ -31,6 +34,13 @@ type MtPipelineFn = (
   text: string,
   options?: Record<string, unknown>
 ) => Promise<Array<{ translation_text?: string }> | { translation_text?: string }>;
+
+type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
+
+type LlmPipelineFn = (
+  messages: ChatMessage[],
+  options?: Record<string, unknown>
+) => Promise<Array<{ generated_text?: ChatMessage[] | string }>>;
 
 function getChromeTranslatorApi(): ChromeTranslatorApi | null {
   const g = globalThis as unknown as { Translator?: ChromeTranslatorApi };
@@ -55,82 +65,33 @@ export async function checkChromeTranslatorSupport(
 }
 
 export class LocalTranslator implements TranslatorEngine {
-  readonly id = 'local-nllb-ollama-chrome-translator';
+  readonly id = 'local-browser-mt-and-webgpu-llm';
   readonly isLocal = true;
 
   private nllbPipeline: MtPipelineFn | null = null;
+  private llmPipeline: LlmPipelineFn | null = null;
   private loadedKey: string | null = null;
   private chromeSessions = new Map<string, ChromeTranslatorSession>();
-  private preferChrome = false;
-  private ollamaModel: string | null = null;
+  private activeMode: 'nllb' | 'llm' | 'chrome' = 'nllb';
   private targetModelId = NLLB_DEFAULT_MODEL;
+  private hasWebGPU = false;
 
   async init(
     modelId: string,
     _tier: HardwareTierId,
-    _hasWebGPU: boolean,
+    hasWebGPU: boolean,
     onProgress?: ProgressCallback
   ): Promise<void> {
     configureTransformersEnv();
-    this.preferChrome = modelId === 'chrome-built-in-translator';
-    this.ollamaModel = modelId.startsWith('ollama:') ? modelId.slice('ollama:'.length) : null;
-    this.targetModelId =
-      modelId &&
-      modelId !== 'chrome-built-in-translator' &&
-      !modelId.startsWith('ollama:')
-        ? modelId
-        : NLLB_DEFAULT_MODEL;
+    this.hasWebGPU = hasWebGPU;
 
-    // 1. Local Ollama native LLM (100% local on user's machine, far better Persian than NLLB)
-    if (this.ollamaModel) {
-      onProgress?.({
-        stage: 'mt',
-        modelId,
-        status: 'downloading',
-        progress: 30,
-      });
-      try {
-        const res = await fetch(`${OLLAMA_ENDPOINT}/api/tags`);
-        if (!res.ok) {
-          throw new Error(`Ollama returned HTTP ${res.status}`);
-        }
-        const data = (await res.json()) as { models?: Array<{ name: string }> };
-        const installed = (data.models ?? []).map((m) => m.name);
-        const matched = installed.find(
-          (name) => name === this.ollamaModel || name.startsWith(`${this.ollamaModel}:`)
-        );
-        if (!matched) {
-          throw new Error(
-            `Ollama is running, but "${this.ollamaModel}" is not installed. Run: ollama pull ${this.ollamaModel}`
-          );
-        }
-        onProgress?.({
-          stage: 'mt',
-          modelId,
-          status: 'ready',
-          progress: 100,
-        });
-        return;
-      } catch (err) {
-        const msg =
-          err instanceof Error
-            ? err.message
-            : 'Cannot connect to local Ollama at http://127.0.0.1:11434 (ensure OLLAMA_ORIGINS=* is set)';
-        onProgress?.({
-          stage: 'mt',
-          modelId,
-          status: 'error',
-          progress: 0,
-          error: msg,
-        });
-        throw new Error(`Local Ollama (${this.ollamaModel}): ${msg}`);
-      }
-    }
+    const opt = findModelOption(modelId);
+    const kind = opt?.mtKind ?? 'nllb';
 
-    // 2. Chrome Built-in Translator API
-    if (this.preferChrome) {
+    if (kind === 'chrome') {
       const supported = await checkChromeTranslatorSupport('en', 'fa');
       if (supported) {
+        this.activeMode = 'chrome';
         onProgress?.({
           stage: 'mt',
           modelId: 'chrome-built-in-translator',
@@ -139,33 +100,95 @@ export class LocalTranslator implements TranslatorEngine {
         });
         return;
       }
+      // Graceful fallback to NLLB when browser doesn't ship built-in Translator API
+      this.activeMode = 'nllb';
+      this.targetModelId = NLLB_DEFAULT_MODEL;
+      await this.ensureNllb(onProgress);
+      return;
     }
 
-    // 3. In-browser local NLLB-200
+    if (kind === 'llm') {
+      this.activeMode = 'llm';
+      this.targetModelId = modelId;
+      await this.ensureWebGpuLlm(modelId, opt?.dtype ?? 'q4f16', onProgress);
+      return;
+    }
+
+    this.activeMode = 'nllb';
+    this.targetModelId = modelId || NLLB_DEFAULT_MODEL;
     await this.ensureNllb(onProgress);
+  }
+
+  private async ensureWebGpuLlm(
+    modelId: string,
+    preferredDtype: string,
+    onProgress?: ProgressCallback
+  ): Promise<void> {
+    const device = resolveEffectiveDevice('webgpu', this.hasWebGPU);
+    const dtype = device === 'webgpu' ? preferredDtype : 'q4';
+    const cacheKey = `llm:${modelId}:${device}:${dtype}`;
+
+    if (this.llmPipeline && this.loadedKey === cacheKey) {
+      onProgress?.({ stage: 'mt', modelId, status: 'ready', progress: 100 });
+      return;
+    }
+
+    onProgress?.({ stage: 'mt', modelId, status: 'downloading', progress: 0 });
+    const tracker = createAggregateProgressTracker('mt', modelId, onProgress);
+
+    const loadLlm = async (targetDevice: 'webgpu' | 'wasm', targetDtype: string) => {
+      return (pipeline as unknown as (
+        task: string,
+        model: string,
+        opts: Record<string, unknown>
+      ) => Promise<LlmPipelineFn>)('text-generation', modelId, {
+        device: targetDevice,
+        dtype: targetDtype,
+        progress_callback: tracker,
+      });
+    };
+
+    try {
+      this.llmPipeline = await loadLlm(device, dtype);
+      this.nllbPipeline = null;
+      this.loadedKey = cacheKey;
+    } catch (firstErr) {
+      try {
+        // Fallback to q4 if q4f16 shader/file isn't available on this GPU
+        this.llmPipeline = await loadLlm(device, 'q4');
+        this.nllbPipeline = null;
+        this.loadedKey = `llm:${modelId}:${device}:q4`;
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : firstErr instanceof Error
+              ? firstErr.message
+              : String(err);
+        onProgress?.({
+          stage: 'mt',
+          modelId,
+          status: 'error',
+          progress: 0,
+          error: msg,
+        });
+        throw new Error(`WebGPU LLM (${modelId}): ${msg}`);
+      }
+    }
+
+    onProgress?.({ stage: 'mt', modelId, status: 'ready', progress: 100 });
   }
 
   private async ensureNllb(onProgress?: ProgressCallback): Promise<void> {
     const modelId = this.targetModelId;
-    const cacheKey = `${modelId}:wasm:q8`;
+    const cacheKey = `nllb:${modelId}:wasm:q8`;
 
     if (this.nllbPipeline && this.loadedKey === cacheKey) {
-      onProgress?.({
-        stage: 'mt',
-        modelId,
-        status: 'ready',
-        progress: 100,
-      });
+      onProgress?.({ stage: 'mt', modelId, status: 'ready', progress: 100 });
       return;
     }
 
-    onProgress?.({
-      stage: 'mt',
-      modelId,
-      status: 'downloading',
-      progress: 0,
-    });
-
+    onProgress?.({ stage: 'mt', modelId, status: 'downloading', progress: 0 });
     const tracker = createAggregateProgressTracker('mt', modelId, onProgress);
 
     try {
@@ -178,6 +201,7 @@ export class LocalTranslator implements TranslatorEngine {
         dtype: 'q8',
         progress_callback: tracker,
       });
+      this.llmPipeline = null;
       this.loadedKey = cacheKey;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -191,12 +215,7 @@ export class LocalTranslator implements TranslatorEngine {
       throw new Error(`Translator (${modelId}): ${msg}`);
     }
 
-    onProgress?.({
-      stage: 'mt',
-      modelId,
-      status: 'ready',
-      progress: 100,
-    });
+    onProgress?.({ stage: 'mt', modelId, status: 'ready', progress: 100 });
   }
 
   async translate(
@@ -210,34 +229,45 @@ export class LocalTranslator implements TranslatorEngine {
       return targetLang === 'fa' ? normalizePersianText(trimmed) : trimmed;
     }
 
-    // 1. Local Ollama translation (natural spoken Persian!)
-    if (this.ollamaModel) {
-      const targetName = targetLang === 'fa' ? 'natural spoken Persian (Farsi)' : 'natural English';
-      const prompt =
+    // 1. In-browser WebGPU LLM (Gemma 3 / Qwen 2.5 — far more natural spoken Persian!)
+    if (this.activeMode === 'llm' && this.llmPipeline) {
+      const systemPrompt =
         targetLang === 'fa'
-          ? `Translate the following spoken subtitle into natural, fluent, conversational Persian (Farsi) for voice dubbing. Output ONLY the Persian translation with zero explanation or quotes:\n${trimmed}`
-          : `Translate the following text into ${targetName}. Output ONLY the translation:\n${trimmed}`;
+          ? 'You are a professional subtitle and dubbing translator. Translate the user text into natural, fluent, conversational Persian (Farsi). Output ONLY the Persian translation without quotes, notes, or explanations.'
+          : 'You are a professional subtitle translator. Translate the user text into natural, concise English. Output ONLY the English translation.';
 
-      const res = await fetch(`${OLLAMA_ENDPOINT}/api/generate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: this.ollamaModel,
-          prompt,
-          stream: false,
-          options: { temperature: 0.2, num_predict: 120 },
-        }),
-      });
-      if (!res.ok) {
-        throw new Error(`Ollama generate failed (${res.status})`);
+      const out = await this.llmPipeline(
+        [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: trimmed },
+        ],
+        {
+          max_new_tokens: 120,
+          do_sample: false,
+          repetition_penalty: 1.15,
+        }
+      );
+
+      const generated = out[0]?.generated_text;
+      let reply = '';
+      if (Array.isArray(generated)) {
+        const last = generated[generated.length - 1];
+        reply = typeof last?.content === 'string' ? last.content : '';
+      } else if (typeof generated === 'string') {
+        reply = generated;
       }
-      const data = (await res.json()) as { response?: string };
-      const out = (data.response ?? '').replace(/^["«']+|["»']+$/g, '').trim();
-      return targetLang === 'fa' ? normalizePersianText(out) : out;
+
+      const cleaned = reply
+        .replace(/<think>[\s\S]*?<\/think>/gi, '')
+        .replace(/^["«']+|["»']+$/g, '')
+        .split('\n')[0]
+        .trim();
+
+      return targetLang === 'fa' ? normalizePersianText(cleaned) : cleaned;
     }
 
-    // 2. Chrome Built-in Translator
-    if (this.preferChrome) {
+    // 2. Chrome Built-in Translator API
+    if (this.activeMode === 'chrome') {
       const api = getChromeTranslatorApi();
       if (api) {
         const pairKey = `${sourceLang}->${targetLang}`;
@@ -261,12 +291,12 @@ export class LocalTranslator implements TranslatorEngine {
             return targetLang === 'fa' ? normalizePersianText(out) : out.trim();
           }
         } catch {
-          // Fall back cleanly to local NLLB-200
+          // Fall back cleanly to NLLB
         }
       }
     }
 
-    // 3. In-browser NLLB-200 with repetition guards to prevent infinite looping
+    // 3. In-browser NLLB-200 with repetition guards
     if (!this.nllbPipeline) {
       await this.ensureNllb();
     }
@@ -292,7 +322,7 @@ export class LocalTranslator implements TranslatorEngine {
     }
     this.chromeSessions.clear();
     this.nllbPipeline = null;
+    this.llmPipeline = null;
     this.loadedKey = null;
-    this.ollamaModel = null;
   }
 }

@@ -1,65 +1,51 @@
 # AvaDub (آواداب)
 
-Free, open-source, **local-first** real-time audio translation & voice dubbing Chrome extension with scalable local AI models (from low-end laptops to high-end GPUs) and first-class **Persian (Farsi)** support.
+Free, open-source, **100% browser-native & local-first** real-time audio translation, Persian subtitles, and voice dubbing extension for Chrome and Brave.
 
-> 100% free & MIT-licensed. All runtime dependencies and WASM binaries live strictly inside this repository—no external CDN scripts, no mandatory accounts, and no audio sent to third-party servers in Local Mode.
-
----
-
-## Features (Milestone 1 — Local-First Engine)
-
-- **Real-time Tab Audio Dubbing & Subtitles:** Captures audio from any browser tab (YouTube, courses, streams, podcasts) via Chrome Manifest V3 `tabCapture` + persistent Offscreen Document + `AudioWorklet`.
-- **Scalable Local AI Model Tiers** (with automatic WebGPU / RAM / CPU hardware detection):
-  | Tier | Target Hardware | Speech-to-Text (ASR) | Translation (MT) | Voice (TTS) | Approx. Browser Cache |
-  | :--- | :--- | :--- | :--- | :--- | :--- |
-  | **Ultra-Light** | Older PC / CPU-only | `Whisper Tiny (q8)` | Chrome Translator / `NLLB-200 (q4)` | Browser OS Voice (0 MB) | ~180 MB |
-  | **Balanced (Default)** | Standard laptop | `Whisper Base` (WebGPU/WASM) | `NLLB-200 Distilled 600M (q8)` | **Piper Neural ONNX** (`fa_IR-amir-medium`) | ~650 MB |
-  | **High Quality** | GPU / Apple Silicon | `Whisper Small` (WebGPU) | `NLLB-200 Distilled 600M` (WebGPU) | **Piper Neural ONNX** | ~1.1 GB |
-  | **Max Quality** | High-end GPU PC | `Whisper Large v3 Turbo (q4)` | `NLLB-200 Distilled 600M (fp16)` | **Piper Neural ONNX** | ~1.8 GB |
-- **First-Class Persian (Farsi) Support:**
-  - Bilingual menu UI: **Persian (`FA`, RTL)** and **English (`EN`, LTR)**.
-  - Persian Unicode & ZWNJ (`نیم‌فاصله`) normalization for natural pronunciation and crisp RTL subtitles.
-  - Floating, draggable Shadow DOM bilingual subtitle overlay (immune to page CSS).
-  - Smooth **Audio Ducking**: lowers original video volume while dubbed Persian audio plays.
-- **Self-Contained & MV3-Safe:** ONNX Runtime WebGPU/WASM and Piper `espeak-ng` phonemizer WASM are bundled directly inside the extension build (`dist/wasm/`). Model weights download once on demand into browser local storage (Cache API / OPFS).
+> Zero external apps required. All runtime dependencies and WASM binaries live strictly inside this repository—no external CDN scripts, no mandatory accounts, and no audio sent to third-party servers in Local Mode.
 
 ---
 
-## Roadmap (Milestone 2 — BYOK Cloud & Two-Way Mode)
+## Features
 
-Pluggable provider interfaces (`ASREngine`, `TranslatorEngine`, `TTSEngine`, `LiveStreamEngine`) are already in `src/shared/providers.ts` for:
-- **Google Gemini Live Translate API** (ultra-low-latency speech-to-speech)
-- **ElevenLabs Streaming TTS** (studio-grade Persian & multilingual voices)
-- **OpenAI Realtime / Compatible APIs**
-- **Two-way Microphone + Tab Mode** for live meetings
+- **3 Local Output Modes:** **Persian Subtitles Only** (fastest), **Dub + Subtitles**, or **Audio Dub Only**—audio-first via Whisper across any video tab (YouTube, courses, streams, podcasts).
+- **Off-Thread AI Web Worker:** Heavy Whisper, WebGPU LLM / NLLB, and Piper ONNX inference runs inside a dedicated Web Worker (`ai-worker.js`) so tab audio stays smooth without stuttering or freezing.
+- **Full Scalable Browser-Native Model Ladder** (from low-end CPU laptops to high-end WebGPU PCs/Macs, plus individual model pickers):
+  | Preset | Speech-to-Text (ASR) | In-Browser Translator (MT) | Persian Voice (TTS) |
+  | :--- | :--- | :--- | :--- |
+  | **Light (CPU)** | `Whisper Tiny (q8)` | `NLLB-200 Distilled 600M (q8)` | Browser / OS Voice (0 MB) |
+  | **Balanced (Default)** | `Whisper Base` | **`Gemma 3 1B Instruct` (WebGPU `q4f16`)** | **Piper Mana Persian (`fa_IR-mana-medium`)** |
+  | **High (GPU / Apple Silicon)** | `Whisper Small` | **`Qwen 2.5 1.5B Instruct` (WebGPU `q4f16`)** | **Piper Mana / Ganji / Reza Ibrahim** |
+  | **Max (High-End GPU)** | `Whisper Large v3 Turbo` | **`Qwen 2.5 3B Instruct` (WebGPU `q4f16`)** | **Piper Mana / Ganji / Reza Ibrahim** |
+- **Auto-Pause & Smart Video Sync:** Automatically pauses `<video>` while local models load/warm up and resumes when ready, plus optional smart-sync pause during dubbed speech to prevent overlap.
+- **Transparent Model & Storage Manager:** Shows exact cached status, disk usage (MB), storage location (`Cache API: transformers-cache` & `OPFS: avadub-piper`), per-model delete, and clear-all.
+- **Bilingual UI (Persian RTL / English LTR)** + **Built-in Dev Logs & 1-Click GitHub Bug Reporter**.
 
 ---
 
-## Quick Start (Load in Chrome)
+## Quick Start (Load in Chrome or Brave)
 
 ### Option A: Download Pre-Built Zip from GitHub Actions / Releases
 1. Open the **Actions** tab (or **Releases**) on GitHub and download `avadub-chrome-*.zip`.
 2. Unzip it to a folder.
-3. Open `chrome://extensions` in Chrome, enable **Developer mode**, click **Load unpacked**, and select the unzipped folder.
+3. Open `chrome://extensions` or `brave://extensions`, enable **Developer mode**, click **Load unpacked**, and select the unzipped folder.
 
-### Option B: Build Locally (All Dependencies Inside Project Folder)
+### Option B: Build Locally
 ```bash
 npm ci
 npm test
 npm run build
 ```
-Then load the generated `dist/` folder via `chrome://extensions` → **Load unpacked**.
+Then load the generated `dist/` folder via **Load unpacked**.
 
 ---
 
-## CI / Automated Testing on GitHub
+## Public Roadmap
+- **Phase 1 (Current):** Local-first browser-native engine (scalable WebGPU/WASM ASR, WebGPU LLM & NLLB translators, Persian neural voices, auto-pause sync, diagnostics).
+- **Phase 2 (Next):** Optional BYOK Cloud APIs (**Google Gemini Live Translate**, **ElevenLabs Streaming TTS**, **OpenAI-compatible endpoints**) + two-way microphone mode for live calls.
+- **Phase 3 (Future / Optional):** Optional native companion server (Ollama / Faster-Whisper) for power users who want larger local models beyond browser memory limits.
 
-Every push and pull request runs `.github/workflows/ci-release.yml` automatically on GitHub:
-1. `npm ci` (clean install inside the project directory)
-2. `npm run typecheck` (`tsc --noEmit`)
-3. `npm test` (Vitest unit & DOM tests)
-4. `npm run package` (Vite build + MV3 bundle/CSP verification + `.zip` packaging)
-5. Uploads the ready-to-load extension `.zip` artifact (and creates a GitHub Release automatically on `v*` tags).
+See [CONTRIBUTING.md](./CONTRIBUTING.md) and [ARCHITECTURE.md](./ARCHITECTURE.md) to collaborate.
 
 ## License
 

@@ -1,9 +1,9 @@
 import type { HardwareCapabilities, HardwareTierId, LanguageCode } from './types';
 
 export type ComputeDevice = 'webgpu' | 'wasm';
-export type QuantizationDtype = 'fp32' | 'fp16' | 'q8' | 'q4';
+export type QuantizationDtype = 'fp32' | 'fp16' | 'q8' | 'q4' | 'q4f16';
 export type LocalTtsBackend = 'piper-onnx' | 'web-speech';
-export type LocalMtBackend = 'chrome-or-nllb' | 'nllb';
+export type LocalMtBackend = 'nllb' | 'webgpu-llm' | 'chrome-or-nllb';
 
 export interface SelectableModelOption {
   id: string;
@@ -14,6 +14,7 @@ export interface SelectableModelOption {
   sourceLabel: string;
   preferredDevice?: ComputeDevice;
   dtype?: QuantizationDtype;
+  mtKind?: 'nllb' | 'llm' | 'chrome';
   lang?: Exclude<LanguageCode, 'auto'> | 'multi';
 }
 
@@ -67,31 +68,50 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
 export const MT_MODEL_OPTIONS: SelectableModelOption[] = [
   {
     id: 'Xenova/nllb-200-distilled-600M',
-    nameEn: 'NLLB-200 Distilled 600M (In-Browser Local)',
-    nameFa: 'NLLB-200 600M (محلی داخل مرورگر)',
+    nameEn: 'NLLB-200 Distilled 600M (CPU / Any PC)',
+    nameFa: 'NLLB-200 600M (قابل اجرا روی هر سیستم / CPU)',
     approxMB: 860,
     store: 'cache-api',
     sourceLabel: 'Hugging Face (ONNX)',
     preferredDevice: 'wasm',
     dtype: 'q8',
+    mtKind: 'nllb',
     lang: 'multi',
   },
   {
-    id: 'ollama:gemma3:4b',
-    nameEn: 'Local Ollama — Gemma 3 4B (Best Persian, 0 MB browser)',
-    nameFa: 'Ollama محلی — Gemma 3 4B (بهترین فارسی، ۰ MB مرورگر)',
-    approxMB: 0,
-    store: 'built-in',
-    sourceLabel: 'Localhost Ollama (127.0.0.1:11434)',
+    id: 'onnx-community/gemma-3-1b-it-ONNX',
+    nameEn: 'Gemma 3 1B Instruct (WebGPU — Natural Persian)',
+    nameFa: 'Gemma 3 1B (شتاب WebGPU — فارسی روان)',
+    approxMB: 780,
+    store: 'cache-api',
+    sourceLabel: 'Hugging Face (WebGPU ONNX)',
+    preferredDevice: 'webgpu',
+    dtype: 'q4f16',
+    mtKind: 'llm',
     lang: 'multi',
   },
   {
-    id: 'ollama:qwen2.5:7b',
-    nameEn: 'Local Ollama — Qwen 2.5 7B (High-End Persian, 0 MB browser)',
-    nameFa: 'Ollama محلی — Qwen 2.5 7B (فارسی دقیق، ۰ MB مرورگر)',
-    approxMB: 0,
-    store: 'built-in',
-    sourceLabel: 'Localhost Ollama (127.0.0.1:11434)',
+    id: 'onnx-community/Qwen2.5-1.5B-Instruct',
+    nameEn: 'Qwen 2.5 1.5B Instruct (WebGPU — High Persian Quality)',
+    nameFa: 'Qwen 2.5 1.5B (شتاب WebGPU — فارسی باکیفیت)',
+    approxMB: 1120,
+    store: 'cache-api',
+    sourceLabel: 'Hugging Face (WebGPU ONNX)',
+    preferredDevice: 'webgpu',
+    dtype: 'q4f16',
+    mtKind: 'llm',
+    lang: 'multi',
+  },
+  {
+    id: 'onnx-community/Qwen2.5-3B-Instruct',
+    nameEn: 'Qwen 2.5 3B Instruct (WebGPU — Best In-Browser Persian)',
+    nameFa: 'Qwen 2.5 3B (شتاب WebGPU — بهترین فارسی داخل مرورگر)',
+    approxMB: 1950,
+    store: 'cache-api',
+    sourceLabel: 'Hugging Face (WebGPU ONNX)',
+    preferredDevice: 'webgpu',
+    dtype: 'q4f16',
+    mtKind: 'llm',
     lang: 'multi',
   },
   {
@@ -101,6 +121,7 @@ export const MT_MODEL_OPTIONS: SelectableModelOption[] = [
     approxMB: 0,
     store: 'built-in',
     sourceLabel: 'Browser Built-in',
+    mtKind: 'chrome',
     lang: 'multi',
   },
 ];
@@ -116,21 +137,57 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
     lang: 'multi',
   },
   {
-    id: 'fa_IR-amir-medium',
-    nameEn: 'Piper Persian — Amir (Neural)',
-    nameFa: 'صدای عصبی فارسی Piper — امیر',
+    id: 'fa_IR-mana-medium',
+    nameEn: 'Piper Persian — Mana (Mana-TTS, Recommended)',
+    nameFa: 'صدای عصبی فارسی مانا (Mana-TTS — پیشنهادی)',
     approxMB: 63,
     store: 'opfs',
-    sourceLabel: 'Hugging Face (Piper ONNX)',
+    sourceLabel: 'Hugging Face (Mana-Persian-Piper)',
+    lang: 'fa',
+  },
+  {
+    id: 'fa_IR-ganji-medium',
+    nameEn: 'Piper Persian — Ganji (Conversational)',
+    nameFa: 'صدای عصبی فارسی گنجی (محاوره‌ای)',
+    approxMB: 63,
+    store: 'opfs',
+    sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
+    lang: 'fa',
+  },
+  {
+    id: 'fa_IR-ganji_adabi-medium',
+    nameEn: 'Piper Persian — Ganji Adabi (Clear Formal)',
+    nameFa: 'صدای عصبی فارسی گنجی ادبی (رسمی و شمرده)',
+    approxMB: 63,
+    store: 'opfs',
+    sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
+    lang: 'fa',
+  },
+  {
+    id: 'fa_IR-reza_ibrahim-medium',
+    nameEn: 'Piper Persian — Reza Ibrahim',
+    nameFa: 'صدای عصبی فارسی رضا ابراهیم',
+    approxMB: 63,
+    store: 'opfs',
+    sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
+    lang: 'fa',
+  },
+  {
+    id: 'fa_IR-amir-medium',
+    nameEn: 'Piper Persian — Amir',
+    nameFa: 'صدای عصبی فارسی امیر',
+    approxMB: 63,
+    store: 'opfs',
+    sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
     lang: 'fa',
   },
   {
     id: 'fa_IR-gyro-medium',
-    nameEn: 'Piper Persian — Gyro (Neural)',
-    nameFa: 'صدای عصبی فارسی Piper — گیرو',
+    nameEn: 'Piper Persian — Gyro',
+    nameFa: 'صدای عصبی فارسی گیرو',
     approxMB: 63,
     store: 'opfs',
-    sourceLabel: 'Hugging Face (Piper ONNX)',
+    sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
     lang: 'fa',
   },
   {
@@ -139,7 +196,7 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
     nameFa: 'صدای عصبی انگلیسی Piper — زن',
     approxMB: 63,
     store: 'opfs',
-    sourceLabel: 'Hugging Face (Piper ONNX)',
+    sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
     lang: 'en',
   },
   {
@@ -148,7 +205,7 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
     nameFa: 'صدای عصبی انگلیسی Piper — Lessac',
     approxMB: 63,
     store: 'opfs',
-    sourceLabel: 'Hugging Face (Piper ONNX)',
+    sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
     lang: 'en',
   },
 ];
@@ -226,7 +283,7 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
   balanced: {
     id: 'balanced',
     order: 2,
-    approxDownloadMB: 1088,
+    approxDownloadMB: 1008,
     recommendedMinRamGB: 8,
     requiresWebGPU: false,
     asr: {
@@ -236,23 +293,23 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
       label: 'Whisper Base (WebGPU/WASM)',
     },
     mt: {
-      backend: 'nllb',
-      modelId: 'Xenova/nllb-200-distilled-600M',
-      preferredDevice: 'wasm',
-      dtype: 'q8',
-      label: 'NLLB-200 Distilled 600M (q8)',
+      backend: 'webgpu-llm',
+      modelId: 'onnx-community/gemma-3-1b-it-ONNX',
+      preferredDevice: 'webgpu',
+      dtype: 'q4f16',
+      label: 'Gemma 3 1B Instruct (WebGPU)',
     },
     tts: {
       backend: 'piper-onnx',
-      defaultPersianVoice: 'fa_IR-amir-medium',
+      defaultPersianVoice: 'fa_IR-mana-medium',
       defaultEnglishVoice: 'en_US-hfc_female-medium',
-      label: 'Piper Neural ONNX (Persian / English)',
+      label: 'Piper Mana Persian Neural Voice',
     },
   },
   'high-quality': {
     id: 'high-quality',
     order: 3,
-    approxDownloadMB: 1283,
+    approxDownloadMB: 1543,
     recommendedMinRamGB: 12,
     requiresWebGPU: true,
     asr: {
@@ -262,23 +319,23 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
       label: 'Whisper Small (WebGPU)',
     },
     mt: {
-      backend: 'nllb',
-      modelId: 'Xenova/nllb-200-distilled-600M',
-      preferredDevice: 'wasm',
-      dtype: 'q8',
-      label: 'NLLB-200 Distilled 600M (q8)',
+      backend: 'webgpu-llm',
+      modelId: 'onnx-community/Qwen2.5-1.5B-Instruct',
+      preferredDevice: 'webgpu',
+      dtype: 'q4f16',
+      label: 'Qwen 2.5 1.5B Instruct (WebGPU)',
     },
     tts: {
       backend: 'piper-onnx',
-      defaultPersianVoice: 'fa_IR-amir-medium',
+      defaultPersianVoice: 'fa_IR-mana-medium',
       defaultEnglishVoice: 'en_US-hfc_female-medium',
-      label: 'Piper Neural ONNX (Persian / English)',
+      label: 'Piper Mana Persian Neural Voice',
     },
   },
   'max-quality': {
     id: 'max-quality',
     order: 4,
-    approxDownloadMB: 1873,
+    approxDownloadMB: 2963,
     recommendedMinRamGB: 16,
     requiresWebGPU: true,
     asr: {
@@ -288,17 +345,17 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
       label: 'Whisper Large v3 Turbo (WebGPU q4)',
     },
     mt: {
-      backend: 'nllb',
-      modelId: 'Xenova/nllb-200-distilled-600M',
-      preferredDevice: 'wasm',
-      dtype: 'q8',
-      label: 'NLLB-200 Distilled 600M (q8)',
+      backend: 'webgpu-llm',
+      modelId: 'onnx-community/Qwen2.5-3B-Instruct',
+      preferredDevice: 'webgpu',
+      dtype: 'q4f16',
+      label: 'Qwen 2.5 3B Instruct (WebGPU)',
     },
     tts: {
       backend: 'piper-onnx',
-      defaultPersianVoice: 'fa_IR-amir-medium',
+      defaultPersianVoice: 'fa_IR-mana-medium',
       defaultEnglishVoice: 'en_US-hfc_female-medium',
-      label: 'Piper Neural ONNX (Persian / English)',
+      label: 'Piper Mana Persian Neural Voice',
     },
   },
 };

@@ -8,18 +8,24 @@ import type {
 import type { LanguageCode } from '../shared/types';
 import { PIPER_OPFS_DIR } from './model-cache';
 
-const HF_PIPER_BASE =
-  'https://huggingface.co/diffusionstudio/piper-voices/resolve/main';
+const HF_RHASSPY_PIPER_BASE =
+  'https://huggingface.co/rhasspy/piper-voices/resolve/main';
+const HF_MANA_PIPER_BASE =
+  'https://huggingface.co/MahtaFetrat/Mana-Persian-Piper/resolve/main';
 
-export const PIPER_VOICE_PATHS: Record<string, string> = {
-  'fa_IR-amir-medium': 'fa/fa_IR/amir/medium/fa_IR-amir-medium.onnx',
-  'fa_IR-gyro-medium': 'fa/fa_IR/gyro/medium/fa_IR-gyro-medium.onnx',
-  'en_US-hfc_female-medium': 'en/en_US/hfc_female/medium/en_US-hfc_female-medium.onnx',
-  'en_US-lessac-medium': 'en/en_US/lessac/medium/en_US-lessac-medium.onnx',
+export const PIPER_VOICE_URLS: Record<string, string> = {
+  'fa_IR-mana-medium': `${HF_MANA_PIPER_BASE}/fa_IR-mana-medium.onnx`,
+  'fa_IR-ganji-medium': `${HF_RHASSPY_PIPER_BASE}/fa/fa_IR/ganji/medium/fa_IR-ganji-medium.onnx`,
+  'fa_IR-ganji_adabi-medium': `${HF_RHASSPY_PIPER_BASE}/fa/fa_IR/ganji_adabi/medium/fa_IR-ganji_adabi-medium.onnx`,
+  'fa_IR-reza_ibrahim-medium': `${HF_RHASSPY_PIPER_BASE}/fa/fa_IR/reza_ibrahim/medium/fa_IR-reza_ibrahim-medium.onnx`,
+  'fa_IR-amir-medium': `${HF_RHASSPY_PIPER_BASE}/fa/fa_IR/amir/medium/fa_IR-amir-medium.onnx`,
+  'fa_IR-gyro-medium': `${HF_RHASSPY_PIPER_BASE}/fa/fa_IR/gyro/medium/fa_IR-gyro-medium.onnx`,
+  'en_US-hfc_female-medium': `${HF_RHASSPY_PIPER_BASE}/en/en_US/hfc_female/medium/en_US-hfc_female-medium.onnx`,
+  'en_US-lessac-medium': `${HF_RHASSPY_PIPER_BASE}/en/en_US/lessac/medium/en_US-lessac-medium.onnx`,
 };
 
 export const DEFAULT_PIPER_VOICES: Record<Exclude<LanguageCode, 'auto'>, string> = {
-  fa: 'fa_IR-amir-medium',
+  fa: 'fa_IR-mana-medium',
   en: 'en_US-hfc_female-medium',
 };
 
@@ -173,7 +179,7 @@ export class LocalTTS implements TTSEngine {
 
     this.activeBackend = 'piper-onnx';
     const resolvedVoice =
-      modelId && PIPER_VOICE_PATHS[modelId]
+      modelId && PIPER_VOICE_URLS[modelId]
         ? modelId
         : DEFAULT_PIPER_VOICES[targetLang];
 
@@ -187,7 +193,7 @@ export class LocalTTS implements TTSEngine {
       return;
     }
 
-    const relPath = PIPER_VOICE_PATHS[resolvedVoice];
+    const modelUrl = PIPER_VOICE_URLS[resolvedVoice];
     const modelFile = `${resolvedVoice}.onnx`;
     const configFile = `${resolvedVoice}.onnx.json`;
 
@@ -213,7 +219,7 @@ export class LocalTTS implements TTSEngine {
 
       let configBytes = await readOpfsFile(configFile);
       if (!configBytes) {
-        configBytes = await fetchWithProgress(`${HF_PIPER_BASE}/${relPath}.json`);
+        configBytes = await fetchWithProgress(`${modelUrl}.json`);
         await writeOpfsFile(configFile, configBytes);
       }
       const parsedConfig = JSON.parse(
@@ -223,7 +229,7 @@ export class LocalTTS implements TTSEngine {
       let modelBytes = await readOpfsFile(modelFile);
       if (!modelBytes) {
         modelBytes = await fetchWithProgress(
-          `${HF_PIPER_BASE}/${relPath}`,
+          modelUrl,
           (loaded, total) => {
             const pct = total > 0 ? Math.round(Math.min(99, (loaded * 100) / total)) : 0;
             onProgress?.({

@@ -111,19 +111,19 @@ export const I18N: Record<UiLanguage, Translations> = {
       },
       balanced: {
         name: 'متعادل (لپ‌تاپ معمولی)',
-        subtitle: 'Whisper Base + NLLB-200 + صدای عصبی فارسی Piper',
+        subtitle: 'Whisper Base + Gemma 3 1B + صدای مانا',
       },
       'high-quality': {
         name: 'دقیق (GPU / مک)',
-        subtitle: 'Whisper Small + NLLB-200 / Ollama + Piper',
+        subtitle: 'Whisper Small + Qwen 2.5 1.5B + صدای مانا',
       },
       'max-quality': {
         name: 'حداکثر کیفیت (GPU قوی)',
-        subtitle: 'Whisper Large v3 Turbo + Ollama/NLLB + Piper',
+        subtitle: 'Whisper Large v3 Turbo + Qwen 2.5 3B + صدای مانا',
       },
     },
     modelsHint:
-      'هیچ مدلی خودکار دانلود نمی‌شود. برای بهترین ترجمه فارسی محلی روی سیستم قوی، Ollama (Gemma 3) را انتخاب کنید.',
+      'همه مدل‌ها ۱۰۰٪ داخل مرورگر اجرا می‌شوند (بدون نصب برنامه جانبی). برای فارسی طبیعی‌تر روی سیستم قوی، Gemma 3 یا Qwen 2.5 را انتخاب کنید.',
     stageAsr: 'تشخیص گفتار (ASR)',
     stageMt: 'مترجم محلی (MT)',
     stageTts: 'صدای دوبله (TTS)',
@@ -210,19 +210,19 @@ export const I18N: Record<UiLanguage, Translations> = {
       },
       balanced: {
         name: 'Balanced (Standard Laptop)',
-        subtitle: 'Whisper Base + NLLB-200 + Piper Persian Voice',
+        subtitle: 'Whisper Base + Gemma 3 1B + Mana Persian Voice',
       },
       'high-quality': {
         name: 'High (GPU / Apple Silicon)',
-        subtitle: 'Whisper Small + NLLB-200 / Ollama + Piper',
+        subtitle: 'Whisper Small + Qwen 2.5 1.5B + Mana Voice',
       },
       'max-quality': {
         name: 'Max (High-End GPU)',
-        subtitle: 'Whisper Large v3 Turbo + Ollama/NLLB + Piper',
+        subtitle: 'Whisper Large v3 Turbo + Qwen 2.5 3B + Mana Voice',
       },
     },
     modelsHint:
-      'Nothing downloads automatically. For much better local Persian translation on a strong laptop, select Local Ollama (Gemma 3).',
+      '100% browser-native (no external apps). For natural Persian on a GPU laptop, pick Gemma 3 1B or Qwen 2.5 1.5B/3B.',
     stageAsr: 'Speech-to-Text (ASR)',
     stageMt: 'Local Translator (MT)',
     stageTts: 'Dubbing Voice (TTS)',

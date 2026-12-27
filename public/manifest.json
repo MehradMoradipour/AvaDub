@@ -26,9 +26,7 @@
   ],
   "host_permissions": [
     "https://huggingface.co/*",
-    "https://*.hf.co/*",
-    "http://127.0.0.1:11434/*",
-    "http://localhost:11434/*"
+    "https://*.hf.co/*"
   ],
   "background": {
     "service_worker": "service-worker.js",

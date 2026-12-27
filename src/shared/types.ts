@@ -83,7 +83,6 @@ export interface AvaDubSettings {
   asrModelId: string;
   mtModelId: string;
   ttsModelId: string;
-  ollamaModel: string;
   engineMode: EngineMode;
   audioSource: AudioSourceMode;
   enableDubbing: boolean;
@@ -110,9 +109,8 @@ export const DEFAULT_SETTINGS: AvaDubSettings = {
   outputMode: 'dub-and-subtitles',
   tier: 'balanced',
   asrModelId: 'onnx-community/whisper-base',
-  mtModelId: 'Xenova/nllb-200-distilled-600M',
-  ttsModelId: 'fa_IR-amir-medium',
-  ollamaModel: 'gemma3:4b',
+  mtModelId: 'onnx-community/gemma-3-1b-it-ONNX',
+  ttsModelId: 'fa_IR-mana-medium',
   engineMode: 'local',
   audioSource: 'tab',
   enableDubbing: true,
