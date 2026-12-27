@@ -14,6 +14,7 @@ import {
 } from '../engines/model-cache';
 import { RingLogger } from '../shared/logger';
 import { preparePersianForTts } from '../shared/persian';
+import { stripPersianDiacritics } from '../shared/persian-g2p';
 import { buildHardwareCapabilities } from '../shared/tiers';
 import type { TimedSentenceCue, VideoContextPack } from '../shared/transcript';
 import type {
@@ -1043,9 +1044,13 @@ class OffscreenPipelineController {
     }
 
     this.updateTelemetry({ lastMtMs: mtMs, lastTtsMs: ttsMs });
+    const displayText =
+      this.settings.targetLang === 'fa'
+        ? stripPersianDiacritics(translatedText)
+        : translatedText;
     return {
       cue,
-      translatedText,
+      translatedText: displayText,
       wavBuffer,
       effectiveRate,
       latencyMs: Math.round(performance.now() - startedAt),
@@ -1361,8 +1366,13 @@ class OffscreenPipelineController {
 
       if (!translatedText) return null;
 
+      const displayText =
+        this.settings.targetLang === 'fa'
+          ? stripPersianDiacritics(translatedText)
+          : translatedText;
+
       this.updateTelemetry({
-        translatedText,
+        translatedText: displayText,
         lastMtMs: mtMs,
       });
 
@@ -1371,7 +1381,7 @@ class OffscreenPipelineController {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         timestamp: Date.now(),
         sourceText,
-        translatedText,
+        translatedText: displayText,
         sourceLang: effectiveSource,
         targetLang: this.settings.targetLang,
         latencyMs,
@@ -1577,7 +1587,11 @@ class OffscreenPipelineController {
       },
     });
     const mtMs = Math.round(performance.now() - mtStart);
-    this.updateTelemetry({ translatedText, lastMtMs: mtMs, step: 'speaking' });
+    const displayText =
+      settings.targetLang === 'fa'
+        ? stripPersianDiacritics(translatedText)
+        : translatedText;
+    this.updateTelemetry({ translatedText: displayText, lastMtMs: mtMs, step: 'speaking' });
 
     if (translatedText) {
       const ttsText =
