@@ -9,12 +9,48 @@ const WHISPER_NOISE_PATTERNS: RegExp[] = [
 const PERSIAN_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
 
 /**
+ * Removes obvious NLLB/Whisper repetition loops (e.g. "و این و این و این").
+ */
+export function stripRepetitionLoops(text: string): string {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length < 6) return text.trim();
+
+  // Collapse consecutive identical 1-3 word phrases repeated 3+ times
+  for (let n = 1; n <= 3; n++) {
+    const out: string[] = [];
+    let i = 0;
+    while (i < words.length) {
+      const gram = words.slice(i, i + n).join(' ');
+      let repeats = 1;
+      while (
+        i + repeats * n + n <= words.length &&
+        words.slice(i + repeats * n, i + (repeats + 1) * n).join(' ') === gram
+      ) {
+        repeats++;
+      }
+      if (repeats >= 3) {
+        out.push(...words.slice(i, i + n));
+        i += repeats * n;
+      } else {
+        out.push(words[i]);
+        i += 1;
+      }
+    }
+    if (out.length < words.length) {
+      return out.join(' ').trim();
+    }
+  }
+
+  return text.trim();
+}
+
+/**
  * Normalizes Persian (Farsi) text for clean RTL display and accurate Piper TTS phonemization.
  */
 export function normalizePersianText(input: string): string {
   if (!input) return '';
 
-  return (
+  return stripRepetitionLoops(
     input
       // Normalize Arabic forms of Yeh, Kaf, and Alef variants to standard Persian Unicode
       .replace(/\u064A/g, '\u06CC') // ي -> ی

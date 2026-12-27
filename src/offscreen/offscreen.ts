@@ -1,17 +1,14 @@
 import { DubPlaybackQueue } from '../audio/playback-queue';
 import { downsampleTo16k, VadSpeechChunker } from '../audio/vad-chunker';
-import { LocalWhisperASR } from '../engines/local-asr';
-import {
-  checkChromeTranslatorSupport,
-  LocalTranslator,
-} from '../engines/local-translator';
-import { LocalTTS } from '../engines/local-tts';
+import { checkChromeTranslatorSupport } from '../engines/local-translator';
 import {
   clearAllCachedModels,
   deleteSingleCachedModel,
   formatBytes,
   inspectModelCache,
 } from '../engines/model-cache';
+import { RingLogger } from '../shared/logger';
+import { preparePersianForTts } from '../shared/persian';
 import { buildHardwareCapabilities } from '../shared/tiers';
 import type {
   AvaDubSettings,
@@ -27,13 +24,29 @@ import type {
   SubtitlePayload,
 } from '../shared/types';
 import { DEFAULT_SETTINGS } from '../shared/types';
+import type { WorkerRequest, WorkerResponse } from './ai-worker';
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+type WorkerPayload = DistributiveOmit<WorkerRequest, 'id'>;
+
+type CreatePiperPhonemizeFn = (moduleArg: {
+  print: (line: string) => void;
+  printErr: (line: string) => void;
+  locateFile: (file: string) => string;
+}) => Promise<{ callMain: (args: string[]) => void }>;
 
 class OffscreenPipelineController {
-  private asr = new LocalWhisperASR();
-  private translator = new LocalTranslator();
-  private tts = new LocalTTS();
+  private worker: Worker | null = null;
+  private workerReady = false;
+  private nextReqId = 1;
+  private pendingRpc = new Map<
+    number,
+    { resolve: (data: unknown) => void; reject: (err: Error) => void }
+  >();
+
   private chunker = new VadSpeechChunker();
   private playbackQueue: DubPlaybackQueue;
+  private logger = new RingLogger();
 
   private settings: AvaDubSettings = { ...DEFAULT_SETTINGS };
   private hardware: HardwareCapabilities | null = null;
@@ -41,6 +54,8 @@ class OffscreenPipelineController {
   private isRunning = false;
   private isDownloading = false;
   private modelsReadyForRun = false;
+  private espeakVoice = 'fa';
+  private useWebSpeech = false;
   private activeTabId: number | null = null;
   private status: SessionStatus = 'idle';
   private statusDetail = '';
@@ -58,23 +73,145 @@ class OffscreenPipelineController {
   private passThroughGain: GainNode | null = null;
   private workletNode: AudioWorkletNode | null = null;
   private isSpeakingDub = false;
+  private pausedVideoForSync = false;
 
   private pendingSegments: Float32Array[] = [];
   private isInferring = false;
   private lastLevelEmit = 0;
   private lastYtCaptionAt = 0;
   private activeSessionToken = 0;
+  private recentSpoken: Array<{ text: string; ts: number }> = [];
 
   constructor() {
     this.playbackQueue = new DubPlaybackQueue({
-      maxQueueSize: 3,
+      maxQueueSize: 2,
       onSpeakingChange: (speaking) => {
         this.isSpeakingDub = speaking;
         this.applyDuckingVolume();
         if (this.isRunning && this.modelsReadyForRun) {
           this.setStatus(speaking ? 'speaking' : 'listening');
+          if (this.settings.smartSyncPause && this.shouldDub()) {
+            if (speaking) {
+              this.controlVideo('pause');
+            } else if (!this.isInferring) {
+              this.controlVideo('play');
+            }
+          }
         }
       },
+    });
+  }
+
+  private shouldDub(): boolean {
+    return this.settings.outputMode !== 'subtitles' && this.settings.enableDubbing;
+  }
+
+  private shouldShowSubtitles(): boolean {
+    return this.settings.outputMode !== 'dub-only' && this.settings.enableSubtitles;
+  }
+
+  private log(
+    level: 'info' | 'warn' | 'error',
+    scope: string,
+    message: string,
+    data?: Record<string, string | number | boolean | null | undefined>
+  ): void {
+    this.logger.push(level, scope, message, data);
+    this.emitState({ logs: this.logger.getAll() });
+  }
+
+  private controlVideo(action: 'pause' | 'play'): void {
+    if (this.activeTabId === null) return;
+    if (action === 'pause' && this.pausedVideoForSync) return;
+    if (action === 'play' && !this.pausedVideoForSync) return;
+    this.pausedVideoForSync = action === 'pause';
+    this.log('info', 'video', `Video auto-${action}`);
+    void chrome.runtime.sendMessage({
+      type: 'OFFSCREEN_VIDEO_CONTROL',
+      tabId: this.activeTabId,
+      action,
+    } satisfies RuntimeMessage);
+  }
+
+  private async ensureWorker(): Promise<Worker> {
+    if (this.worker && this.workerReady) return this.worker;
+
+    if (!this.worker) {
+      this.worker = new Worker(chrome.runtime.getURL('ai-worker.js'), {
+        type: 'module',
+      });
+      this.worker.onmessage = (evt: MessageEvent<WorkerResponse>) => {
+        const msg = evt.data;
+        if (msg.type === 'PROGRESS') {
+          this.handleModelProgress(msg.progress);
+          return;
+        }
+        const pending = this.pendingRpc.get(msg.id);
+        if (!pending) return;
+        this.pendingRpc.delete(msg.id);
+        if (msg.ok) pending.resolve(msg.data);
+        else pending.reject(new Error(msg.error));
+      };
+      this.worker.onerror = (err) => {
+        const text = err.message || 'AI Worker crashed';
+        this.log('error', 'worker', text);
+        for (const p of this.pendingRpc.values()) {
+          p.reject(new Error(text));
+        }
+        this.pendingRpc.clear();
+      };
+    }
+
+    if (!this.workerReady) {
+      await this.callWorker({
+        type: 'INIT_ENV',
+        wasmBaseUrl: chrome.runtime.getURL('wasm/'),
+      });
+      this.workerReady = true;
+      this.log('info', 'worker', 'AI Web Worker initialized');
+    }
+
+    return this.worker;
+  }
+
+  private callWorker<T>(
+    payload: WorkerPayload,
+    transfer?: Transferable[]
+  ): Promise<T> {
+    const id = this.nextReqId++;
+    return new Promise<T>((resolve, reject) => {
+      this.pendingRpc.set(id, {
+        resolve: resolve as (data: unknown) => void,
+        reject,
+      });
+      const req = { ...payload, id } as WorkerRequest;
+      if (transfer && transfer.length > 0) {
+        this.worker!.postMessage(req, transfer);
+      } else {
+        this.worker!.postMessage(req);
+      }
+    });
+  }
+
+  private handleModelProgress(p: ModelProgress): void {
+    this.models[p.stage] = p;
+    const bytesText =
+      p.loadedBytes && p.totalBytes
+        ? ` (${formatBytes(p.loadedBytes)} / ${formatBytes(p.totalBytes)})`
+        : '';
+    const shortName = p.modelId.split('/').pop() || p.modelId;
+    const detail =
+      p.status === 'downloading'
+        ? `${shortName}: ${p.progress}%${bytesText}`
+        : p.status === 'error'
+          ? p.error || 'Error'
+          : '';
+    this.status = p.status === 'error' ? 'error' : 'downloading';
+    this.statusDetail = detail;
+    this.emitState({
+      models: { ...this.models },
+      status: this.status,
+      statusDetail: this.statusDetail,
     });
   }
 
@@ -89,8 +226,14 @@ class OffscreenPipelineController {
       hardware: this.hardware,
       storage: this.storage,
       models: { ...this.models },
+      logs: this.logger.getAll(),
       audioLevel: this.audioLevel,
     };
+  }
+
+  clearLogs(): void {
+    this.logger.clear();
+    this.emitState({ logs: [] });
   }
 
   async detectHardware(): Promise<HardwareCapabilities> {
@@ -119,6 +262,11 @@ class OffscreenPipelineController {
     });
 
     this.storage = await inspectModelCache();
+    this.log('info', 'system', 'Hardware & cache scanned', {
+      webgpu: hasWebGPU,
+      cores: this.hardware.hardwareConcurrency,
+      cachedMB: Math.round(this.storage.totalCachedBytes / (1024 * 1024)),
+    });
     this.emitState({ hardware: this.hardware, storage: this.storage });
     return this.hardware;
   }
@@ -130,23 +278,26 @@ class OffscreenPipelineController {
   }
 
   async deleteModel(modelId: string): Promise<StorageInventory> {
-    if (this.models.asr.modelId === modelId) {
-      await this.asr.dispose();
-      this.models.asr = { stage: 'asr', modelId: '', status: 'idle', progress: 0 };
-      this.modelsReadyForRun = false;
-    }
-    if (this.models.mt.modelId === modelId) {
-      await this.translator.dispose();
-      this.models.mt = { stage: 'mt', modelId: '', status: 'idle', progress: 0 };
-      this.modelsReadyForRun = false;
-    }
-    if (this.models.tts.modelId === modelId) {
-      await this.tts.dispose();
-      this.models.tts = { stage: 'tts', modelId: '', status: 'idle', progress: 0 };
-      this.modelsReadyForRun = false;
+    if (this.worker && this.workerReady) {
+      if (this.models.asr.modelId === modelId) {
+        await this.callWorker({ type: 'DISPOSE_STAGE', stage: 'asr' });
+        this.models.asr = { stage: 'asr', modelId: '', status: 'idle', progress: 0 };
+        this.modelsReadyForRun = false;
+      }
+      if (this.models.mt.modelId === modelId) {
+        await this.callWorker({ type: 'DISPOSE_STAGE', stage: 'mt' });
+        this.models.mt = { stage: 'mt', modelId: '', status: 'idle', progress: 0 };
+        this.modelsReadyForRun = false;
+      }
+      if (this.models.tts.modelId === modelId) {
+        await this.callWorker({ type: 'DISPOSE_STAGE', stage: 'tts' });
+        this.models.tts = { stage: 'tts', modelId: '', status: 'idle', progress: 0 };
+        this.modelsReadyForRun = false;
+      }
     }
 
     this.storage = await deleteSingleCachedModel(modelId);
+    this.log('info', 'storage', `Deleted cached model: ${modelId}`);
     this.emitState({ storage: this.storage, models: { ...this.models } });
     return this.storage;
   }
@@ -158,40 +309,38 @@ class OffscreenPipelineController {
     this.settings = { ...settings, tier };
 
     const hw = this.hardware ?? (await this.detectHardware());
+    await this.ensureWorker();
+
     this.emitState({ isDownloading: true, lastError: null });
     this.setStatus('downloading', '');
-
-    const onProgress = (p: ModelProgress) => {
-      this.models[p.stage] = p;
-      const bytesText =
-        p.loadedBytes && p.totalBytes
-          ? ` (${formatBytes(p.loadedBytes)} / ${formatBytes(p.totalBytes)})`
-          : '';
-      const shortName = p.modelId.split('/').pop() || p.modelId;
-      const detail =
-        p.status === 'downloading'
-          ? `${shortName}: ${p.progress}%${bytesText}`
-          : p.status === 'error'
-            ? p.error || 'Error'
-            : '';
-      this.status = p.status === 'error' ? 'error' : 'downloading';
-      this.statusDetail = detail;
-      this.emitState({
-        models: { ...this.models },
-        status: this.status,
-        statusDetail: this.statusDetail,
-      });
-    };
+    const t0 = performance.now();
+    this.log('info', 'models', 'Loading selected local models', {
+      asr: settings.asrModelId,
+      mt: settings.mtModelId,
+      tts: this.shouldDub() ? settings.ttsModelId : 'skipped',
+    });
 
     try {
-      await this.asr.init(settings.asrModelId, tier, hw.hasWebGPU, onProgress);
-      await this.translator.init(settings.mtModelId, tier, hw.hasWebGPU, onProgress);
-      if (settings.enableDubbing) {
-        await this.tts.init(settings.ttsModelId, settings.targetLang, onProgress);
-      }
+      const info = await this.callWorker<{ espeakVoice: string; useWebSpeech: boolean }>({
+        type: 'PRELOAD',
+        tier,
+        hasWebGPU: hw.hasWebGPU,
+        asrModelId: settings.asrModelId,
+        mtModelId: settings.mtModelId,
+        ttsModelId: settings.ttsModelId,
+        targetLang: settings.targetLang,
+        needTts: this.shouldDub(),
+      });
+
+      this.espeakVoice = info.espeakVoice || 'fa';
+      this.useWebSpeech = Boolean(info.useWebSpeech);
       this.storage = await inspectModelCache();
       this.modelsReadyForRun = true;
       this.lastError = null;
+      this.log('info', 'models', 'All local models ready', {
+        loadMs: Math.round(performance.now() - t0),
+        cachedMB: Math.round(this.storage.totalCachedBytes / (1024 * 1024)),
+      });
       this.emitState({ storage: this.storage, lastError: null });
       if (!this.isRunning) {
         this.setStatus('idle', '');
@@ -201,6 +350,7 @@ class OffscreenPipelineController {
       this.lastError = msg;
       this.modelsReadyForRun = false;
       this.storage = await inspectModelCache();
+      this.log('error', 'models', msg);
       this.status = 'error';
       this.statusDetail = msg;
       this.emitState({
@@ -216,10 +366,6 @@ class OffscreenPipelineController {
     }
   }
 
-  /**
-   * Captures tab audio immediately (keeping original audio audible at 100% while
-   * models load in the background) so sendResponse returns quickly and never times out.
-   */
   async startCapture(
     streamId: string,
     tabId: number,
@@ -233,7 +379,18 @@ class OffscreenPipelineController {
     this.isRunning = true;
     this.modelsReadyForRun = false;
     this.lastError = null;
+    this.recentSpoken = [];
     this.setStatus('starting', 'Connecting tab audio...');
+    this.log('info', 'session', 'Starting tab capture', {
+      tabId,
+      mode: settings.outputMode,
+      autoPause: settings.autoPauseVideo,
+      smartSync: settings.smartSyncPause,
+    });
+
+    if (settings.autoPauseVideo) {
+      this.controlVideo('pause');
+    }
 
     this.chunker.updateConfig({
       rmsThreshold: settings.vadThreshold,
@@ -258,7 +415,6 @@ class OffscreenPipelineController {
 
       const source = this.captureCtx.createMediaStreamSource(this.mediaStream);
       this.passThroughGain = this.captureCtx.createGain();
-      // Keep original audio 100% audible until models finish loading
       this.passThroughGain.gain.value = 1.0;
       source.connect(this.passThroughGain);
       this.passThroughGain.connect(this.captureCtx.destination);
@@ -283,7 +439,8 @@ class OffscreenPipelineController {
           this.emitState({ audioLevel: this.audioLevel });
         }
 
-        if (segment && this.modelsReadyForRun) {
+        // Ignore incoming chunks while models are warming up or dubbed audio is speaking
+        if (segment && this.modelsReadyForRun && !this.isSpeakingDub) {
           const ytActive =
             this.settings.useYoutubeCaptions && Date.now() - this.lastYtCaptionAt < 6500;
           if (!ytActive) {
@@ -296,18 +453,23 @@ class OffscreenPipelineController {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.lastError = msg;
+      this.log('error', 'capture', msg);
       this.setStatus('error', msg);
       await this.stopCapture();
       throw err;
     }
 
-    // Kick off model initialization asynchronously so startCapture returns cleanly right away
+    // Load models in Web Worker asynchronously, then auto-resume video!
     void this.preloadTier(settings.tier, settings)
       .then(() => {
         if (this.isRunning && sessionToken === this.activeSessionToken) {
           this.modelsReadyForRun = true;
+          this.chunker.reset();
           this.setStatus('listening', '');
           this.applyDuckingVolume();
+          if (settings.autoPauseVideo) {
+            this.controlVideo('play');
+          }
         }
       })
       .catch(async (err) => {
@@ -326,7 +488,8 @@ class OffscreenPipelineController {
       this.settings.asrModelId !== settings.asrModelId ||
       this.settings.mtModelId !== settings.mtModelId ||
       this.settings.ttsModelId !== settings.ttsModelId ||
-      this.settings.targetLang !== settings.targetLang;
+      this.settings.targetLang !== settings.targetLang ||
+      this.settings.outputMode !== settings.outputMode;
 
     this.settings = { ...settings };
 
@@ -352,12 +515,18 @@ class OffscreenPipelineController {
 
   async stopCapture(): Promise<void> {
     this.activeSessionToken++;
+    if (this.pausedVideoForSync) {
+      this.controlVideo('play');
+    }
+
     this.isRunning = false;
     this.modelsReadyForRun = false;
     this.pendingSegments = [];
     this.chunker.reset();
     this.playbackQueue.clear();
-    this.tts.stop();
+    if (typeof speechSynthesis !== 'undefined') {
+      speechSynthesis.cancel();
+    }
 
     if (this.workletNode) {
       this.workletNode.port.onmessage = null;
@@ -396,11 +565,10 @@ class OffscreenPipelineController {
   }
 
   async clearModelCache(): Promise<StorageInventory> {
-    await this.asr.dispose();
-    await this.translator.dispose();
-    await this.tts.dispose();
+    if (this.worker && this.workerReady) {
+      await this.callWorker({ type: 'DISPOSE_STAGE', stage: 'all' });
+    }
     this.modelsReadyForRun = false;
-
     this.storage = await clearAllCachedModels();
 
     this.models = {
@@ -408,22 +576,20 @@ class OffscreenPipelineController {
       mt: { stage: 'mt', modelId: '', status: 'idle', progress: 0 },
       tts: { stage: 'tts', modelId: '', status: 'idle', progress: 0 },
     };
+    this.log('info', 'storage', 'Cleared all cached local models');
     this.emitState({ models: { ...this.models }, storage: this.storage });
     return this.storage;
   }
 
   private applyDuckingVolume(): void {
     if (!this.passThroughGain || !this.captureCtx) return;
-    if (!this.modelsReadyForRun) {
+    if (!this.modelsReadyForRun || !this.shouldDub()) {
       this.passThroughGain.gain.setTargetAtTime(1.0, this.captureCtx.currentTime, 0.08);
       return;
     }
-    const targetGain =
-      this.settings.enableDubbing && this.isSpeakingDub
-        ? this.settings.originalVolume
-        : this.settings.enableDubbing
-          ? Math.max(this.settings.originalVolume, 0.45)
-          : 1.0;
+    const targetGain = this.isSpeakingDub
+      ? this.settings.originalVolume
+      : Math.max(this.settings.originalVolume, 0.5);
 
     this.passThroughGain.gain.setTargetAtTime(
       Math.max(0, Math.min(1, targetGain)),
@@ -432,8 +598,22 @@ class OffscreenPipelineController {
     );
   }
 
+  private isDuplicateRecentPhrase(text: string): boolean {
+    const now = Date.now();
+    const norm = text.toLowerCase().trim();
+    this.recentSpoken = this.recentSpoken.filter((item) => now - item.ts < 15000);
+    const dup = this.recentSpoken.some(
+      (item) => item.text === norm || (norm.length > 10 && item.text.includes(norm))
+    );
+    if (!dup) {
+      this.recentSpoken.push({ text: norm, ts: now });
+    }
+    return dup;
+  }
+
   private enqueueSegment(segment: Float32Array): void {
-    while (this.pendingSegments.length >= 2) {
+    // Keep only the latest 1 pending audio chunk so latency never spirals
+    if (this.pendingSegments.length >= 1) {
       this.pendingSegments.shift();
     }
     this.pendingSegments.push(segment);
@@ -456,6 +636,9 @@ class OffscreenPipelineController {
       this.isInferring = false;
       if (this.isRunning && this.modelsReadyForRun && !this.isSpeakingDub) {
         this.setStatus('listening');
+        if (this.settings.smartSyncPause && this.pausedVideoForSync) {
+          this.controlVideo('play');
+        }
       }
     }
   }
@@ -463,10 +646,18 @@ class OffscreenPipelineController {
   async handleYoutubeCaption(text: string): Promise<void> {
     if (!this.isRunning || !this.modelsReadyForRun || !this.settings.useYoutubeCaptions) return;
     const clean = text.trim();
-    if (!clean) return;
+    if (!clean || this.isInferring || this.isDuplicateRecentPhrase(clean)) return;
     this.lastYtCaptionAt = Date.now();
     this.pendingSegments = [];
-    await this.translateAndSpeak(clean, performance.now());
+    this.isInferring = true;
+    try {
+      await this.translateAndSpeak(clean, performance.now());
+    } finally {
+      this.isInferring = false;
+      if (this.isRunning && !this.isSpeakingDub) {
+        this.setStatus('listening');
+      }
+    }
   }
 
   private async processSegment(pcm16k: Float32Array): Promise<void> {
@@ -474,23 +665,97 @@ class OffscreenPipelineController {
     this.setStatus('processing');
 
     try {
-      const asrResult = await this.asr.transcribe(pcm16k, this.settings.sourceLang);
+      const asrStart = performance.now();
+      const copy = new Float32Array(pcm16k);
+      const asrResult = await this.callWorker<{ text: string }>(
+        {
+          type: 'TRANSCRIBE',
+          pcm16k: copy,
+          sourceLang: this.settings.sourceLang,
+        },
+        [copy.buffer]
+      );
+      const asrMs = Math.round(performance.now() - asrStart);
+
       if (!asrResult.text || !this.isRunning) return;
-      await this.translateAndSpeak(asrResult.text, startedAt);
+      if (this.isDuplicateRecentPhrase(asrResult.text)) {
+        this.log('info', 'pipeline', 'Skipped duplicate phrase', { asrMs });
+        return;
+      }
+
+      await this.translateAndSpeak(asrResult.text, startedAt, asrMs);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.lastError = msg;
+      this.log('error', 'asr', msg);
       this.emitState({ lastError: msg });
     }
   }
 
+  private async phonemizeText(text: string): Promise<number[]> {
+    const factory = (
+      globalThis as unknown as { createPiperPhonemize?: CreatePiperPhonemizeFn }
+    ).createPiperPhonemize;
+    if (typeof factory !== 'function') {
+      throw new Error('Local piper_phonemize runtime is not loaded');
+    }
+    const baseUrl = chrome.runtime.getURL('wasm/');
+
+    return new Promise<number[]>((resolve, reject) => {
+      const collected: number[] = [];
+      let settled = false;
+
+      void factory({
+        print: (line: string) => {
+          try {
+            const parsed = JSON.parse(line) as { phoneme_ids?: number[] };
+            if (Array.isArray(parsed.phoneme_ids)) {
+              collected.push(...parsed.phoneme_ids);
+            }
+          } catch {
+            // Ignore non-JSON output
+          }
+        },
+        printErr: (line: string) => {
+          if (!settled && line.trim()) {
+            settled = true;
+            reject(new Error(line));
+          }
+        },
+        locateFile: (file: string) => `${baseUrl}${file}`,
+      })
+        .then((mod) => {
+          mod.callMain([
+            '-l',
+            this.espeakVoice,
+            '--input',
+            JSON.stringify([{ text }]),
+            '--espeak_data',
+            '/espeak-ng-data',
+          ]);
+          if (!settled) {
+            settled = true;
+            resolve(collected);
+          }
+        })
+        .catch((err) => {
+          if (!settled) {
+            settled = true;
+            reject(err);
+          }
+        });
+    });
+  }
+
   async translateAndSpeak(
     sourceText: string,
-    startedAt = performance.now()
+    startedAt = performance.now(),
+    asrMs = 0
   ): Promise<{ translatedText: string; audioBytes: number } | null> {
     this.setStatus('processing');
 
     try {
+      await this.ensureWorker();
       const effectiveSource: Exclude<LanguageCode, 'auto'> =
         this.settings.sourceLang === 'auto'
           ? /[\u0600-\u06FF]/.test(sourceText)
@@ -498,11 +763,15 @@ class OffscreenPipelineController {
             : 'en'
           : this.settings.sourceLang;
 
-      const translatedText = await this.translator.translate(
-        sourceText,
-        effectiveSource,
-        this.settings.targetLang
-      );
+      const mtStart = performance.now();
+      const translatedText = await this.callWorker<string>({
+        type: 'TRANSLATE',
+        text: sourceText,
+        sourceLang: effectiveSource,
+        targetLang: this.settings.targetLang,
+      });
+      const mtMs = Math.round(performance.now() - mtStart);
+
       if (!translatedText) return null;
 
       const latencyMs = Math.round(performance.now() - startedAt);
@@ -517,7 +786,7 @@ class OffscreenPipelineController {
         tier: this.settings.tier,
       };
 
-      if (this.activeTabId !== null) {
+      if (this.activeTabId !== null && this.shouldShowSubtitles()) {
         void chrome.runtime.sendMessage({
           type: 'OFFSCREEN_SUBTITLE_EVENT',
           tabId: this.activeTabId,
@@ -526,32 +795,61 @@ class OffscreenPipelineController {
       }
 
       let audioBytes = 0;
-      if (this.settings.enableDubbing) {
-        const output = await this.tts.synthesize(
-          translatedText,
-          this.settings.targetLang,
-          {
-            rate: this.settings.dubRate,
-            volume: this.settings.dubVolume,
-          }
-        );
+      let ttsMs = 0;
+      if (this.shouldDub()) {
+        const ttsStart = performance.now();
+        const ttsText =
+          this.settings.targetLang === 'fa'
+            ? preparePersianForTts(translatedText)
+            : translatedText;
 
-        audioBytes = output.blob?.size ?? 0;
-        if (this.isRunning && (output.blob || output.audioBuffer)) {
-          this.playbackQueue.enqueue({
-            id: subtitle.id,
-            blob: output.blob,
-            audioBuffer: output.audioBuffer,
-            rate: this.settings.dubRate,
-            volume: this.settings.dubVolume,
+        if (!this.useWebSpeech && ttsText) {
+          const phonemeIds = await this.phonemizeText(ttsText);
+          if (phonemeIds.length > 0) {
+            const wavBuffer = await this.callWorker<ArrayBuffer>({
+              type: 'SYNTHESIZE_PHONEMES',
+              phonemeIds,
+              rate: this.settings.dubRate,
+            });
+            audioBytes = wavBuffer.byteLength;
+            ttsMs = Math.round(performance.now() - ttsStart);
+            if (this.isRunning && audioBytes > 44) {
+              this.playbackQueue.enqueue({
+                id: subtitle.id,
+                blob: new Blob([wavBuffer], { type: 'audio/wav' }),
+                // Play at native 1.0x pitch since Piper already applied length_scale tempo!
+                rate: 1.0,
+                volume: this.settings.dubVolume,
+              });
+            }
+          }
+        } else if (ttsText && typeof speechSynthesis !== 'undefined') {
+          await new Promise<void>((resolve) => {
+            const utt = new SpeechSynthesisUtterance(ttsText);
+            utt.lang = this.settings.targetLang === 'fa' ? 'fa-IR' : 'en-US';
+            utt.rate = this.settings.dubRate;
+            utt.volume = Math.min(1, this.settings.dubVolume);
+            utt.onend = () => resolve();
+            utt.onerror = () => resolve();
+            speechSynthesis.speak(utt);
           });
+          ttsMs = Math.round(performance.now() - ttsStart);
         }
       }
+
+      this.log('info', 'pipeline', 'Utterance completed', {
+        asrMs,
+        mtMs,
+        ttsMs,
+        totalMs: Math.round(performance.now() - startedAt),
+        audioBytes,
+      });
 
       return { translatedText, audioBytes };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.lastError = msg;
+      this.log('error', 'pipeline', msg);
       this.emitState({ lastError: msg });
       return null;
     }
@@ -573,7 +871,6 @@ class OffscreenPipelineController {
 
 const controller = new OffscreenPipelineController();
 
-// Expose clean diagnostic handle on globalThis for E2E verification
 (globalThis as unknown as { __avadubController?: OffscreenPipelineController }).__avadubController =
   controller;
 
@@ -605,11 +902,8 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
       return true;
     }
     case 'OFFSCREEN_PRELOAD_TIER': {
-      // Return immediately so popup/service-worker message channel never times out on big downloads
       sendResponse({ ok: true, started: true });
-      void controller.preloadTier(message.tier, message.settings).catch(() => {
-        // Error already published via OFFSCREEN_STATE_EVENT
-      });
+      void controller.preloadTier(message.tier, message.settings).catch(() => {});
       return false;
     }
     case 'OFFSCREEN_START_CAPTURE': {
@@ -642,6 +936,11 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
         .then((storage) => sendResponse({ ok: true, storage }))
         .catch((err) => sendResponse({ ok: false, error: String(err) }));
       return true;
+    }
+    case 'OFFSCREEN_CLEAR_LOGS': {
+      controller.clearLogs();
+      sendResponse({ ok: true });
+      return false;
     }
     case 'OFFSCREEN_YT_CAPTION': {
       void controller.handleYoutubeCaption(message.text);

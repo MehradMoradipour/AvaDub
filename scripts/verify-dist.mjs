@@ -27,6 +27,7 @@ async function main() {
     'manifest.json',
     'popup.html',
     'offscreen.html',
+    'ai-worker.js',
     'service-worker.js',
     'content.js',
     'audio-processor.js',

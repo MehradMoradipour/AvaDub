@@ -99,6 +99,7 @@ export default defineConfig({
       input: {
         popup: path.resolve(__dirname, 'src/popup/popup.html'),
         offscreen: path.resolve(__dirname, 'src/offscreen/offscreen.html'),
+        'ai-worker': path.resolve(__dirname, 'src/offscreen/ai-worker.ts'),
         'service-worker': path.resolve(__dirname, 'src/background/service-worker.ts'),
       },
       output: {

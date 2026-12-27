@@ -1,58 +1,57 @@
 /**
- * Deduplicates YouTube's rolling live caption segments so we only emit
- * fresh, stable phrases to the translator & Persian TTS engine.
+ * Deduplicates YouTube's rolling live caption segments without looping
+ * when YouTube drops an older top line.
  */
 export class YouTubeCaptionDeduplicator {
-  private lastEmitted = '';
+  private recentEmitted: string[] = [];
   private pendingText = '';
   private lastChangedAt = 0;
 
-  /**
-   * Feeds the current visible YouTube caption text.
-   * Returns a phrase ready to translate/dub, or null if still accumulating.
-   */
-  feed(rawVisibleText: string, nowMs = Date.now(), settleMs = 900): string | null {
+  private isDuplicate(candidate: string): boolean {
+    const norm = candidate.toLowerCase();
+    return this.recentEmitted.some(
+      (prev) => prev === norm || prev.includes(norm) || norm.includes(prev)
+    );
+  }
+
+  private remember(phrase: string): void {
+    this.recentEmitted.push(phrase.toLowerCase());
+    if (this.recentEmitted.length > 8) {
+      this.recentEmitted.shift();
+    }
+  }
+
+  feed(rawVisibleText: string, nowMs = Date.now(), settleMs = 1100): string | null {
     const clean = rawVisibleText.replace(/\s+/g, ' ').trim();
-    if (!clean || clean === this.lastEmitted) {
-      return null;
-    }
+    if (!clean || clean.length < 4) return null;
 
-    // Extract only the novel tail if YouTube appended to what we already spoke
+    // Strip any prefix we already spoke recently
     let candidate = clean;
-    if (this.lastEmitted && clean.startsWith(this.lastEmitted)) {
-      candidate = clean.slice(this.lastEmitted.length).trim();
+    for (const prev of this.recentEmitted) {
+      if (candidate.toLowerCase().startsWith(prev)) {
+        candidate = candidate.slice(prev.length).trim();
+      }
     }
-    if (!candidate || candidate.length < 4) {
+
+    if (!candidate || candidate.length < 4 || this.isDuplicate(candidate)) {
       return null;
     }
 
-    // Immediate emit on sentence-ending punctuation with sufficient length
     if (/[.!?؟]$/.test(candidate) && candidate.split(/\s+/).length >= 3) {
-      this.lastEmitted = clean;
+      this.remember(candidate);
       this.pendingText = '';
       this.lastChangedAt = nowMs;
       return candidate;
     }
 
     if (candidate !== this.pendingText) {
-      // If text jumped completely to a new caption line, flush previous pending phrase
-      const prev = this.pendingText;
-      const jumped =
-        prev.length >= 8 &&
-        !candidate.startsWith(prev) &&
-        !prev.startsWith(candidate);
       this.pendingText = candidate;
       this.lastChangedAt = nowMs;
-      if (jumped) {
-        this.lastEmitted = prev;
-        return prev;
-      }
       return null;
     }
 
-    // Emit once the phrase has stayed stable for settleMs
     if (nowMs - this.lastChangedAt >= settleMs && candidate.split(/\s+/).length >= 3) {
-      this.lastEmitted = clean;
+      this.remember(candidate);
       this.pendingText = '';
       return candidate;
     }
@@ -61,7 +60,7 @@ export class YouTubeCaptionDeduplicator {
   }
 
   reset(): void {
-    this.lastEmitted = '';
+    this.recentEmitted = [];
     this.pendingText = '';
     this.lastChangedAt = 0;
   }

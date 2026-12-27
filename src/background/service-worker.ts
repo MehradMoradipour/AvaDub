@@ -26,6 +26,7 @@ let state: ExtensionStateSnapshot = {
     tts: { stage: 'tts', modelId: '', status: 'idle', progress: 0 },
   },
   recentSubtitles: [],
+  logs: [],
   audioLevel: 0,
 };
 
@@ -361,6 +362,18 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       })();
       return true;
     }
+    case 'AVADUB_CLEAR_LOGS': {
+      void (async () => {
+        state = { ...state, logs: [] };
+        if (await hasOffscreenDocument()) {
+          await chrome.runtime.sendMessage({
+            type: 'OFFSCREEN_CLEAR_LOGS',
+          } satisfies RuntimeMessage);
+        }
+        sendResponse({ ok: true });
+      })();
+      return true;
+    }
     case 'AVADUB_CLEAR_CACHE': {
       void (async () => {
         await ensureOffscreenDocument();
@@ -395,6 +408,13 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           isRunning: state.isRunning,
         });
       }
+      return false;
+    }
+    case 'OFFSCREEN_VIDEO_CONTROL': {
+      void notifyContentTab(message.tabId, {
+        type: 'CONTENT_VIDEO_CONTROL',
+        action: message.action,
+      });
       return false;
     }
     case 'OFFSCREEN_SUBTITLE_EVENT': {

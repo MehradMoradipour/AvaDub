@@ -31,7 +31,8 @@ describe('WAV encoder and FA/EN i18n integrity', () => {
       const t = getTranslations(lang);
       expect(t.appName.length).toBeGreaterThan(0);
       expect(t.startDubbing.length).toBeGreaterThan(0);
-      expect(t.apiProvidersList.length).toBeGreaterThanOrEqual(3);
+      expect(t.logsTitle.length).toBeGreaterThan(0);
+      expect(Object.keys(t.modeLabels)).toHaveLength(3);
 
       for (const tier of TIER_LIST) {
         expect(t.tiers[tier.id].name.length).toBeGreaterThan(0);

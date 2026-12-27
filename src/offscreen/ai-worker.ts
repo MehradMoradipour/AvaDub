@@ -1,0 +1,127 @@
+import {
+  LocalWhisperASR,
+  setTransformersWasmBaseUrl,
+} from '../engines/local-asr';
+import { LocalTranslator } from '../engines/local-translator';
+import { LocalTTS, setOrtWasmBaseUrl } from '../engines/local-tts';
+import type {
+  HardwareTierId,
+  LanguageCode,
+  ModelProgress,
+} from '../shared/types';
+
+export type WorkerRequest =
+  | { id: number; type: 'INIT_ENV'; wasmBaseUrl: string }
+  | {
+      id: number;
+      type: 'PRELOAD';
+      tier: HardwareTierId;
+      hasWebGPU: boolean;
+      asrModelId: string;
+      mtModelId: string;
+      ttsModelId: string;
+      targetLang: Exclude<LanguageCode, 'auto'>;
+      needTts: boolean;
+    }
+  | {
+      id: number;
+      type: 'TRANSCRIBE';
+      pcm16k: Float32Array;
+      sourceLang: LanguageCode;
+    }
+  | {
+      id: number;
+      type: 'TRANSLATE';
+      text: string;
+      sourceLang: Exclude<LanguageCode, 'auto'>;
+      targetLang: Exclude<LanguageCode, 'auto'>;
+    }
+  | {
+      id: number;
+      type: 'SYNTHESIZE_PHONEMES';
+      phonemeIds: number[];
+      rate: number;
+    }
+  | { id: number; type: 'DISPOSE_STAGE'; stage: 'asr' | 'mt' | 'tts' | 'all' };
+
+export type WorkerResponse =
+  | { type: 'PROGRESS'; progress: ModelProgress }
+  | { id: number; type: 'RESULT'; ok: true; data: unknown }
+  | { id: number; type: 'RESULT'; ok: false; error: string };
+
+const asr = new LocalWhisperASR();
+const translator = new LocalTranslator();
+const tts = new LocalTTS();
+
+const emitProgress = (progress: ModelProgress) => {
+  self.postMessage({ type: 'PROGRESS', progress } satisfies WorkerResponse);
+};
+
+self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
+  const req = event.data;
+  try {
+    switch (req.type) {
+      case 'INIT_ENV': {
+        setTransformersWasmBaseUrl(req.wasmBaseUrl);
+        setOrtWasmBaseUrl(req.wasmBaseUrl);
+        self.postMessage({ id: req.id, type: 'RESULT', ok: true, data: true } satisfies WorkerResponse);
+        break;
+      }
+      case 'PRELOAD': {
+        await asr.init(req.asrModelId, req.tier, req.hasWebGPU, emitProgress);
+        await translator.init(req.mtModelId, req.tier, req.hasWebGPU, emitProgress);
+        let espeakVoice = 'fa';
+        let useWebSpeech = true;
+        if (req.needTts) {
+          await tts.init(req.ttsModelId, req.targetLang, emitProgress);
+          espeakVoice = tts.getEspeakVoice();
+          useWebSpeech = tts.isUsingWebSpeech();
+        }
+        self.postMessage({
+          id: req.id,
+          type: 'RESULT',
+          ok: true,
+          data: { espeakVoice, useWebSpeech },
+        } satisfies WorkerResponse);
+        break;
+      }
+      case 'TRANSCRIBE': {
+        const res = await asr.transcribe(req.pcm16k, req.sourceLang);
+        self.postMessage({ id: req.id, type: 'RESULT', ok: true, data: res } satisfies WorkerResponse);
+        break;
+      }
+      case 'TRANSLATE': {
+        const translated = await translator.translate(
+          req.text,
+          req.sourceLang,
+          req.targetLang
+        );
+        self.postMessage({
+          id: req.id,
+          type: 'RESULT',
+          ok: true,
+          data: translated,
+        } satisfies WorkerResponse);
+        break;
+      }
+      case 'SYNTHESIZE_PHONEMES': {
+        const wavBuffer = await tts.synthesizeFromPhonemes(req.phonemeIds, req.rate);
+        self.postMessage(
+          { id: req.id, type: 'RESULT', ok: true, data: wavBuffer } satisfies WorkerResponse,
+          [wavBuffer]
+        );
+        break;
+      }
+      case 'DISPOSE_STAGE': {
+        if (req.stage === 'asr' || req.stage === 'all') await asr.dispose();
+        if (req.stage === 'mt' || req.stage === 'all') await translator.dispose();
+        if (req.stage === 'tts' || req.stage === 'all') await tts.dispose();
+        self.postMessage({ id: req.id, type: 'RESULT', ok: true, data: true } satisfies WorkerResponse);
+        break;
+      }
+    }
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err);
+    self.postMessage({ id: req.id, type: 'RESULT', ok: false, error } satisfies WorkerResponse);
+  }
+};

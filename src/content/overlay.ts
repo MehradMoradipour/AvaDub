@@ -313,15 +313,40 @@ function startYouTubeCaptionWatcher(): void {
   }, 300);
 }
 
+function controlActiveVideo(action: 'pause' | 'play'): void {
+  const videos = Array.from(document.querySelectorAll('video'));
+  if (!videos.length) return;
+  // Pick the largest visible video player on the page
+  const primary = videos.sort(
+    (a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight
+  )[0];
+  if (!primary) return;
+
+  if (action === 'pause') {
+    if (!primary.paused) {
+      primary.dataset.avadubPaused = '1';
+      primary.pause();
+    }
+  } else if (action === 'play') {
+    if (primary.dataset.avadubPaused === '1') {
+      delete primary.dataset.avadubPaused;
+      void primary.play().catch(() => {});
+    }
+  }
+}
+
 if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
   chrome.runtime.onMessage.addListener((message: RuntimeMessage) => {
     if (message.type === 'CONTENT_SHOW_SUBTITLE') {
       overlay.show(message.subtitle, message.settings);
     } else if (message.type === 'CONTENT_SHOW_STATUS') {
       overlay.showStatus(message.status, message.detail, message.isRunning);
+    } else if (message.type === 'CONTENT_VIDEO_CONTROL') {
+      controlActiveVideo(message.action);
     } else if (message.type === 'CONTENT_UPDATE_SETTINGS') {
       overlay.updateSettings(message.settings);
     } else if (message.type === 'CONTENT_CLEAR_SUBTITLE') {
+      controlActiveVideo('play');
       overlay.clear();
       ytDedup.reset();
     }

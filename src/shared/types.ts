@@ -1,3 +1,5 @@
+import type { LogEntry } from './logger';
+
 export type UiLanguage = 'fa' | 'en';
 
 export type LanguageCode = 'auto' | 'en' | 'fa';
@@ -7,6 +9,8 @@ export type HardwareTierId =
   | 'balanced'
   | 'high-quality'
   | 'max-quality';
+
+export type OutputMode = 'subtitles' | 'dub-and-subtitles' | 'dub-only';
 
 export type EngineMode = 'local' | 'byok';
 
@@ -74,16 +78,20 @@ export interface AvaDubSettings {
   uiLanguage: UiLanguage;
   sourceLang: LanguageCode;
   targetLang: Exclude<LanguageCode, 'auto'>;
+  outputMode: OutputMode;
   tier: HardwareTierId;
   asrModelId: string;
   mtModelId: string;
   ttsModelId: string;
+  ollamaModel: string;
   engineMode: EngineMode;
   audioSource: AudioSourceMode;
   enableDubbing: boolean;
   enableSubtitles: boolean;
   showSourceSubtitle: boolean;
   useYoutubeCaptions: boolean;
+  autoPauseVideo: boolean;
+  smartSyncPause: boolean;
   originalVolume: number; // 0..1 (ducking level during dubbing)
   dubVolume: number; // 0..1
   dubRate: number; // 0.75..1.5
@@ -99,25 +107,29 @@ export const DEFAULT_SETTINGS: AvaDubSettings = {
   uiLanguage: 'fa',
   sourceLang: 'en',
   targetLang: 'fa',
+  outputMode: 'dub-and-subtitles',
   tier: 'balanced',
   asrModelId: 'onnx-community/whisper-base',
   mtModelId: 'Xenova/nllb-200-distilled-600M',
   ttsModelId: 'fa_IR-amir-medium',
+  ollamaModel: 'gemma3:4b',
   engineMode: 'local',
   audioSource: 'tab',
   enableDubbing: true,
   enableSubtitles: true,
   showSourceSubtitle: true,
-  useYoutubeCaptions: true,
+  useYoutubeCaptions: false,
+  autoPauseVideo: true,
+  smartSyncPause: true,
   originalVolume: 0.15,
   dubVolume: 1.0,
-  dubRate: 1.05,
+  dubRate: 1.0,
   vadThreshold: 0.015,
-  maxChunkSeconds: 5.5,
-  minSilenceMs: 550,
+  maxChunkSeconds: 4.8,
+  minSilenceMs: 520,
   persianVoiceId: 'fa_IR-amir-medium',
   englishVoiceId: 'en_US-hfc_female-medium',
-  preferChromeTranslator: true,
+  preferChromeTranslator: false,
 };
 
 export interface ExtensionStateSnapshot {
@@ -131,6 +143,7 @@ export interface ExtensionStateSnapshot {
   storage: StorageInventory | null;
   models: Record<PipelineStage, ModelProgress>;
   recentSubtitles: SubtitlePayload[];
+  logs: LogEntry[];
   audioLevel: number;
 }
 
@@ -141,6 +154,7 @@ export type RuntimeMessage =
   | { type: 'AVADUB_UPDATE_SETTINGS'; settings: Partial<AvaDubSettings> }
   | { type: 'AVADUB_PRELOAD_TIER'; tier: HardwareTierId; settings: AvaDubSettings }
   | { type: 'AVADUB_CLEAR_CACHE' }
+  | { type: 'AVADUB_CLEAR_LOGS' }
   | { type: 'AVADUB_DELETE_MODEL'; modelId: string }
   | { type: 'AVADUB_INSPECT_STORAGE' }
   | { type: 'AVADUB_DETECT_HARDWARE' }
@@ -155,13 +169,16 @@ export type RuntimeMessage =
   | { type: 'OFFSCREEN_UPDATE_SETTINGS'; settings: AvaDubSettings }
   | { type: 'OFFSCREEN_PRELOAD_TIER'; tier: HardwareTierId; settings: AvaDubSettings }
   | { type: 'OFFSCREEN_CLEAR_CACHE' }
+  | { type: 'OFFSCREEN_CLEAR_LOGS' }
   | { type: 'OFFSCREEN_DELETE_MODEL'; modelId: string }
   | { type: 'OFFSCREEN_INSPECT_STORAGE' }
   | { type: 'OFFSCREEN_DETECT_HARDWARE' }
   | { type: 'OFFSCREEN_STATE_EVENT'; state: Partial<ExtensionStateSnapshot> }
   | { type: 'OFFSCREEN_SUBTITLE_EVENT'; tabId: number; subtitle: SubtitlePayload }
+  | { type: 'OFFSCREEN_VIDEO_CONTROL'; tabId: number; action: 'pause' | 'play' }
   | { type: 'CONTENT_SHOW_SUBTITLE'; subtitle: SubtitlePayload; settings: AvaDubSettings }
   | { type: 'CONTENT_SHOW_STATUS'; status: SessionStatus; detail: string; isRunning: boolean }
+  | { type: 'CONTENT_VIDEO_CONTROL'; action: 'pause' | 'play' }
   | { type: 'CONTENT_UPDATE_SETTINGS'; settings: AvaDubSettings }
   | { type: 'CONTENT_CLEAR_SUBTITLE' }
   | { type: 'CONTENT_REQUEST_STOP' }

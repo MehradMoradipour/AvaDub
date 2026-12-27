@@ -1,10 +1,11 @@
-import type { HardwareTierId, SessionStatus, UiLanguage } from './types';
+import type { HardwareTierId, OutputMode, SessionStatus, UiLanguage } from './types';
 
 export interface Translations {
   appName: string;
   tabLive: string;
   tabModels: string;
-  tabApi: string;
+  tabLogs: string;
+  modeLabels: Record<OutputMode, string>;
   startDubbing: string;
   startWithDownload: string;
   stopDubbing: string;
@@ -16,10 +17,10 @@ export interface Translations {
   swapLanguages: string;
   webgpuShort: string;
   cpuShort: string;
-  pillDub: string;
-  pillSubtitles: string;
-  pillYtCc: string;
   mixerTitle: string;
+  autoPauseVideo: string;
+  smartSyncPause: string;
+  useYoutubeCaptions: string;
   showSourceSubtitle: string;
   originalVolume: string;
   dubVolume: string;
@@ -28,7 +29,6 @@ export interface Translations {
   modelsSummaryMissing: string;
   manageModelsLink: string;
   presetLabel: string;
-  recommendedShort: string;
   tierShort: Record<HardwareTierId, string>;
   tiers: Record<HardwareTierId, { name: string; subtitle: string }>;
   modelsHint: string;
@@ -53,9 +53,12 @@ export interface Translations {
   statusLabels: Record<SessionStatus, string>;
   livePreviewTitle: string;
   noTranscriptYet: string;
-  apiComingSoonTitle: string;
-  apiComingSoonBody: string;
-  apiProvidersList: string[];
+  logsTitle: string;
+  logsEmpty: string;
+  copyLogs: string;
+  logsCopied: string;
+  reportGitHub: string;
+  clearLogs: string;
   errorNoActiveTab: string;
   errorProtectedTab: string;
   footerPrivacy: string;
@@ -66,10 +69,15 @@ export const I18N: Record<UiLanguage, Translations> = {
     appName: 'آواداب',
     tabLive: 'پخش زنده',
     tabModels: 'مدل‌ها',
-    tabApi: 'API آنلاین',
-    startDubbing: 'شروع دوبله زنده',
-    startWithDownload: 'دانلود و شروع دوبله',
-    stopDubbing: 'توقف دوبله',
+    tabLogs: 'گزارش‌ها',
+    modeLabels: {
+      subtitles: 'فقط زیرنویس',
+      'dub-and-subtitles': 'دوبله + زیرنویس',
+      'dub-only': 'فقط صدا',
+    },
+    startDubbing: 'شروع ترجمه زنده',
+    startWithDownload: 'دانلود و شروع',
+    stopDubbing: 'توقف',
     sourceLanguage: 'زبان ویدیو',
     targetLanguage: 'ترجمه به',
     langAuto: 'خودکار',
@@ -78,19 +86,18 @@ export const I18N: Record<UiLanguage, Translations> = {
     swapLanguages: 'جابه‌جایی زبان‌ها',
     webgpuShort: 'WebGPU',
     cpuShort: 'CPU',
-    pillDub: 'صدا',
-    pillSubtitles: 'زیرنویس',
-    pillYtCc: 'زیرنویس یوتیوب',
-    mixerTitle: 'تنظیمات صدا و سرعت',
-    showSourceSubtitle: 'نمایش متن اصلی کنار ترجمه',
+    mixerTitle: 'تنظیمات همگام‌سازی و صدا',
+    autoPauseVideo: 'توقف خودکار ویدیو تا آماده شدن مدل‌ها',
+    smartSyncPause: 'مکث هوشمند ویدیو هنگام پخش دوبله (جلوگیری از تداخل)',
+    useYoutubeCaptions: 'آزمایشی: استفاده از زیرنویس انگلیسی یوتیوب (CC)',
+    showSourceSubtitle: 'نمایش متن اصلی کنار زیرنویس فارسی',
     originalVolume: 'صدای اصلی ویدیو',
     dubVolume: 'صدای دوبله',
-    dubRate: 'سرعت گفتار',
-    modelsSummaryReady: 'مدل‌ها آماده و محلی',
+    dubRate: 'سرعت گفتار (بدون تغییر لحن)',
+    modelsSummaryReady: 'مدل‌های محلی آماده',
     modelsSummaryMissing: 'نیاز به دانلود اولیه',
     manageModelsLink: 'تغییر مدل',
     presetLabel: 'سطح پیشنهادی',
-    recommendedShort: 'پیشنهادی',
     tierShort: {
       'ultra-light': 'سبک',
       balanced: 'متعادل',
@@ -99,7 +106,7 @@ export const I18N: Record<UiLanguage, Translations> = {
     },
     tiers: {
       'ultra-light': {
-        name: 'سبک (سیستم‌های ضعیف)',
+        name: 'سبک (سیستم ضعیف)',
         subtitle: 'Whisper Tiny + NLLB-200 + صدای سیستم',
       },
       balanced: {
@@ -107,21 +114,21 @@ export const I18N: Record<UiLanguage, Translations> = {
         subtitle: 'Whisper Base + NLLB-200 + صدای عصبی فارسی Piper',
       },
       'high-quality': {
-        name: 'دقیق (GPU / اپل سیلیکون)',
-        subtitle: 'Whisper Small + NLLB-200 + صدای عصبی Piper',
+        name: 'دقیق (GPU / مک)',
+        subtitle: 'Whisper Small + NLLB-200 / Ollama + Piper',
       },
       'max-quality': {
         name: 'حداکثر کیفیت (GPU قوی)',
-        subtitle: 'Whisper Large v3 Turbo + NLLB-200 + صدای Piper',
+        subtitle: 'Whisper Large v3 Turbo + Ollama/NLLB + Piper',
       },
     },
     modelsHint:
-      'با انتخاب مدل‌ها دانلود خودکار انجام نمی‌شود؛ هر زمان آماده بودید دکمه دانلود را بزنید.',
+      'هیچ مدلی خودکار دانلود نمی‌شود. برای بهترین ترجمه فارسی محلی روی سیستم قوی، Ollama (Gemma 3) را انتخاب کنید.',
     stageAsr: 'تشخیص گفتار (ASR)',
-    stageMt: 'مترجم (MT)',
+    stageMt: 'مترجم محلی (MT)',
     stageTts: 'صدای دوبله (TTS)',
-    modelCached: 'دانلود شده',
-    modelBuiltIn: 'داخلی (۰ MB)',
+    modelCached: 'ذخیره شده',
+    modelBuiltIn: 'محلی (۰ MB مرورگر)',
     modelNeedsDownload: 'دانلود نشده',
     modelDownloading: 'دانلود',
     modelReadyLive: 'آماده',
@@ -129,44 +136,47 @@ export const I18N: Record<UiLanguage, Translations> = {
     deleteModelBtn: 'حذف',
     preloadModels: 'دانلود مدل‌های انتخاب‌شده',
     downloadingModelsBtn: 'در حال دانلود...',
-    modelsReadyBtn: 'همه مدل‌ها آماده هستند ✓',
+    modelsReadyBtn: 'مدل‌های انتخاب‌شده آماده هستند ✓',
     storageTitle: 'حافظه محلی مرورگر',
     storageLocationPath:
-      'ذخیره در حافظه امن افزونه مرورگر: Cache API (transformers-cache) و OPFS (avadub-piper). قابل پاک‌سازی از همین‌جا یا brave://settings/content/all.',
+      'ذخیره در حافظه امن افزونه Brave/Chrome: Cache API (transformers-cache) و OPFS (avadub-piper). قابل حذف از همین‌جا یا brave://settings/content/all.',
     clearCache: 'پاک کردن همه',
     cacheCleared: 'همه مدل‌های محلی پاک شدند.',
-    modelDeleted: 'مدل انتخاب‌شده حذف شد.',
+    modelDeleted: 'مدل از حافظه مرورگر حذف شد.',
     statusLabels: {
       idle: 'آماده اجرا',
       starting: 'در حال اتصال به تب...',
-      downloading: 'در حال دانلود مدل‌ها...',
-      listening: 'در حال گوش دادن...',
+      downloading: 'در حال آماده‌سازی مدل‌ها...',
+      listening: 'در حال گوش دادن به صدا...',
       processing: 'در حال ترجمه...',
       speaking: 'در حال پخش دوبله...',
       error: 'خطا رخ داد',
     },
-    livePreviewTitle: 'ترجمه‌های زنده',
-    noTranscriptYet: 'ویدیویی پخش کنید و «شروع دوبله زنده» را بزنید.',
-    apiComingSoonTitle: 'کلید API آنلاین (مرحله ۲)',
-    apiComingSoonBody:
-      'به‌زودی می‌توانید کلید شخصی خود را برای سرعت و کیفیت بالاتر اضافه کنید:',
-    apiProvidersList: [
-      'Google Gemini Live API (دوبله زنده صوت به صوت با تلفظ دقیق فارسی)',
-      'ElevenLabs Streaming TTS (صداهای بسیار طبیعی فارسی)',
-      'OpenAI Realtime / Compatible Endpoints',
-    ],
+    livePreviewTitle: 'ترجمه‌های اخیر',
+    noTranscriptYet: 'ویدیویی باز کنید و «شروع ترجمه زنده» را بزنید.',
+    logsTitle: 'گزارش‌های عیب‌یابی و زمان‌بندی (Dev)',
+    logsEmpty: 'هنوز گزارشی ثبت نشده است.',
+    copyLogs: 'کپی گزارش',
+    logsCopied: 'گزارش با موفقیت کپی شد.',
+    reportGitHub: 'ارسال خطا در GitHub',
+    clearLogs: 'پاک کردن',
     errorNoActiveTab: 'تب فعالی پیدا نشد. ابتدا یک ویدیو باز کنید.',
     errorProtectedTab: 'ضبط صدای صفحات سیستمی (chrome:// یا brave://) مجاز نیست.',
-    footerPrivacy: '۱۰۰٪ محلی و متن‌باز — بدون ارسال صدا به سرور',
+    footerPrivacy: '۱۰۰٪ محلی و متن‌باز — بدون ارسال صدا به سرور خارجی',
   },
   en: {
     appName: 'AvaDub',
     tabLive: 'Live',
     tabModels: 'Models',
-    tabApi: 'Cloud API',
-    startDubbing: 'Start Live Dubbing',
+    tabLogs: 'Logs',
+    modeLabels: {
+      subtitles: 'Subtitles',
+      'dub-and-subtitles': 'Dub + Sub',
+      'dub-only': 'Dub Only',
+    },
+    startDubbing: 'Start Live',
     startWithDownload: 'Download & Start',
-    stopDubbing: 'Stop Dubbing',
+    stopDubbing: 'Stop',
     sourceLanguage: 'Video',
     targetLanguage: 'Translate to',
     langAuto: 'Auto',
@@ -175,19 +185,18 @@ export const I18N: Record<UiLanguage, Translations> = {
     swapLanguages: 'Swap languages',
     webgpuShort: 'WebGPU',
     cpuShort: 'CPU',
-    pillDub: 'Voice',
-    pillSubtitles: 'Subtitles',
-    pillYtCc: 'YouTube CC',
-    mixerTitle: 'Audio Mixer & Speed',
-    showSourceSubtitle: 'Show original text with subtitles',
+    mixerTitle: 'Sync & Audio Controls',
+    autoPauseVideo: 'Auto-pause video while models load',
+    smartSyncPause: 'Smart-pause video while dub speaks (prevents overlap)',
+    useYoutubeCaptions: 'Experimental: Use YouTube English CC captions',
+    showSourceSubtitle: 'Show original text alongside Persian subtitle',
     originalVolume: 'Video volume',
     dubVolume: 'Dub volume',
-    dubRate: 'Speech speed',
+    dubRate: 'Speech speed (pitch-preserving)',
     modelsSummaryReady: 'Local models ready',
     modelsSummaryMissing: 'Initial download needed',
     manageModelsLink: 'Change',
     presetLabel: 'Hardware Preset',
-    recommendedShort: 'Rec',
     tierShort: {
       'ultra-light': 'Light',
       balanced: 'Balanced',
@@ -201,24 +210,24 @@ export const I18N: Record<UiLanguage, Translations> = {
       },
       balanced: {
         name: 'Balanced (Standard Laptop)',
-        subtitle: 'Whisper Base + NLLB-200 + Piper Persian Neural Voice',
+        subtitle: 'Whisper Base + NLLB-200 + Piper Persian Voice',
       },
       'high-quality': {
         name: 'High (GPU / Apple Silicon)',
-        subtitle: 'Whisper Small + NLLB-200 + Piper Neural Voice',
+        subtitle: 'Whisper Small + NLLB-200 / Ollama + Piper',
       },
       'max-quality': {
         name: 'Max (High-End GPU)',
-        subtitle: 'Whisper Large v3 Turbo + NLLB-200 + Piper Voice',
+        subtitle: 'Whisper Large v3 Turbo + Ollama/NLLB + Piper',
       },
     },
     modelsHint:
-      'Picking models never downloads automatically. Review sizes first, then click Download.',
+      'Nothing downloads automatically. For much better local Persian translation on a strong laptop, select Local Ollama (Gemma 3).',
     stageAsr: 'Speech-to-Text (ASR)',
-    stageMt: 'Translator (MT)',
+    stageMt: 'Local Translator (MT)',
     stageTts: 'Dubbing Voice (TTS)',
     modelCached: 'Saved',
-    modelBuiltIn: 'Built-in (0 MB)',
+    modelBuiltIn: 'Local (0 MB browser)',
     modelNeedsDownload: 'Not downloaded',
     modelDownloading: 'Downloading',
     modelReadyLive: 'Ready',
@@ -226,7 +235,7 @@ export const I18N: Record<UiLanguage, Translations> = {
     deleteModelBtn: 'Delete',
     preloadModels: 'Download Selected Models',
     downloadingModelsBtn: 'Downloading...',
-    modelsReadyBtn: 'All Selected Models Ready ✓',
+    modelsReadyBtn: 'Selected Models Ready ✓',
     storageTitle: 'Browser Local Storage',
     storageLocationPath:
       'Stored in Brave/Chrome sandboxed extension storage: Cache API (transformers-cache) & OPFS (avadub-piper). Remove models here or via brave://settings/content/all.',
@@ -236,25 +245,23 @@ export const I18N: Record<UiLanguage, Translations> = {
     statusLabels: {
       idle: 'Ready',
       starting: 'Connecting to tab...',
-      downloading: 'Downloading models...',
+      downloading: 'Preparing models...',
       listening: 'Listening...',
       processing: 'Translating...',
       speaking: 'Speaking...',
       error: 'Error',
     },
     livePreviewTitle: 'Live Transcript',
-    noTranscriptYet: 'Play a video and click "Start Live Dubbing".',
-    apiComingSoonTitle: 'Bring Your Own API Key (Phase 2)',
-    apiComingSoonBody:
-      'Coming next—plug in your own keys for ultra-low latency and natural Persian prosody:',
-    apiProvidersList: [
-      'Google Gemini Live API (native speech-to-speech Persian dubbing)',
-      'ElevenLabs Streaming TTS (studio-grade Persian voices)',
-      'OpenAI Realtime / Compatible endpoints',
-    ],
+    noTranscriptYet: 'Play a video and click "Start Live".',
+    logsTitle: 'Diagnostic Logs & Stage Timings (Dev)',
+    logsEmpty: 'No events logged yet.',
+    copyLogs: 'Copy Log',
+    logsCopied: 'Diagnostic report copied to clipboard.',
+    reportGitHub: 'Report on GitHub',
+    clearLogs: 'Clear',
     errorNoActiveTab: 'No active tab found. Open a video tab first.',
     errorProtectedTab: 'Cannot capture protected browser pages (chrome:// or brave://).',
-    footerPrivacy: '100% Local & Open Source — Audio stays on your device',
+    footerPrivacy: '100% Local & Open Source — No audio leaves your device',
   },
 };
 

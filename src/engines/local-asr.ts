@@ -14,16 +14,27 @@ type AsrPipelineFn = (
   options?: Record<string, unknown>
 ) => Promise<{ text?: string } | Array<{ text?: string }>>;
 
+let customWasmBaseUrl: string | null = null;
+
+export function setTransformersWasmBaseUrl(baseUrl: string): void {
+  customWasmBaseUrl = baseUrl;
+}
+
 export function configureTransformersEnv(): void {
   env.allowLocalModels = false;
   env.useBrowserCache = true;
-  if (
-    typeof chrome !== 'undefined' &&
-    chrome.runtime &&
-    typeof chrome.runtime.getURL === 'function' &&
-    env.backends?.onnx?.wasm
-  ) {
-    env.backends.onnx.wasm.wasmPaths = chrome.runtime.getURL('wasm/transformers/');
+  if (env.backends?.onnx?.wasm) {
+    // Single-threaded WASM avoids SharedArrayBuffer hangs in extension workers without COOP/COEP
+    env.backends.onnx.wasm.numThreads = 1;
+    if (customWasmBaseUrl) {
+      env.backends.onnx.wasm.wasmPaths = `${customWasmBaseUrl}transformers/`;
+    } else if (
+      typeof chrome !== 'undefined' &&
+      chrome.runtime &&
+      typeof chrome.runtime.getURL === 'function'
+    ) {
+      env.backends.onnx.wasm.wasmPaths = chrome.runtime.getURL('wasm/transformers/');
+    }
   }
 }
 

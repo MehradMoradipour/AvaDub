@@ -1,5 +1,6 @@
 import { formatBytes } from '../engines/model-cache';
 import { getDirection, getTranslations } from '../shared/i18n';
+import { buildGitHubIssueUrl, formatLogsAsReport } from '../shared/logger';
 import { isRtlLanguage } from '../shared/persian';
 import {
   ASR_MODEL_OPTIONS,
@@ -14,6 +15,7 @@ import type {
   ExtensionStateSnapshot,
   HardwareTierId,
   LanguageCode,
+  OutputMode,
   PipelineStage,
   RuntimeMessage,
   UiLanguage,
@@ -26,33 +28,34 @@ function byId<T extends HTMLElement>(id: string): T {
   return el as T;
 }
 
-type PopupTab = 'live' | 'models' | 'api';
+type PopupTab = 'live' | 'models' | 'logs';
 
 let settings: AvaDubSettings = { ...DEFAULT_SETTINGS };
 let state: ExtensionStateSnapshot | null = null;
 let activeTab: PopupTab = 'live';
 
 function showError(message: string | null): void {
+  const wrap = byId('error-wrap');
   const banner = byId<HTMLParagraphElement>('error-banner');
   if (!message) {
     banner.textContent = '';
-    banner.classList.add('hidden');
+    wrap.classList.add('hidden');
   } else {
     banner.textContent = message;
-    banner.classList.remove('hidden');
+    wrap.classList.remove('hidden');
   }
 }
 
-function showTransientNote(text: string): void {
-  const note = byId('cache-note');
+function showNote(id: string, text: string): void {
+  const note = byId(id);
   note.textContent = text;
   note.classList.remove('hidden');
-  window.setTimeout(() => note.classList.add('hidden'), 3500);
+  window.setTimeout(() => note.classList.add('hidden'), 3200);
 }
 
 function switchTab(tab: PopupTab): void {
   activeTab = tab;
-  for (const name of ['live', 'models', 'api'] as const) {
+  for (const name of ['live', 'models', 'logs'] as const) {
     const isCurrent = name === activeTab;
     byId(`tab-${name}`).classList.toggle('active', isCurrent);
     byId(`tab-${name}`).setAttribute('aria-selected', String(isCurrent));
@@ -74,10 +77,11 @@ function isModelCached(modelId: string): { cached: boolean; bytes: number; built
 }
 
 function getMissingModelStats(): { missingCount: number; missingMB: number } {
+  const needTts = settings.outputMode !== 'subtitles';
   const selectedIds = [
     settings.asrModelId,
     settings.mtModelId,
-    ...(settings.enableDubbing ? [settings.ttsModelId] : []),
+    ...(needTts ? [settings.ttsModelId] : []),
   ];
   let missingCount = 0;
   let missingMB = 0;
@@ -89,6 +93,23 @@ function getMissingModelStats(): { missingCount: number; missingMB: number } {
     }
   }
   return { missingCount, missingMB };
+}
+
+function buildDiagnosticReportText(): string {
+  const manifestVersion =
+    typeof chrome !== 'undefined' && chrome.runtime?.getManifest
+      ? chrome.runtime.getManifest().version
+      : '0.1.0';
+  return formatLogsAsReport({
+    version: manifestVersion,
+    browserUA: navigator.userAgent,
+    webgpu: Boolean(state?.hardware?.hasWebGPU),
+    tier: settings.tier,
+    asrModel: settings.asrModelId,
+    mtModel: settings.mtModelId,
+    ttsModel: settings.ttsModelId,
+    logs: state?.logs ?? [],
+  });
 }
 
 function populateModelSelects(): void {
@@ -200,6 +221,36 @@ function renderPresets(): void {
   }
 }
 
+function renderLogs(): void {
+  const t = getTranslations(settings.uiLanguage);
+  const box = byId('logs-list');
+  const logs = state?.logs ?? [];
+  box.innerHTML = '';
+
+  if (logs.length === 0) {
+    const p = document.createElement('div');
+    p.className = 'log-line';
+    p.textContent = t.logsEmpty;
+    box.appendChild(p);
+    return;
+  }
+
+  for (const entry of [...logs].reverse().slice(0, 60)) {
+    const line = document.createElement('div');
+    line.className = `log-line ${entry.level}`;
+    const time = new Date(entry.ts).toISOString().slice(11, 19);
+    const meta = entry.data
+      ? ' ' +
+        Object.entries(entry.data)
+          .filter(([, v]) => v !== undefined)
+          .map(([k, v]) => `${k}=${v}`)
+          .join(' ')
+      : '';
+    line.textContent = `[${time}] [${entry.scope}] ${entry.message}${meta}`;
+    box.appendChild(line);
+  }
+}
+
 function renderI18n(): void {
   const t = getTranslations(settings.uiLanguage);
   document.documentElement.lang = settings.uiLanguage;
@@ -208,7 +259,13 @@ function renderI18n(): void {
   byId('app-title').textContent = t.appName;
   byId('tab-live').textContent = t.tabLive;
   byId('tab-models').textContent = t.tabModels;
-  byId('tab-api').textContent = t.tabApi;
+  byId('tab-logs').textContent = t.tabLogs;
+
+  for (const mode of ['subtitles', 'dub-and-subtitles', 'dub-only'] as const) {
+    const btn = byId(`mode-${mode}`);
+    btn.textContent = t.modeLabels[mode];
+    btn.classList.toggle('active', settings.outputMode === mode);
+  }
 
   byId('lbl-source-lang').textContent = t.sourceLanguage;
   byId('lbl-target-lang').textContent = t.targetLanguage;
@@ -226,12 +283,11 @@ function renderI18n(): void {
   tgtSelect.options[1].textContent = t.langEn;
   tgtSelect.value = settings.targetLang;
 
-  byId('pill-dub').textContent = t.pillDub;
-  byId('pill-subtitles').textContent = t.pillSubtitles;
-  byId('pill-yt-cc').textContent = t.pillYtCc;
-
   byId('lbl-mixer-title').textContent = t.mixerTitle;
+  byId('lbl-auto-pause').textContent = t.autoPauseVideo;
+  byId('lbl-smart-sync').textContent = t.smartSyncPause;
   byId('lbl-show-source').textContent = t.showSourceSubtitle;
+  byId('lbl-yt-cc').textContent = t.useYoutubeCaptions;
   byId('lbl-orig-vol').textContent = t.originalVolume;
   byId('lbl-dub-vol').textContent = t.dubVolume;
   byId('lbl-dub-rate').textContent = t.dubRate;
@@ -246,17 +302,12 @@ function renderI18n(): void {
   byId('lbl-storage-path').textContent = t.storageLocationPath;
   byId('btn-clear-cache').textContent = t.clearCache;
 
-  byId('lbl-api-title').textContent = t.apiComingSoonTitle;
-  byId('lbl-api-body').textContent = t.apiComingSoonBody;
+  byId('lbl-logs-title').textContent = t.logsTitle;
+  byId('btn-copy-logs').textContent = t.copyLogs;
+  byId('btn-report-github').textContent = t.reportGitHub;
+  byId('btn-error-report').textContent = t.reportGitHub;
+  byId('btn-clear-logs').textContent = t.clearLogs;
   byId('footer-privacy').textContent = t.footerPrivacy;
-
-  const apiList = byId<HTMLUListElement>('api-list');
-  apiList.innerHTML = '';
-  for (const item of t.apiProvidersList) {
-    const li = document.createElement('li');
-    li.textContent = item;
-    apiList.appendChild(li);
-  }
 
   byId('btn-ui-fa').classList.toggle('active', settings.uiLanguage === 'fa');
   byId('btn-ui-en').classList.toggle('active', settings.uiLanguage === 'en');
@@ -268,16 +319,10 @@ function renderI18n(): void {
 }
 
 function renderControls(): void {
-  const setPill = (id: string, on: boolean) => {
-    const btn = byId(id);
-    btn.classList.toggle('active', on);
-    btn.setAttribute('aria-pressed', String(on));
-  };
-  setPill('pill-dub', settings.enableDubbing);
-  setPill('pill-subtitles', settings.enableSubtitles);
-  setPill('pill-yt-cc', settings.useYoutubeCaptions);
-
+  byId<HTMLInputElement>('chk-auto-pause').checked = settings.autoPauseVideo;
+  byId<HTMLInputElement>('chk-smart-sync').checked = settings.smartSyncPause;
   byId<HTMLInputElement>('chk-source-sub').checked = settings.showSourceSubtitle;
+  byId<HTMLInputElement>('chk-yt-cc').checked = settings.useYoutubeCaptions;
 
   const origPct = Math.round(settings.originalVolume * 100);
   byId<HTMLInputElement>('range-orig-vol').value = String(origPct);
@@ -319,7 +364,6 @@ function renderState(): void {
       : t.cpuShort
     : '...';
 
-  // Summary strip on Live tab
   const summaryDot = byId('summary-dot');
   summaryDot.classList.toggle('ready', missingCount === 0);
   byId('summary-text').textContent =
@@ -328,7 +372,6 @@ function renderState(): void {
       : `${t.tierShort[settings.tier]} • ${t.modelsSummaryMissing} (~${missingMB} MB)`;
   byId('summary-link').textContent = t.manageModelsLink;
 
-  // Primary CTA button
   const cta = byId<HTMLButtonElement>('btn-toggle-dub');
   if (running) {
     cta.textContent = t.stopDubbing;
@@ -339,7 +382,6 @@ function renderState(): void {
     cta.classList.remove('running');
   }
 
-  // Models tab stages + download button + storage used
   renderStageRow('asr', settings.asrModelId);
   renderStageRow('mt', settings.mtModelId);
   renderStageRow('tts', settings.ttsModelId);
@@ -394,6 +436,10 @@ function renderState(): void {
 
       list.appendChild(card);
     }
+  }
+
+  if (activeTab === 'logs') {
+    renderLogs();
   }
 }
 
@@ -458,6 +504,16 @@ async function handleToggleDubbing(): Promise<void> {
   await syncState();
 }
 
+function openGitHubBugReport(): void {
+  const report = buildDiagnosticReportText();
+  void navigator.clipboard?.writeText(report).catch(() => {});
+  const title = state?.lastError
+    ? `[Bug]: ${state.lastError.slice(0, 72)}`
+    : '[Bug]: Local audio translation issue';
+  const url = buildGitHubIssueUrl(title, report);
+  void chrome.tabs.create({ url });
+}
+
 function bindEvents(): void {
   byId('btn-ui-fa').addEventListener('click', () => {
     void updateSettings({ uiLanguage: 'fa' as UiLanguage });
@@ -468,8 +524,24 @@ function bindEvents(): void {
 
   byId('tab-live').addEventListener('click', () => switchTab('live'));
   byId('tab-models').addEventListener('click', () => switchTab('models'));
-  byId('tab-api').addEventListener('click', () => switchTab('api'));
+  byId('tab-logs').addEventListener('click', () => {
+    switchTab('logs');
+    renderLogs();
+  });
   byId('btn-models-summary').addEventListener('click', () => switchTab('models'));
+
+  const bindMode = (mode: OutputMode) => {
+    byId(`mode-${mode}`).addEventListener('click', () => {
+      void updateSettings({
+        outputMode: mode,
+        enableDubbing: mode !== 'subtitles',
+        enableSubtitles: mode !== 'dub-only',
+      });
+    });
+  };
+  bindMode('subtitles');
+  bindMode('dub-and-subtitles');
+  bindMode('dub-only');
 
   byId<HTMLSelectElement>('select-source-lang').addEventListener('change', (e) => {
     void updateSettings({ sourceLang: (e.target as HTMLSelectElement).value as LanguageCode });
@@ -498,18 +570,17 @@ function bindEvents(): void {
     void handleToggleDubbing();
   });
 
-  byId('pill-dub').addEventListener('click', () => {
-    void updateSettings({ enableDubbing: !settings.enableDubbing });
+  byId<HTMLInputElement>('chk-auto-pause').addEventListener('change', (e) => {
+    void updateSettings({ autoPauseVideo: (e.target as HTMLInputElement).checked });
   });
-  byId('pill-subtitles').addEventListener('click', () => {
-    void updateSettings({ enableSubtitles: !settings.enableSubtitles });
+  byId<HTMLInputElement>('chk-smart-sync').addEventListener('change', (e) => {
+    void updateSettings({ smartSyncPause: (e.target as HTMLInputElement).checked });
   });
-  byId('pill-yt-cc').addEventListener('click', () => {
-    void updateSettings({ useYoutubeCaptions: !settings.useYoutubeCaptions });
-  });
-
   byId<HTMLInputElement>('chk-source-sub').addEventListener('change', (e) => {
     void updateSettings({ showSourceSubtitle: (e.target as HTMLInputElement).checked });
+  });
+  byId<HTMLInputElement>('chk-yt-cc').addEventListener('change', (e) => {
+    void updateSettings({ useYoutubeCaptions: (e.target as HTMLInputElement).checked });
   });
 
   byId<HTMLInputElement>('range-orig-vol').addEventListener('input', (e) => {
@@ -546,7 +617,7 @@ function bindEvents(): void {
           modelId: getModelId(),
         } satisfies RuntimeMessage)
         .then(async () => {
-          showTransientNote(getTranslations(settings.uiLanguage).modelDeleted);
+          showNote('cache-note', getTranslations(settings.uiLanguage).modelDeleted);
           await syncState();
         });
     });
@@ -573,9 +644,23 @@ function bindEvents(): void {
     void chrome.runtime
       .sendMessage({ type: 'AVADUB_CLEAR_CACHE' } satisfies RuntimeMessage)
       .then(async () => {
-        showTransientNote(getTranslations(settings.uiLanguage).cacheCleared);
+        showNote('cache-note', getTranslations(settings.uiLanguage).cacheCleared);
         await syncState();
       });
+  });
+
+  byId('btn-copy-logs').addEventListener('click', () => {
+    const report = buildDiagnosticReportText();
+    void navigator.clipboard?.writeText(report).then(() => {
+      showNote('logs-note', getTranslations(settings.uiLanguage).logsCopied);
+    });
+  });
+  byId('btn-report-github').addEventListener('click', () => openGitHubBugReport());
+  byId('btn-error-report').addEventListener('click', () => openGitHubBugReport());
+  byId('btn-clear-logs').addEventListener('click', () => {
+    void chrome.runtime
+      .sendMessage({ type: 'AVADUB_CLEAR_LOGS' } satisfies RuntimeMessage)
+      .then(() => syncState());
   });
 }
 

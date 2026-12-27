@@ -21,15 +21,22 @@
         </div>
       </header>
 
-      <!-- Clean 3-Tab Navigation -->
+      <!-- Clean 3-Tab Navigation (Live | Models | Logs) -->
       <nav class="nav-tabs" role="tablist">
         <button id="tab-live" class="nav-tab active" type="button" role="tab" aria-selected="true"></button>
         <button id="tab-models" class="nav-tab" type="button" role="tab" aria-selected="false"></button>
-        <button id="tab-api" class="nav-tab" type="button" role="tab" aria-selected="false"></button>
+        <button id="tab-logs" class="nav-tab" type="button" role="tab" aria-selected="false"></button>
       </nav>
 
-      <!-- TAB 1: LIVE (Focused, Uncluttered Player View) -->
+      <!-- TAB 1: LIVE -->
       <main id="panel-live" class="panel">
+        <!-- 3 Clear Output Modes: Subtitles | Dub + Sub | Dub Only -->
+        <div class="mode-seg" role="radiogroup">
+          <button id="mode-subtitles" class="mode-btn" type="button"></button>
+          <button id="mode-dub-and-subtitles" class="mode-btn active" type="button"></button>
+          <button id="mode-dub-only" class="mode-btn" type="button"></button>
+        </div>
+
         <!-- Language Bar -->
         <div class="lang-bar">
           <div class="lang-col">
@@ -50,7 +57,7 @@
           </div>
         </div>
 
-        <!-- Hero Status + Primary CTA Card -->
+        <!-- Hero Status + Primary CTA -->
         <section class="hero">
           <div class="hero-status">
             <span id="status-dot" class="dot idle"></span>
@@ -70,23 +77,31 @@
           </button>
 
           <button id="btn-toggle-dub" class="cta-btn" type="button"></button>
-          <p id="error-banner" class="error-box hidden" role="alert"></p>
+          <div id="error-wrap" class="error-box hidden" role="alert">
+            <p id="error-banner"></p>
+            <button id="btn-error-report" class="error-report-btn" type="button"></button>
+          </div>
         </section>
 
-        <!-- Quick Feature Pills -->
-        <div class="pill-row">
-          <button id="pill-dub" class="feat-pill active" type="button" aria-pressed="true"></button>
-          <button id="pill-subtitles" class="feat-pill active" type="button" aria-pressed="true"></button>
-          <button id="pill-yt-cc" class="feat-pill active" type="button" aria-pressed="true"></button>
-        </div>
-
-        <!-- Collapsible Audio Mixer (Keeps Live Tab Clean) -->
+        <!-- Collapsible Sync & Audio Controls -->
         <details class="mixer">
           <summary id="lbl-mixer-title" class="mixer-summary"></summary>
           <div class="mixer-body">
             <label class="check-row">
+              <input id="chk-auto-pause" type="checkbox" />
+              <span id="lbl-auto-pause"></span>
+            </label>
+            <label class="check-row">
+              <input id="chk-smart-sync" type="checkbox" />
+              <span id="lbl-smart-sync"></span>
+            </label>
+            <label class="check-row">
               <input id="chk-source-sub" type="checkbox" />
               <span id="lbl-show-source"></span>
+            </label>
+            <label class="check-row">
+              <input id="chk-yt-cc" type="checkbox" />
+              <span id="lbl-yt-cc"></span>
             </label>
             <div class="slider-row">
               <div class="slider-head">
@@ -105,9 +120,9 @@
             <div class="slider-row">
               <div class="slider-head">
                 <label id="lbl-dub-rate" for="range-dub-rate"></label>
-                <span id="val-dub-rate" class="mono">1.05x</span>
+                <span id="val-dub-rate" class="mono">1.00x</span>
               </div>
-              <input id="range-dub-rate" type="range" min="75" max="150" step="5" value="105" />
+              <input id="range-dub-rate" type="range" min="75" max="150" step="5" value="100" />
             </div>
           </div>
         </details>
@@ -121,9 +136,8 @@
         </section>
       </main>
 
-      <!-- TAB 2: MODELS (Clean, Transparent Local Model Manager) -->
+      <!-- TAB 2: MODELS -->
       <section id="panel-models" class="panel hidden">
-        <!-- Compact 4-Preset Segmented Bar -->
         <div class="preset-block">
           <div class="preset-head">
             <span id="lbl-preset-title" class="label-sm"></span>
@@ -134,7 +148,6 @@
 
         <p id="lbl-models-hint" class="micro-hint"></p>
 
-        <!-- 3 Individual Model Rows -->
         <div class="model-stack">
           <div class="model-row">
             <div class="model-top">
@@ -184,7 +197,6 @@
 
         <button id="btn-preload" class="dl-btn" type="button"></button>
 
-        <!-- Clean Storage Location & Cleanup Footer -->
         <div class="storage-card">
           <div class="storage-top">
             <span id="lbl-storage-title" class="storage-title"></span>
@@ -198,13 +210,18 @@
         </div>
       </section>
 
-      <!-- TAB 3: CLOUD API (Phase 2) -->
-      <section id="panel-api" class="panel hidden">
-        <div class="api-card">
-          <h2 id="lbl-api-title"></h2>
-          <p id="lbl-api-body" class="api-body"></p>
-          <ul id="api-list" class="api-list"></ul>
+      <!-- TAB 3: DEV DIAGNOSTIC LOGS & GITHUB ISSUE REPORTER -->
+      <section id="panel-logs" class="panel hidden">
+        <div class="logs-head">
+          <span id="lbl-logs-title" class="label-sm"></span>
         </div>
+        <div class="logs-actions">
+          <button id="btn-copy-logs" class="mini-btn" type="button"></button>
+          <button id="btn-report-github" class="mini-btn accent" type="button"></button>
+          <button id="btn-clear-logs" class="mini-btn" type="button"></button>
+        </div>
+        <p id="logs-note" class="ok-note hidden"></p>
+        <div id="logs-list" class="logs-box" dir="ltr"></div>
       </section>
 
       <footer id="footer-privacy" class="footer"></footer>

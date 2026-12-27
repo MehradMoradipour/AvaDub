@@ -23,7 +23,7 @@ export const DEFAULT_PIPER_VOICES: Record<Exclude<LanguageCode, 'auto'>, string>
   en: 'en_US-hfc_female-medium',
 };
 
-interface PiperVoiceConfig {
+export interface PiperVoiceConfig {
   audio: { sample_rate: number };
   espeak: { voice: string };
   inference: {
@@ -34,11 +34,11 @@ interface PiperVoiceConfig {
   speaker_id_map?: Record<string, number>;
 }
 
-type CreatePiperPhonemizeFn = (moduleArg: {
-  print: (line: string) => void;
-  printErr: (line: string) => void;
-  locateFile: (file: string) => string;
-}) => Promise<{ callMain: (args: string[]) => void }>;
+let customOrtBaseUrl: string | null = null;
+
+export function setOrtWasmBaseUrl(baseUrl: string): void {
+  customOrtBaseUrl = baseUrl;
+}
 
 /**
  * Encodes mono Float32 PCM samples into a 16-bit PCM WAV ArrayBuffer.
@@ -146,6 +146,14 @@ export class LocalTTS implements TTSEngine {
   private session: ort.InferenceSession | null = null;
   private voiceConfig: PiperVoiceConfig | null = null;
 
+  getEspeakVoice(): string {
+    return this.voiceConfig?.espeak?.voice || 'fa';
+  }
+
+  isUsingWebSpeech(): boolean {
+    return this.activeBackend === 'web-speech';
+  }
+
   async init(
     modelId: string,
     targetLang: Exclude<LanguageCode, 'auto'>,
@@ -191,14 +199,17 @@ export class LocalTTS implements TTSEngine {
     });
 
     try {
-      if (
+      if (customOrtBaseUrl) {
+        ort.env.wasm.wasmPaths = `${customOrtBaseUrl}ort/`;
+      } else if (
         typeof chrome !== 'undefined' &&
         chrome.runtime &&
         typeof chrome.runtime.getURL === 'function'
       ) {
         ort.env.wasm.wasmPaths = chrome.runtime.getURL('wasm/ort/');
       }
-      ort.env.wasm.numThreads = Math.min(4, navigator.hardwareConcurrency || 2);
+      // Single-threaded WASM avoids pthread stalls in extensions without COOP/COEP
+      ort.env.wasm.numThreads = 1;
 
       let configBytes = await readOpfsFile(configFile);
       if (!configBytes) {
@@ -262,6 +273,48 @@ export class LocalTTS implements TTSEngine {
     }
   }
 
+  /**
+   * Runs Piper ONNX inference from pre-computed phoneme IDs using native
+   * length_scale tempo control (zero pitch shift!). Runs cleanly inside ai-worker.ts.
+   */
+  async synthesizeFromPhonemes(
+    phonemeIds: number[],
+    rate = 1.0
+  ): Promise<ArrayBuffer> {
+    if (!this.session || !this.voiceConfig || phonemeIds.length === 0) {
+      return new ArrayBuffer(0);
+    }
+
+    const clampedRate = Math.max(0.75, Math.min(1.5, rate));
+    const scaledLength = this.voiceConfig.inference.length_scale / clampedRate;
+    const bigIds = BigInt64Array.from(phonemeIds.map((id) => BigInt(id)));
+
+    const feeds: Record<string, ort.Tensor> = {
+      input: new ort.Tensor('int64', bigIds, [1, phonemeIds.length]),
+      input_lengths: new ort.Tensor(
+        'int64',
+        BigInt64Array.from([BigInt(phonemeIds.length)]),
+        [1]
+      ),
+      scales: new ort.Tensor('float32', [
+        this.voiceConfig.inference.noise_scale,
+        scaledLength,
+        this.voiceConfig.inference.noise_w,
+      ]),
+    };
+
+    if (
+      this.voiceConfig.speaker_id_map &&
+      Object.keys(this.voiceConfig.speaker_id_map).length > 0
+    ) {
+      feeds.sid = new ort.Tensor('int64', BigInt64Array.from([0n]), [1]);
+    }
+
+    const output = await this.session.run(feeds);
+    const audioData = output.output.data as Float32Array;
+    return pcmToWavBuffer(audioData, this.voiceConfig.audio.sample_rate);
+  }
+
   async synthesize(
     text: string,
     targetLang: Exclude<LanguageCode, 'auto'>,
@@ -271,105 +324,8 @@ export class LocalTTS implements TTSEngine {
       targetLang === 'fa' ? preparePersianForTts(text) : text.trim();
     if (!cleanText) return {};
 
-    if (this.activeBackend === 'piper-onnx' && this.session && this.voiceConfig) {
-      try {
-        const phonemeIds = await this.phonemize(cleanText, this.voiceConfig.espeak.voice);
-        if (phonemeIds.length > 0) {
-          const bigIds = BigInt64Array.from(phonemeIds.map((id) => BigInt(id)));
-          const feeds: Record<string, ort.Tensor> = {
-            input: new ort.Tensor('int64', bigIds, [1, phonemeIds.length]),
-            input_lengths: new ort.Tensor(
-              'int64',
-              BigInt64Array.from([BigInt(phonemeIds.length)]),
-              [1]
-            ),
-            scales: new ort.Tensor('float32', [
-              this.voiceConfig.inference.noise_scale,
-              this.voiceConfig.inference.length_scale,
-              this.voiceConfig.inference.noise_w,
-            ]),
-          };
-
-          if (
-            this.voiceConfig.speaker_id_map &&
-            Object.keys(this.voiceConfig.speaker_id_map).length > 0
-          ) {
-            feeds.sid = new ort.Tensor('int64', BigInt64Array.from([0n]), [1]);
-          }
-
-          const output = await this.session.run(feeds);
-          const audioData = output.output.data as Float32Array;
-          const wavBuffer = pcmToWavBuffer(audioData, this.voiceConfig.audio.sample_rate);
-          return { blob: new Blob([wavBuffer], { type: 'audio/wav' }) };
-        }
-      } catch {
-        // Fall back cleanly to browser voice
-      }
-    }
-
     await this.speakWithWebSpeech(cleanText, targetLang, options);
     return { spokenDirectly: true };
-  }
-
-  private async phonemize(text: string, espeakVoice: string): Promise<number[]> {
-    const factory = (
-      globalThis as unknown as { createPiperPhonemize?: CreatePiperPhonemizeFn }
-    ).createPiperPhonemize;
-    if (typeof factory !== 'function') {
-      throw new Error('Local piper_phonemize runtime is not loaded');
-    }
-
-    const baseUrl =
-      typeof chrome !== 'undefined' &&
-      chrome.runtime &&
-      typeof chrome.runtime.getURL === 'function'
-        ? chrome.runtime.getURL('wasm/')
-        : 'wasm/';
-
-    return new Promise<number[]>((resolve, reject) => {
-      const collected: number[] = [];
-      let settled = false;
-
-      void factory({
-        print: (line: string) => {
-          try {
-            const parsed = JSON.parse(line) as { phoneme_ids?: number[] };
-            if (Array.isArray(parsed.phoneme_ids)) {
-              collected.push(...parsed.phoneme_ids);
-            }
-          } catch {
-            // Ignore non-JSON output
-          }
-        },
-        printErr: (line: string) => {
-          if (!settled && line.trim()) {
-            settled = true;
-            reject(new Error(line));
-          }
-        },
-        locateFile: (file: string) => `${baseUrl}${file}`,
-      })
-        .then((mod) => {
-          mod.callMain([
-            '-l',
-            espeakVoice,
-            '--input',
-            JSON.stringify([{ text }]),
-            '--espeak_data',
-            '/espeak-ng-data',
-          ]);
-          if (!settled) {
-            settled = true;
-            resolve(collected);
-          }
-        })
-        .catch((err) => {
-          if (!settled) {
-            settled = true;
-            reject(err);
-          }
-        });
-    });
   }
 
   private speakWithWebSpeech(
@@ -384,7 +340,7 @@ export class LocalTTS implements TTSEngine {
     return new Promise<void>((resolve) => {
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = targetLang === 'fa' ? 'fa-IR' : 'en-US';
-      utterance.rate = Math.max(0.75, Math.min(1.6, options?.rate ?? 1.05));
+      utterance.rate = Math.max(0.75, Math.min(1.5, options?.rate ?? 1.0));
       utterance.volume = Math.max(0, Math.min(1, options?.volume ?? 1.0));
 
       const voices = speechSynthesis.getVoices();

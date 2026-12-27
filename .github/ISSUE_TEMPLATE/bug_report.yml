@@ -1,0 +1,22 @@
+name: Bug Report
+description: Report a bug or error in AvaDub (with optional diagnostic logs)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping improve AvaDub! Please paste your sanitized AvaDub diagnostic log below (no audio or private keys are included).
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      placeholder: Describe what you expected vs. what happened...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: AvaDub Diagnostic Logs
+      description: Click "Copy Log" or "Report on GitHub" inside AvaDub's Logs panel.
+      render: text

@@ -9,6 +9,7 @@ import {
 } from './local-asr';
 
 const NLLB_DEFAULT_MODEL = 'Xenova/nllb-200-distilled-600M';
+const OLLAMA_ENDPOINT = 'http://127.0.0.1:11434';
 
 interface ChromeTranslatorSession {
   translate(input: string): Promise<string>;
@@ -54,13 +55,14 @@ export async function checkChromeTranslatorSupport(
 }
 
 export class LocalTranslator implements TranslatorEngine {
-  readonly id = 'local-nllb-or-chrome-translator';
+  readonly id = 'local-nllb-ollama-chrome-translator';
   readonly isLocal = true;
 
   private nllbPipeline: MtPipelineFn | null = null;
   private loadedKey: string | null = null;
   private chromeSessions = new Map<string, ChromeTranslatorSession>();
   private preferChrome = false;
+  private ollamaModel: string | null = null;
   private targetModelId = NLLB_DEFAULT_MODEL;
 
   async init(
@@ -71,11 +73,61 @@ export class LocalTranslator implements TranslatorEngine {
   ): Promise<void> {
     configureTransformersEnv();
     this.preferChrome = modelId === 'chrome-built-in-translator';
+    this.ollamaModel = modelId.startsWith('ollama:') ? modelId.slice('ollama:'.length) : null;
     this.targetModelId =
-      modelId && modelId !== 'chrome-built-in-translator'
+      modelId &&
+      modelId !== 'chrome-built-in-translator' &&
+      !modelId.startsWith('ollama:')
         ? modelId
         : NLLB_DEFAULT_MODEL;
 
+    // 1. Local Ollama native LLM (100% local on user's machine, far better Persian than NLLB)
+    if (this.ollamaModel) {
+      onProgress?.({
+        stage: 'mt',
+        modelId,
+        status: 'downloading',
+        progress: 30,
+      });
+      try {
+        const res = await fetch(`${OLLAMA_ENDPOINT}/api/tags`);
+        if (!res.ok) {
+          throw new Error(`Ollama returned HTTP ${res.status}`);
+        }
+        const data = (await res.json()) as { models?: Array<{ name: string }> };
+        const installed = (data.models ?? []).map((m) => m.name);
+        const matched = installed.find(
+          (name) => name === this.ollamaModel || name.startsWith(`${this.ollamaModel}:`)
+        );
+        if (!matched) {
+          throw new Error(
+            `Ollama is running, but "${this.ollamaModel}" is not installed. Run: ollama pull ${this.ollamaModel}`
+          );
+        }
+        onProgress?.({
+          stage: 'mt',
+          modelId,
+          status: 'ready',
+          progress: 100,
+        });
+        return;
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Cannot connect to local Ollama at http://127.0.0.1:11434 (ensure OLLAMA_ORIGINS=* is set)';
+        onProgress?.({
+          stage: 'mt',
+          modelId,
+          status: 'error',
+          progress: 0,
+          error: msg,
+        });
+        throw new Error(`Local Ollama (${this.ollamaModel}): ${msg}`);
+      }
+    }
+
+    // 2. Chrome Built-in Translator API
     if (this.preferChrome) {
       const supported = await checkChromeTranslatorSupport('en', 'fa');
       if (supported) {
@@ -89,6 +141,7 @@ export class LocalTranslator implements TranslatorEngine {
       }
     }
 
+    // 3. In-browser local NLLB-200
     await this.ensureNllb(onProgress);
   }
 
@@ -157,6 +210,33 @@ export class LocalTranslator implements TranslatorEngine {
       return targetLang === 'fa' ? normalizePersianText(trimmed) : trimmed;
     }
 
+    // 1. Local Ollama translation (natural spoken Persian!)
+    if (this.ollamaModel) {
+      const targetName = targetLang === 'fa' ? 'natural spoken Persian (Farsi)' : 'natural English';
+      const prompt =
+        targetLang === 'fa'
+          ? `Translate the following spoken subtitle into natural, fluent, conversational Persian (Farsi) for voice dubbing. Output ONLY the Persian translation with zero explanation or quotes:\n${trimmed}`
+          : `Translate the following text into ${targetName}. Output ONLY the translation:\n${trimmed}`;
+
+      const res = await fetch(`${OLLAMA_ENDPOINT}/api/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: this.ollamaModel,
+          prompt,
+          stream: false,
+          options: { temperature: 0.2, num_predict: 120 },
+        }),
+      });
+      if (!res.ok) {
+        throw new Error(`Ollama generate failed (${res.status})`);
+      }
+      const data = (await res.json()) as { response?: string };
+      const out = (data.response ?? '').replace(/^["«']+|["»']+$/g, '').trim();
+      return targetLang === 'fa' ? normalizePersianText(out) : out;
+    }
+
+    // 2. Chrome Built-in Translator
     if (this.preferChrome) {
       const api = getChromeTranslatorApi();
       if (api) {
@@ -186,6 +266,7 @@ export class LocalTranslator implements TranslatorEngine {
       }
     }
 
+    // 3. In-browser NLLB-200 with repetition guards to prevent infinite looping
     if (!this.nllbPipeline) {
       await this.ensureNllb();
     }
@@ -193,7 +274,9 @@ export class LocalTranslator implements TranslatorEngine {
     const result = await this.nllbPipeline!(trimmed, {
       src_lang: NLLB_LANG_CODES[sourceLang],
       tgt_lang: NLLB_LANG_CODES[targetLang],
-      max_new_tokens: 256,
+      max_new_tokens: 120,
+      repetition_penalty: 1.25,
+      no_repeat_ngram_size: 3,
     });
 
     const translated = Array.isArray(result)
@@ -210,5 +293,6 @@ export class LocalTranslator implements TranslatorEngine {
     this.chromeSessions.clear();
     this.nllbPipeline = null;
     this.loadedKey = null;
+    this.ollamaModel = null;
   }
 }
