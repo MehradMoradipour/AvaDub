@@ -195,9 +195,7 @@ export class LocalWhisperASR implements ASREngine {
       chunk_length_s: 30,
       stride_length_s: 5,
       task: 'transcribe',
-      max_new_tokens: 96,
-      repetition_penalty: 1.2,
-      no_repeat_ngram_size: 3,
+      max_new_tokens: 128,
       return_timestamps: false,
     };
 
