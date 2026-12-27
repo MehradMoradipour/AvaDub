@@ -135,7 +135,7 @@ export const DEFAULT_SETTINGS: AvaDubSettings = {
   outputMode: 'dub-and-subtitles',
   tier: 'balanced',
   asrModelId: 'onnx-community/whisper-base',
-  mtModelId: 'onnx-community/Qwen3-0.6B-ONNX',
+  mtModelId: 'Xenova/nllb-200-distilled-600M',
   ttsModelId: 'fa_IR-mana-medium',
   engineMode: 'local',
   audioSource: 'tab',

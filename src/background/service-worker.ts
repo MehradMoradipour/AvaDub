@@ -43,12 +43,12 @@ async function loadSettings(): Promise<AvaDubSettings> {
   const stored = await chrome.storage.local.get(STORAGE_KEY);
   const raw = stored[STORAGE_KEY] as Partial<AvaDubSettings> | undefined;
   currentSettings = { ...DEFAULT_SETTINGS, ...(raw ?? {}) };
-  // Migrate monolithic >1.7 GB models that exceed Chrome's single-buffer allocation limit
+  // Migrate removed/experimental models that caused OOM or gibberish back to verified NLLB-200
   if (
-    currentSettings.mtModelId === 'onnx-community/Qwen2.5-1.5B-Instruct' ||
-    currentSettings.mtModelId === 'onnx-community/Qwen2.5-3B-Instruct'
+    currentSettings.mtModelId.startsWith('onnx-community/Qwen') ||
+    currentSettings.mtModelId.startsWith('ollama:')
   ) {
-    currentSettings.mtModelId = 'onnx-community/gemma-3-1b-it-ONNX';
+    currentSettings.mtModelId = 'Xenova/nllb-200-distilled-600M';
   }
   return currentSettings;
 }

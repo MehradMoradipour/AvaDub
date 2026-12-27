@@ -149,19 +149,19 @@ export const I18N: Record<UiLanguage, Translations> = {
     tiers: {
       'ultra-light': {
         name: 'سبک (CPU)',
-        subtitle: 'Whisper Tiny + Qwen 2.5 0.5B + صدای سیستم',
+        subtitle: 'Whisper Tiny + NLLB-200 + صدای سیستم',
       },
       balanced: {
         name: 'متعادل (پیشنهادی)',
-        subtitle: 'Whisper Base + Qwen 3 0.6B + صدای مانا',
+        subtitle: 'Whisper Base + NLLB-200 + صدای مانا',
       },
       'high-quality': {
         name: 'دقیق (GPU / مک)',
-        subtitle: 'Whisper Small + Gemma 3 1B + صدای مانا',
+        subtitle: 'Whisper Small + NLLB-200 + صدای مانا',
       },
       'max-quality': {
         name: 'حداکثر کیفیت (GPU قوی)',
-        subtitle: 'Whisper Large v3 Turbo + Gemma 3 1B + صدای مانا',
+        subtitle: 'Whisper Large v3 Turbo + NLLB-200 + صدای مانا',
       },
     },
     modelsHint:
@@ -273,19 +273,19 @@ export const I18N: Record<UiLanguage, Translations> = {
     tiers: {
       'ultra-light': {
         name: 'Light (CPU)',
-        subtitle: 'Whisper Tiny + Qwen 2.5 0.5B + OS Voice',
+        subtitle: 'Whisper Tiny + NLLB-200 + OS Voice',
       },
       balanced: {
         name: 'Balanced (Recommended)',
-        subtitle: 'Whisper Base + Qwen 3 0.6B + Mana Voice',
+        subtitle: 'Whisper Base + NLLB-200 + Mana Voice',
       },
       'high-quality': {
         name: 'High (GPU / Mac)',
-        subtitle: 'Whisper Small + Gemma 3 1B + Mana Voice',
+        subtitle: 'Whisper Small + NLLB-200 + Mana Voice',
       },
       'max-quality': {
         name: 'Max (High-End GPU)',
-        subtitle: 'Whisper Large v3 Turbo + Gemma 3 1B + Mana Voice',
+        subtitle: 'Whisper Large v3 Turbo + NLLB-200 + Mana Voice',
       },
     },
     modelsHint:

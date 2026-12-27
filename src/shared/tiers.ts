@@ -68,8 +68,8 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
 export const MT_MODEL_OPTIONS: SelectableModelOption[] = [
   {
     id: 'Xenova/nllb-200-distilled-600M',
-    nameEn: 'NLLB-200 Distilled 600M (CPU / Any PC)',
-    nameFa: 'NLLB-200 600M (قابل اجرا روی هر سیستم / CPU)',
+    nameEn: 'NLLB-200 Distilled 600M (Verified Local Persian)',
+    nameFa: 'NLLB-200 600M (تاییدشده و پایدار برای فارسی)',
     approxMB: 860,
     store: 'cache-api',
     sourceLabel: 'Hugging Face (ONNX)',
@@ -79,33 +79,9 @@ export const MT_MODEL_OPTIONS: SelectableModelOption[] = [
     lang: 'multi',
   },
   {
-    id: 'onnx-community/Qwen2.5-0.5B-Instruct',
-    nameEn: 'Qwen 2.5 0.5B Instruct (WebGPU — Fast & Compact)',
-    nameFa: 'Qwen 2.5 0.5B (شتاب WebGPU — سریع و کم‌حجم)',
-    approxMB: 420,
-    store: 'cache-api',
-    sourceLabel: 'Hugging Face (WebGPU ONNX)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4f16',
-    mtKind: 'llm',
-    lang: 'multi',
-  },
-  {
-    id: 'onnx-community/Qwen3-0.6B-ONNX',
-    nameEn: 'Qwen 3 0.6B (WebGPU — Fast Natural Persian)',
-    nameFa: 'Qwen 3 0.6B (شتاب WebGPU — فارسی سریع و روان)',
-    approxMB: 480,
-    store: 'cache-api',
-    sourceLabel: 'Hugging Face (WebGPU ONNX)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4f16',
-    mtKind: 'llm',
-    lang: 'multi',
-  },
-  {
     id: 'onnx-community/gemma-3-1b-it-ONNX',
-    nameEn: 'Gemma 3 1B Instruct (WebGPU — Best In-Browser Persian)',
-    nameFa: 'Gemma 3 1B (شتاب WebGPU — بهترین فارسی داخل مرورگر)',
+    nameEn: 'Gemma 3 1B (Experimental WebGPU LLM)',
+    nameFa: 'Gemma 3 1B (آزمایشی — نیازمند WebGPU قوی)',
     approxMB: 780,
     store: 'cache-api',
     sourceLabel: 'Hugging Face (WebGPU ONNX)',
@@ -257,7 +233,7 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
   'ultra-light': {
     id: 'ultra-light',
     order: 1,
-    approxDownloadMB: 515,
+    approxDownloadMB: 955,
     recommendedMinRamGB: 4,
     requiresWebGPU: false,
     asr: {
@@ -267,11 +243,11 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
       label: 'Whisper Tiny (q8)',
     },
     mt: {
-      backend: 'webgpu-llm',
-      modelId: 'onnx-community/Qwen2.5-0.5B-Instruct',
-      preferredDevice: 'webgpu',
-      dtype: 'q4f16',
-      label: 'Qwen 2.5 0.5B Instruct (Compact)',
+      backend: 'nllb',
+      modelId: 'Xenova/nllb-200-distilled-600M',
+      preferredDevice: 'wasm',
+      dtype: 'q8',
+      label: 'NLLB-200 Distilled 600M (q8)',
     },
     tts: {
       backend: 'web-speech',
@@ -283,7 +259,7 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
   balanced: {
     id: 'balanced',
     order: 2,
-    approxDownloadMB: 708,
+    approxDownloadMB: 1088,
     recommendedMinRamGB: 8,
     requiresWebGPU: false,
     asr: {
@@ -293,11 +269,11 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
       label: 'Whisper Base (WebGPU/WASM)',
     },
     mt: {
-      backend: 'webgpu-llm',
-      modelId: 'onnx-community/Qwen3-0.6B-ONNX',
-      preferredDevice: 'webgpu',
-      dtype: 'q4f16',
-      label: 'Qwen 3 0.6B (WebGPU)',
+      backend: 'nllb',
+      modelId: 'Xenova/nllb-200-distilled-600M',
+      preferredDevice: 'wasm',
+      dtype: 'q8',
+      label: 'NLLB-200 Distilled 600M (q8)',
     },
     tts: {
       backend: 'piper-onnx',
@@ -309,7 +285,7 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
   'high-quality': {
     id: 'high-quality',
     order: 3,
-    approxDownloadMB: 1203,
+    approxDownloadMB: 1283,
     recommendedMinRamGB: 12,
     requiresWebGPU: true,
     asr: {
@@ -319,11 +295,11 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
       label: 'Whisper Small (WebGPU)',
     },
     mt: {
-      backend: 'webgpu-llm',
-      modelId: 'onnx-community/gemma-3-1b-it-ONNX',
-      preferredDevice: 'webgpu',
-      dtype: 'q4f16',
-      label: 'Gemma 3 1B Instruct (WebGPU)',
+      backend: 'nllb',
+      modelId: 'Xenova/nllb-200-distilled-600M',
+      preferredDevice: 'wasm',
+      dtype: 'q8',
+      label: 'NLLB-200 Distilled 600M (q8)',
     },
     tts: {
       backend: 'piper-onnx',
@@ -335,7 +311,7 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
   'max-quality': {
     id: 'max-quality',
     order: 4,
-    approxDownloadMB: 1793,
+    approxDownloadMB: 1873,
     recommendedMinRamGB: 16,
     requiresWebGPU: true,
     asr: {
@@ -345,11 +321,11 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
       label: 'Whisper Large v3 Turbo (WebGPU q4)',
     },
     mt: {
-      backend: 'webgpu-llm',
-      modelId: 'onnx-community/gemma-3-1b-it-ONNX',
-      preferredDevice: 'webgpu',
-      dtype: 'q4f16',
-      label: 'Gemma 3 1B Instruct (WebGPU)',
+      backend: 'nllb',
+      modelId: 'Xenova/nllb-200-distilled-600M',
+      preferredDevice: 'wasm',
+      dtype: 'q8',
+      label: 'NLLB-200 Distilled 600M (q8)',
     },
     tts: {
       backend: 'piper-onnx',
