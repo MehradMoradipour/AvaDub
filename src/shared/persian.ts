@@ -9,6 +9,68 @@ const WHISPER_NOISE_PATTERNS: RegExp[] = [
 const PERSIAN_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
 
 /**
+ * Common English tech, brand, and tutorial terms transliterated to Persian phonetics
+ * so local Persian Piper / espeak-ng voices pronounce them smoothly instead of spelling them out.
+ */
+const ENGLISH_TO_PERSIAN_PHONETICS: Array<[RegExp, string]> = [
+  [/\bAvaDub\b/gi, 'آواداب'],
+  [/\bChatGPT\b/gi, 'چت جی پی تی'],
+  [/\bOpenAI\b/gi, 'اُپِن اِی آی'],
+  [/\bYouTube\b/gi, 'یوتیوب'],
+  [/\bShopify\b/gi, 'شاپیفای'],
+  [/\bClaude\b/gi, 'کلود'],
+  [/\bGemini\b/gi, 'جِمِنای'],
+  [/\bGoogle\b/gi, 'گوگل'],
+  [/\bChrome\b/gi, 'کروم'],
+  [/\bBrave\b/gi, 'بریو'],
+  [/\bGitHub\b/gi, 'گیت‌هاب'],
+  [/\bPython\b/gi, 'پایتون'],
+  [/\bJavaScript\b/gi, 'جاوااسکریپت'],
+  [/\bTypeScript\b/gi, 'تایپ‌اسکریپت'],
+  [/\bNext\.?js\b/gi, 'نکست جی اس'],
+  [/\bNode\.?js\b/gi, 'نود جی اس'],
+  [/\bReact\b/gi, 'ری‌اَکت'],
+  [/\bDocker\b/gi, 'داکر'],
+  [/\bLinux\b/gi, 'لینوکس'],
+  [/\bWindows\b/gi, 'ویندوز'],
+  [/\bmacOS\b/gi, 'مک اُ اس'],
+  [/\bApple\b/gi, 'اپل'],
+  [/\bMicrosoft\b/gi, 'مایکروسافت'],
+  [/\bAmazon\b/gi, 'آمازون'],
+  [/\bStripe\b/gi, 'استرایپ'],
+  [/\bInstagram\b/gi, 'اینستاگرام'],
+  [/\bTelegram\b/gi, 'تلگرام'],
+  [/\bWhatsApp\b/gi, 'واتساپ'],
+  [/\bE-?commerce\b/gi, 'ای‌کامرس'],
+  [/\bWebsite\b/gi, 'وب‌سایت'],
+  [/\bOnline\b/gi, 'آنلاین'],
+  [/\bDashboard\b/gi, 'داشبورد'],
+  [/\bPlugin\b/gi, 'پلاگین'],
+  [/\bPrompt\b/gi, 'پرامپت'],
+  [/\bServer\b/gi, 'سرور'],
+  [/\bBrowser\b/gi, 'مرورگر'],
+  [/\bWi-?Fi\b/gi, 'وای‌فای'],
+  [/\bSaaS\b/gi, 'سَس'],
+  [/\bSEO\b/gi, 'سئو'],
+  [/\bHTML\b/gi, 'اِچ تی اِم اِل'],
+  [/\bCSS\b/gi, 'سی اِس اِس'],
+  [/\bJSON\b/gi, 'جیسون'],
+  [/\bSQL\b/gi, 'اِس کیو اِل'],
+  [/\bLLM\b/gi, 'اِل اِل اِم'],
+  [/\bPDF\b/gi, 'پی دی اِف'],
+  [/\bURL\b/gi, 'یو آر اِل'],
+  [/\bVPN\b/gi, 'وی پی اِن'],
+  [/\bAPI\b/gi, 'اِی پی آی'],
+  [/\bGPU\b/gi, 'جی پی یو'],
+  [/\bCPU\b/gi, 'سی پی یو'],
+  [/\bUI\b/gi, 'یو آی'],
+  [/\bUX\b/gi, 'یو ایکس'],
+  [/\bAI\b/gi, 'اِی آی'],
+  [/\bApp\b/gi, 'اَپ'],
+  [/\bPro\b/gi, 'پرو'],
+];
+
+/**
  * Removes obvious NLLB/Whisper repetition loops (e.g. "و این و این و این").
  */
 export function stripRepetitionLoops(text: string): string {
@@ -72,28 +134,43 @@ export function normalizePersianText(input: string): string {
 
 /**
  * Preprocesses normalized Persian text specifically for local Piper / espeak-ng TTS
- * to improve syllable boundary & short-vowel pronunciation clarity.
+ * to improve vowel clarity, natural clause pauses, and English tech-word pronunciation.
  */
 export function preparePersianForTts(input: string): string {
   let text = normalizePersianText(input);
   if (!text) return '';
 
+  // Strip stray markdown formatting
+  text = text.replace(/[*_`~#]+/g, ' ');
+
   // Convert Persian/Arabic digits to ASCII digits (espeak-ng Persian number rules parse ASCII cleanly)
   text = text.replace(/[۰-۹]/g, (d) => String(PERSIAN_DIGITS.indexOf(d)));
   text = text.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
 
-  // Expand common symbols & acronyms that confuse Persian G2P phonemizers
+  // Verbalize currency-before-number (e.g. $99 -> 99 دلار) and multipliers (10x -> 10 برابر)
   text = text
+    .replace(/\$\s*(\d+(?:[.,]\d+)?)/g, '$1 دلار ')
+    .replace(/€\s*(\d+(?:[.,]\d+)?)/g, '$1 یورو ')
+    .replace(/\b24\/7\b/g, ' بیست و چهار ساعته ')
+    .replace(/\b(\d+(?:\.\d+)?)\s*x\b/gi, '$1 برابر ')
+    .replace(/\bv(\d+(?:\.\d+)?)\b/gi, 'نسخه $1')
     .replace(/%/g, ' درصد ')
     .replace(/\$/g, ' دلار ')
     .replace(/€/g, ' یورو ')
     .replace(/&/g, ' و ')
-    .replace(/\+/g, ' به علاوه ')
-    .replace(/\bAI\b/gi, 'اِی آی')
-    .replace(/\bAPI\b/gi, 'اِی پی آی')
-    .replace(/\bGPU\b/gi, 'جی پی یو')
-    .replace(/\bCPU\b/gi, 'سی پی یو')
+    .replace(/\+/g, ' به علاوه ');
+
+  // Transliterate common English brands & tech terms so Persian TTS reads them smoothly
+  for (const [pattern, replacement] of ENGLISH_TO_PERSIAN_PHONETICS) {
+    text = text.replace(pattern, replacement);
+  }
+
+  // Convert ellipses and dashes into Persian commas for natural brief breathing pauses
+  text = text
+    .replace(/\.{2,}|…/g, '، ')
+    .replace(/\s*[–—]\s*/g, '، ')
     .replace(/[«»"()[\]{}]/g, ' ')
+    .replace(/\s+([،؛؟!.])/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
 

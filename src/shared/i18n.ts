@@ -60,6 +60,10 @@ export interface Translations {
   modelReadyLive: string;
   modelError: string;
   deleteModelBtn: string;
+  testVoiceBtn: string;
+  testingVoiceBtn: string;
+  exportSrtBtn: string;
+  noSubtitlesToExport: string;
   preloadModels: string;
   downloadingModelsBtn: string;
   modelsReadyBtn: string;
@@ -157,11 +161,11 @@ export const I18N: Record<UiLanguage, Translations> = {
       },
       'high-quality': {
         name: 'دقیق (GPU / مک)',
-        subtitle: 'Whisper Small + NLLB-200 + صدای مانا',
+        subtitle: 'Whisper Small + Gemma 2 2B WebLLM + صدای مانا',
       },
       'max-quality': {
         name: 'حداکثر کیفیت (GPU قوی)',
-        subtitle: 'Whisper Large v3 Turbo + NLLB-200 + صدای مانا',
+        subtitle: 'Whisper Large v3 Turbo + Gemma 2 2B WebLLM + صدای مانا',
       },
     },
     modelsHint:
@@ -177,6 +181,10 @@ export const I18N: Record<UiLanguage, Translations> = {
     modelReadyLive: 'آماده در رم',
     modelError: 'خطا',
     deleteModelBtn: 'حذف',
+    testVoiceBtn: '▶ تست',
+    testingVoiceBtn: 'پخش...',
+    exportSrtBtn: 'دانلود SRT',
+    noSubtitlesToExport: 'هنوز زیرنویسی برای دانلود ثبت نشده است.',
     preloadModels: 'دانلود مدل‌های انتخاب‌شده',
     downloadingModelsBtn: 'در حال آماده‌سازی...',
     modelsReadyBtn: 'همه مدل‌های انتخاب‌شده آماده هستند ✓',
@@ -281,11 +289,11 @@ export const I18N: Record<UiLanguage, Translations> = {
       },
       'high-quality': {
         name: 'High (GPU / Mac)',
-        subtitle: 'Whisper Small + NLLB-200 + Mana Voice',
+        subtitle: 'Whisper Small + Gemma 2 2B WebLLM + Mana Voice',
       },
       'max-quality': {
         name: 'Max (High-End GPU)',
-        subtitle: 'Whisper Large v3 Turbo + NLLB-200 + Mana Voice',
+        subtitle: 'Whisper Large v3 Turbo + Gemma 2 2B WebLLM + Mana Voice',
       },
     },
     modelsHint:
@@ -301,6 +309,10 @@ export const I18N: Record<UiLanguage, Translations> = {
     modelReadyLive: 'Warm in RAM',
     modelError: 'Error',
     deleteModelBtn: 'Delete',
+    testVoiceBtn: '▶ Test',
+    testingVoiceBtn: 'Playing...',
+    exportSrtBtn: 'Export SRT',
+    noSubtitlesToExport: 'No subtitles recorded yet to export.',
     preloadModels: 'Download Selected Models',
     downloadingModelsBtn: 'Preparing...',
     modelsReadyBtn: 'All Selected Models Ready ✓',

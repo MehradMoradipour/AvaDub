@@ -1,8 +1,12 @@
 export interface VadChunkerConfig {
   sampleRate: number;
   rmsThreshold: number;
+  speechProbStart: number;
+  speechProbEnd: number;
   minSpeechMs: number;
   minSilenceMs: number;
+  softMaxChunkMs: number;
+  microPauseMs: number;
   maxChunkMs: number;
   preRollMs: number;
 }
@@ -10,11 +14,58 @@ export interface VadChunkerConfig {
 export const DEFAULT_VAD_CONFIG: VadChunkerConfig = {
   sampleRate: 16000,
   rmsThreshold: 0.015,
+  speechProbStart: 0.48,
+  speechProbEnd: 0.30,
   minSpeechMs: 550,
-  minSilenceMs: 550,
-  maxChunkMs: 5500,
+  minSilenceMs: 520,
+  softMaxChunkMs: 3800,
+  microPauseMs: 160,
+  maxChunkMs: 6200,
   preRollMs: 300,
 };
+
+export interface AutoFitRateParams {
+  baseRate: number;
+  sourceDurationMs: number;
+  phonemeCount: number;
+  avgPhonemesPerSec?: number;
+  queueDepth?: number;
+  maxRate?: number;
+}
+
+/**
+ * Computes a pitch-preserving Piper speaking rate (via length_scale) so longer
+ * Persian translations stay naturally synchronized with the video without constant pausing.
+ */
+export function computeAutoFitRate(params: AutoFitRateParams): number {
+  const baseRate = Math.max(0.75, Math.min(1.5, params.baseRate || 1.0));
+  const maxRate = Math.max(baseRate, Math.min(1.45, params.maxRate ?? Math.min(1.35, baseRate * 1.3)));
+  const avgPps = Math.max(6, params.avgPhonemesPerSec ?? 13.5);
+  const queueDepth = Math.max(0, params.queueDepth ?? 0);
+
+  if (params.phonemeCount <= 0 || params.sourceDurationMs <= 0) {
+    return baseRate;
+  }
+
+  // Estimated duration at baseRate
+  const estimatedMs = ((params.phonemeCount / avgPps) * 1000) / baseRate;
+  // Allow slight breathing room; tighten budget when items are already queued
+  const targetWindowMs = Math.max(
+    900,
+    params.sourceDurationMs * (queueDepth > 0 ? 0.82 : 0.96)
+  );
+
+  let neededRate = baseRate;
+  if (estimatedMs > targetWindowMs) {
+    neededRate = baseRate * (estimatedMs / targetWindowMs);
+  }
+  if (queueDepth > 0) {
+    neededRate = Math.max(neededRate, baseRate * (1 + Math.min(0.18, queueDepth * 0.09)));
+  }
+
+  const clamped = Math.max(baseRate, Math.min(maxRate, neededRate));
+  return Math.round(clamped * 100) / 100;
+}
 
 export function computeRms(samples: Float32Array): number {
   if (samples.length === 0) return 0;
@@ -60,8 +111,12 @@ export function downsampleTo16k(
 }
 
 /**
- * Energy-based Voice Activity Detection (VAD) chunker with pre-roll buffer
- * so the first syllable of speech is never clipped.
+ * Hybrid Neural + Energy Voice Activity Detection (VAD) chunker:
+ * - Accepts optional Silero VAD neural speech probability (with start/end hysteresis)
+ *   and falls back seamlessly to RMS energy when neural VAD isn't available.
+ * - Uses pre-roll so word onsets are never clipped.
+ * - Uses soft-max clause-boundary cutting (brief micro-pause between softMaxChunkMs
+ *   and maxChunkMs) to avoid slicing sentences mid-word.
  */
 export class VadSpeechChunker {
   private config: VadChunkerConfig;
@@ -78,6 +133,12 @@ export class VadSpeechChunker {
 
   updateConfig(patch: Partial<VadChunkerConfig>): void {
     this.config = { ...this.config, ...patch };
+    if (this.config.softMaxChunkMs >= this.config.maxChunkMs) {
+      this.config.softMaxChunkMs = Math.max(
+        1800,
+        Math.round(this.config.maxChunkMs * 0.72)
+      );
+    }
   }
 
   reset(): void {
@@ -90,12 +151,22 @@ export class VadSpeechChunker {
   }
 
   /**
-   * Pushes a 16kHz PCM frame. Returns a completed speech utterance when a pause
-   * or max-duration boundary is reached, otherwise null.
+   * Pushes a 16kHz PCM frame with optional neural speech probability [0..1].
+   * Returns a completed speech utterance when a pause, clause micro-pause,
+   * or hard max-duration boundary is reached, otherwise null.
    */
-  push(frame: Float32Array): { rms: number; segment: Float32Array | null } {
+  push(
+    frame: Float32Array,
+    speechProb?: number
+  ): { rms: number; isVoice: boolean; speechProb?: number; segment: Float32Array | null } {
     const rms = computeRms(frame);
-    const isVoice = rms >= this.config.rmsThreshold;
+    const isVoice =
+      typeof speechProb === 'number'
+        ? this.inSpeech
+          ? speechProb >= this.config.speechProbEnd
+          : speechProb >= this.config.speechProbStart
+        : rms >= this.config.rmsThreshold;
+
     const maxPreRollSamples = Math.floor(
       (this.config.preRollMs / 1000) * this.config.sampleRate
     );
@@ -104,6 +175,12 @@ export class VadSpeechChunker {
     );
     const minSilenceSamples = Math.floor(
       (this.config.minSilenceMs / 1000) * this.config.sampleRate
+    );
+    const softMaxSamples = Math.floor(
+      (this.config.softMaxChunkMs / 1000) * this.config.sampleRate
+    );
+    const microPauseSamples = Math.floor(
+      (this.config.microPauseMs / 1000) * this.config.sampleRate
     );
     const maxChunkSamples = Math.floor(
       (this.config.maxChunkMs / 1000) * this.config.sampleRate
@@ -128,7 +205,7 @@ export class VadSpeechChunker {
           if (removed) this.preRollSamples -= removed.length;
         }
       }
-      return { rms, segment: null };
+      return { rms, isVoice, speechProb, segment: null };
     }
 
     // Currently inside a speech segment
@@ -141,31 +218,30 @@ export class VadSpeechChunker {
       this.silenceSamples += copy.length;
     }
 
+    const activeSpeechSamples = this.speechSamples - this.silenceSamples;
     const reachedPause =
       this.silenceSamples >= minSilenceSamples &&
-      this.speechSamples - this.silenceSamples >= minSpeechSamples;
+      activeSpeechSamples >= minSpeechSamples;
+    const reachedClauseBreak =
+      this.speechSamples >= softMaxSamples &&
+      this.silenceSamples >= microPauseSamples &&
+      activeSpeechSamples >= minSpeechSamples;
     const reachedMax = this.speechSamples >= maxChunkSamples;
 
-    if (reachedPause || reachedMax) {
+    if (reachedPause || reachedClauseBreak || reachedMax) {
       const segment = this.flush();
-      return { rms, segment };
+      return { rms, isVoice, speechProb, segment };
     }
 
-    return { rms, segment: null };
+    return { rms, isVoice, speechProb, segment: null };
   }
 
   flush(): Float32Array | null {
-    if (this.speechSamples === 0) {
-      this.reset();
-      return null;
-    }
-
     const minSpeechSamples = Math.floor(
       (this.config.minSpeechMs / 1000) * this.config.sampleRate
     );
-    const voiceSamples = this.speechSamples - this.silenceSamples;
-
-    if (voiceSamples < minSpeechSamples) {
+    const activeSpeechSamples = this.speechSamples - this.silenceSamples;
+    if (this.speechSamples === 0 || activeSpeechSamples < minSpeechSamples) {
       this.reset();
       return null;
     }

@@ -10,6 +10,7 @@ const STORAGE_KEY = 'avadub_settings_v1';
 const OFFSCREEN_PATH = 'offscreen.html';
 
 let currentSettings: AvaDubSettings = { ...DEFAULT_SETTINGS };
+let sessionSubtitles: SubtitlePayload[] = [];
 
 let state: ExtensionStateSnapshot = {
   isRunning: false,
@@ -43,10 +44,11 @@ async function loadSettings(): Promise<AvaDubSettings> {
   const stored = await chrome.storage.local.get(STORAGE_KEY);
   const raw = stored[STORAGE_KEY] as Partial<AvaDubSettings> | undefined;
   currentSettings = { ...DEFAULT_SETTINGS, ...(raw ?? {}) };
-  // Migrate removed/experimental models back to verified NLLB-200
+  // Migrate removed/experimental models back to verified local translators
   if (
     currentSettings.mtModelId.startsWith('onnx-community/Qwen') ||
     currentSettings.mtModelId.startsWith('onnx-community/gemma') ||
+    currentSettings.mtModelId.startsWith('Qwen2.5-') ||
     currentSettings.mtModelId.startsWith('ollama:')
   ) {
     currentSettings.mtModelId = 'Xenova/nllb-200-distilled-600M';
@@ -202,6 +204,7 @@ async function startTabDubbing(
   await ensureOffscreenDocument();
 
   const streamId = await acquireCleanStreamId(tabId);
+  sessionSubtitles = [];
 
   state = {
     ...state,
@@ -210,6 +213,7 @@ async function startTabDubbing(
     status: 'starting',
     statusDetail: '',
     lastError: null,
+    recentSubtitles: [],
   };
   updateBadge(true, false);
 
@@ -356,6 +360,30 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         .catch((err) => sendResponse({ ok: false, error: String(err) }));
       return true;
     }
+    case 'AVADUB_PREVIEW_VOICE': {
+      void (async () => {
+        await ensureOffscreenDocument();
+        const res = await chrome.runtime.sendMessage({
+          type: 'OFFSCREEN_PREVIEW_VOICE',
+          voiceId: message.voiceId,
+          targetLang: message.targetLang,
+          rate: message.rate,
+          volume: message.volume,
+        } satisfies RuntimeMessage);
+        sendResponse(res ?? { ok: true });
+      })().catch((err) =>
+        sendResponse({
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+      return true;
+    }
+    case 'AVADUB_EXPORT_SUBTITLES': {
+      sendResponse({ ok: true, subtitles: sessionSubtitles });
+      return false;
+    }
+    case 'CONTENT_UPDATE_SETTING_PATCH':
     case 'AVADUB_UPDATE_SETTINGS': {
       void (async () => {
         currentSettings = await saveSettings(message.settings);
@@ -435,6 +463,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       return false;
     }
     case 'OFFSCREEN_SUBTITLE_EVENT': {
+      sessionSubtitles = [...sessionSubtitles, message.subtitle].slice(-500);
       const nextSubtitles: SubtitlePayload[] = [
         message.subtitle,
         ...state.recentSubtitles,

@@ -1,4 +1,5 @@
 import { detectTextDirection, isRtlLanguage } from '../shared/persian';
+import { exportSubtitlesToSrt } from '../shared/subtitles-export';
 import type {
   AvaDubSettings,
   RuntimeMessage,
@@ -8,27 +9,101 @@ import type {
 import { YouTubeCaptionDeduplicator } from './yt-captions';
 
 const HOST_ID = 'avadub-subtitle-overlay-host';
+const POS_STORAGE_KEY = 'avadub_overlay_pos_v1';
 const AUTO_HIDE_MS = 10000;
 
 const STATUS_BADGE_TEXT: Record<SessionStatus, string> = {
   idle: '',
   starting: 'AvaDub • Starting...',
-  downloading: 'AvaDub • Downloading models...',
+  downloading: 'AvaDub • Downloading...',
   listening: 'AvaDub • Listening',
   processing: 'AvaDub • Translating...',
   speaking: 'AvaDub • Dubbing',
   error: 'AvaDub • Error',
 };
 
+function triggerSrtDownload(subtitles: SubtitlePayload[], includeSource: boolean): void {
+  const srt = exportSubtitlesToSrt(subtitles, includeSource);
+  if (!srt) return;
+  const blob = new Blob([srt], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `avadub-subtitles-${new Date().toISOString().slice(0, 10)}.srt`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 class SubtitleOverlay {
   private host: HTMLElement | null = null;
   private statusPill: HTMLDivElement | null = null;
   private statusDot: HTMLSpanElement | null = null;
   private statusText: HTMLSpanElement | null = null;
+  private muteBtn: HTMLButtonElement | null = null;
+  private ccBtn: HTMLButtonElement | null = null;
   private box: HTMLDivElement | null = null;
   private translatedEl: HTMLDivElement | null = null;
   private sourceEl: HTMLDivElement | null = null;
   private hideTimer: number | null = null;
+  private currentSettings: Partial<AvaDubSettings> = {
+    enableDubbing: true,
+    showSourceSubtitle: true,
+    subtitleFontSize: 20,
+  };
+  private localSubtitles: SubtitlePayload[] = [];
+
+  private sendSettingPatch(patch: Partial<AvaDubSettings>): void {
+    this.currentSettings = { ...this.currentSettings, ...patch };
+    this.syncToolbarButtons();
+    if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+      void chrome.runtime.sendMessage({
+        type: 'CONTENT_UPDATE_SETTING_PATCH',
+        settings: patch,
+      } satisfies RuntimeMessage);
+    }
+  }
+
+  private syncToolbarButtons(): void {
+    if (this.muteBtn) {
+      const dubOn = this.currentSettings.enableDubbing !== false;
+      this.muteBtn.textContent = dubOn ? '🔊' : '🔇';
+      this.muteBtn.title = dubOn ? 'Mute dub voice' : 'Unmute dub voice';
+      this.muteBtn.classList.toggle('off', !dubOn);
+    }
+    if (this.ccBtn) {
+      const showSrc = this.currentSettings.showSourceSubtitle !== false;
+      this.ccBtn.classList.toggle('off', !showSrc);
+      this.ccBtn.title = showSrc ? 'Hide original text' : 'Show original text';
+    }
+    if (this.translatedEl && this.currentSettings.subtitleFontSize) {
+      this.translatedEl.style.fontSize = `${this.currentSettings.subtitleFontSize}px`;
+    }
+  }
+
+  private restoreSavedPosition(host: HTMLElement): void {
+    try {
+      const raw = window.localStorage?.getItem(POS_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as { left?: number; top?: number };
+      if (
+        typeof parsed.left === 'number' &&
+        typeof parsed.top === 'number' &&
+        Number.isFinite(parsed.left) &&
+        Number.isFinite(parsed.top)
+      ) {
+        const clampedLeft = Math.max(8, Math.min(window.innerWidth - 120, parsed.left));
+        const clampedTop = Math.max(8, Math.min(window.innerHeight - 70, parsed.top));
+        host.style.left = `${clampedLeft}px`;
+        host.style.top = `${clampedTop}px`;
+        host.style.bottom = 'auto';
+        host.style.transform = 'none';
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
 
   private ensureMounted(): void {
     if (this.host && document.contains(this.host)) return;
@@ -45,7 +120,8 @@ class SubtitleOverlay {
     host.style.flexDirection = 'column';
     host.style.alignItems = 'center';
     host.style.gap = '8px';
-    host.style.maxWidth = '82vw';
+    host.style.maxWidth = '84vw';
+    this.restoreSavedPosition(host);
 
     const shadow = host.attachShadow({ mode: 'open' });
     const style = document.createElement('style');
@@ -53,10 +129,10 @@ class SubtitleOverlay {
       .avadub-pill {
         display: none;
         align-items: center;
-        gap: 8px;
-        padding: 5px 12px;
+        gap: 6px;
+        padding: 5px 10px;
         border-radius: 999px;
-        background: rgba(15, 23, 42, 0.88);
+        background: rgba(15, 23, 42, 0.86);
         backdrop-filter: blur(12px);
         -webkit-backdrop-filter: blur(12px);
         border: 1px solid rgba(148, 163, 184, 0.25);
@@ -66,6 +142,11 @@ class SubtitleOverlay {
         font-size: 12px;
         font-weight: 600;
         pointer-events: auto;
+        opacity: 0.78;
+        transition: opacity 0.18s ease;
+      }
+      .avadub-pill:hover {
+        opacity: 1;
       }
       .avadub-pill.visible {
         display: inline-flex;
@@ -75,6 +156,7 @@ class SubtitleOverlay {
         height: 8px;
         border-radius: 50%;
         background: #10b981;
+        flex-shrink: 0;
       }
       .avadub-dot.downloading,
       .avadub-dot.starting,
@@ -84,9 +166,35 @@ class SubtitleOverlay {
       .avadub-dot.error {
         background: #ef4444;
       }
+      .avadub-status-text {
+        margin-right: 2px;
+      }
+      .avadub-sep {
+        width: 1px;
+        height: 13px;
+        background: rgba(148, 163, 184, 0.28);
+      }
+      .avadub-ctrl {
+        border: none;
+        background: rgba(255, 255, 255, 0.1);
+        color: #f8fafc;
+        border-radius: 999px;
+        padding: 2px 7px;
+        font-size: 11px;
+        font-weight: 700;
+        cursor: pointer;
+        font-family: inherit;
+        transition: background 0.15s ease;
+      }
+      .avadub-ctrl:hover {
+        background: rgba(255, 255, 255, 0.24);
+      }
+      .avadub-ctrl.off {
+        opacity: 0.5;
+      }
       .avadub-stop {
         border: none;
-        background: rgba(239, 68, 68, 0.22);
+        background: rgba(239, 68, 68, 0.24);
         color: #fecaca;
         border-radius: 999px;
         padding: 2px 8px;
@@ -96,7 +204,7 @@ class SubtitleOverlay {
         font-family: inherit;
       }
       .avadub-stop:hover {
-        background: rgba(239, 68, 68, 0.45);
+        background: rgba(239, 68, 68, 0.48);
       }
       .avadub-box {
         display: none;
@@ -138,6 +246,78 @@ class SubtitleOverlay {
     const statusDot = document.createElement('span');
     statusDot.className = 'avadub-dot';
     const statusText = document.createElement('span');
+    statusText.className = 'avadub-status-text';
+
+    const sep = document.createElement('span');
+    sep.className = 'avadub-sep';
+
+    const muteBtn = document.createElement('button');
+    muteBtn.className = 'avadub-ctrl';
+    muteBtn.type = 'button';
+    muteBtn.textContent = '🔊';
+    muteBtn.addEventListener('click', () => {
+      const nextDub = this.currentSettings.enableDubbing === false;
+      this.sendSettingPatch({
+        enableDubbing: nextDub,
+        outputMode: nextDub ? 'dub-and-subtitles' : 'subtitles',
+      });
+    });
+
+    const fontDownBtn = document.createElement('button');
+    fontDownBtn.className = 'avadub-ctrl';
+    fontDownBtn.type = 'button';
+    fontDownBtn.textContent = 'A-';
+    fontDownBtn.title = 'Smaller subtitles';
+    fontDownBtn.addEventListener('click', () => {
+      const nextSize = Math.max(14, (this.currentSettings.subtitleFontSize ?? 20) - 2);
+      this.sendSettingPatch({ subtitleFontSize: nextSize });
+    });
+
+    const fontUpBtn = document.createElement('button');
+    fontUpBtn.className = 'avadub-ctrl';
+    fontUpBtn.type = 'button';
+    fontUpBtn.textContent = 'A+';
+    fontUpBtn.title = 'Larger subtitles';
+    fontUpBtn.addEventListener('click', () => {
+      const nextSize = Math.min(32, (this.currentSettings.subtitleFontSize ?? 20) + 2);
+      this.sendSettingPatch({ subtitleFontSize: nextSize });
+    });
+
+    const ccBtn = document.createElement('button');
+    ccBtn.className = 'avadub-ctrl';
+    ccBtn.type = 'button';
+    ccBtn.textContent = 'CC';
+    ccBtn.addEventListener('click', () => {
+      const nextShow = this.currentSettings.showSourceSubtitle === false;
+      this.sendSettingPatch({ showSourceSubtitle: nextShow });
+      if (this.sourceEl) {
+        this.sourceEl.style.display = nextShow ? 'block' : 'none';
+      }
+    });
+
+    const srtBtn = document.createElement('button');
+    srtBtn.className = 'avadub-ctrl';
+    srtBtn.type = 'button';
+    srtBtn.textContent = 'SRT';
+    srtBtn.title = 'Download Persian subtitles (.srt)';
+    srtBtn.addEventListener('click', () => {
+      const includeSource = this.currentSettings.showSourceSubtitle !== false;
+      if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+        void chrome.runtime
+          .sendMessage({ type: 'AVADUB_EXPORT_SUBTITLES' } satisfies RuntimeMessage)
+          .then((res: { ok?: boolean; subtitles?: SubtitlePayload[] }) => {
+            const list =
+              res?.subtitles && res.subtitles.length > 0
+                ? res.subtitles
+                : this.localSubtitles;
+            triggerSrtDownload(list, includeSource);
+          })
+          .catch(() => triggerSrtDownload(this.localSubtitles, includeSource));
+      } else {
+        triggerSrtDownload(this.localSubtitles, includeSource);
+      }
+    });
+
     const stopBtn = document.createElement('button');
     stopBtn.className = 'avadub-stop';
     stopBtn.type = 'button';
@@ -153,6 +333,12 @@ class SubtitleOverlay {
 
     statusPill.appendChild(statusDot);
     statusPill.appendChild(statusText);
+    statusPill.appendChild(sep);
+    statusPill.appendChild(muteBtn);
+    statusPill.appendChild(fontDownBtn);
+    statusPill.appendChild(fontUpBtn);
+    statusPill.appendChild(ccBtn);
+    statusPill.appendChild(srtBtn);
     statusPill.appendChild(stopBtn);
 
     const box = document.createElement('div');
@@ -178,9 +364,12 @@ class SubtitleOverlay {
     this.statusPill = statusPill;
     this.statusDot = statusDot;
     this.statusText = statusText;
+    this.muteBtn = muteBtn;
+    this.ccBtn = ccBtn;
     this.box = box;
     this.translatedEl = translatedEl;
     this.sourceEl = sourceEl;
+    this.syncToolbarButtons();
   }
 
   private enableDrag(host: HTMLElement, handle: HTMLElement): void {
@@ -209,14 +398,25 @@ class SubtitleOverlay {
       if (!dragging) return;
       const dx = e.clientX - startX;
       const dy = e.clientY - startY;
-      host.style.left = `${Math.max(8, Math.min(window.innerWidth - 80, origLeft + dx))}px`;
-      host.style.top = `${Math.max(8, Math.min(window.innerHeight - 50, origTop + dy))}px`;
+      const nextLeft = Math.max(8, Math.min(window.innerWidth - 80, origLeft + dx));
+      const nextTop = Math.max(8, Math.min(window.innerHeight - 50, origTop + dy));
+      host.style.left = `${nextLeft}px`;
+      host.style.top = `${nextTop}px`;
     });
 
     window.addEventListener('mouseup', () => {
       if (!dragging) return;
       dragging = false;
       handle.style.cursor = 'grab';
+      try {
+        const rect = host.getBoundingClientRect();
+        window.localStorage?.setItem(
+          POS_STORAGE_KEY,
+          JSON.stringify({ left: Math.round(rect.left), top: Math.round(rect.top) })
+        );
+      } catch {
+        // Ignore storage errors
+      }
     });
   }
 
@@ -235,6 +435,9 @@ class SubtitleOverlay {
   }
 
   show(subtitle: SubtitlePayload, settings: AvaDubSettings): void {
+    this.currentSettings = { ...settings };
+    this.localSubtitles = [...this.localSubtitles, subtitle].slice(-300);
+
     if (!settings.enableSubtitles) {
       this.box?.classList.remove('visible');
       return;
@@ -242,6 +445,8 @@ class SubtitleOverlay {
 
     this.ensureMounted();
     if (!this.box || !this.translatedEl || !this.sourceEl) return;
+
+    this.syncToolbarButtons();
 
     const targetDir = isRtlLanguage(subtitle.targetLang)
       ? 'rtl'
@@ -252,6 +457,7 @@ class SubtitleOverlay {
 
     this.translatedEl.dir = targetDir;
     this.translatedEl.style.textAlign = targetDir === 'rtl' ? 'right' : 'left';
+    this.translatedEl.style.fontSize = `${settings.subtitleFontSize ?? 20}px`;
     this.translatedEl.textContent = subtitle.translatedText;
 
     if (settings.showSourceSubtitle && subtitle.sourceText) {
@@ -274,6 +480,8 @@ class SubtitleOverlay {
   }
 
   updateSettings(settings: AvaDubSettings): void {
+    this.currentSettings = { ...settings };
+    this.syncToolbarButtons();
     if (!settings.enableSubtitles) {
       this.box?.classList.remove('visible');
     } else if (this.sourceEl) {

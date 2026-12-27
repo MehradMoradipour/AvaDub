@@ -126,6 +126,7 @@ export interface AvaDubSettings {
   persianVoiceId: string;
   englishVoiceId: string;
   preferChromeTranslator: boolean;
+  subtitleFontSize: number; // 14..32 px
 }
 
 export const DEFAULT_SETTINGS: AvaDubSettings = {
@@ -151,9 +152,10 @@ export const DEFAULT_SETTINGS: AvaDubSettings = {
   vadThreshold: 0.015,
   maxChunkSeconds: 4.8,
   minSilenceMs: 520,
-  persianVoiceId: 'fa_IR-amir-medium',
+  persianVoiceId: 'fa_IR-mana-medium',
   englishVoiceId: 'en_US-hfc_female-medium',
   preferChromeTranslator: false,
+  subtitleFontSize: 20,
 };
 
 export interface ExtensionStateSnapshot {
@@ -184,6 +186,14 @@ export type RuntimeMessage =
   | { type: 'AVADUB_INSPECT_STORAGE' }
   | { type: 'AVADUB_DETECT_HARDWARE' }
   | {
+      type: 'AVADUB_PREVIEW_VOICE';
+      voiceId: string;
+      targetLang: Exclude<LanguageCode, 'auto'>;
+      rate: number;
+      volume: number;
+    }
+  | { type: 'AVADUB_EXPORT_SUBTITLES' }
+  | {
       type: 'OFFSCREEN_START_CAPTURE';
       streamId: string;
       tabId: number;
@@ -198,6 +208,13 @@ export type RuntimeMessage =
   | { type: 'OFFSCREEN_DELETE_MODEL'; modelId: string }
   | { type: 'OFFSCREEN_INSPECT_STORAGE' }
   | { type: 'OFFSCREEN_DETECT_HARDWARE' }
+  | {
+      type: 'OFFSCREEN_PREVIEW_VOICE';
+      voiceId: string;
+      targetLang: Exclude<LanguageCode, 'auto'>;
+      rate: number;
+      volume: number;
+    }
   | { type: 'OFFSCREEN_STATE_EVENT'; state: Partial<ExtensionStateSnapshot> }
   | { type: 'OFFSCREEN_SUBTITLE_EVENT'; tabId: number; subtitle: SubtitlePayload }
   | { type: 'OFFSCREEN_VIDEO_CONTROL'; tabId: number; action: 'pause' | 'play' }
@@ -207,5 +224,6 @@ export type RuntimeMessage =
   | { type: 'CONTENT_UPDATE_SETTINGS'; settings: AvaDubSettings }
   | { type: 'CONTENT_CLEAR_SUBTITLE' }
   | { type: 'CONTENT_REQUEST_STOP' }
+  | { type: 'CONTENT_UPDATE_SETTING_PATCH'; settings: Partial<AvaDubSettings> }
   | { type: 'CONTENT_YT_CAPTION'; text: string }
   | { type: 'OFFSCREEN_YT_CAPTION'; text: string };

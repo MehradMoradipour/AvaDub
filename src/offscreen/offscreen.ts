@@ -1,5 +1,10 @@
 import { DubPlaybackQueue } from '../audio/playback-queue';
-import { downsampleTo16k, VadSpeechChunker } from '../audio/vad-chunker';
+import { SILERO_FRAME_SAMPLES, SileroVadEngine } from '../audio/silero-vad';
+import {
+  computeAutoFitRate,
+  downsampleTo16k,
+  VadSpeechChunker,
+} from '../audio/vad-chunker';
 import { checkChromeTranslatorSupport } from '../engines/local-translator';
 import {
   clearAllCachedModels,
@@ -116,6 +121,12 @@ class OffscreenPipelineController {
   private mtWorker: WorkerChannel;
 
   private chunker = new VadSpeechChunker();
+  private sileroVad = new SileroVadEngine();
+  private pcmBuffer = new Float32Array(0);
+  private vadFrameQueue: Float32Array[] = [];
+  private isRunningVad = false;
+  private vadMode: 'silero-v5' | 'energy-rms' = 'energy-rms';
+  private avgPhonemesPerSec = 13.5;
   private playbackQueue: DubPlaybackQueue;
   private logger = new RingLogger();
 
@@ -155,8 +166,15 @@ class OffscreenPipelineController {
   private isSpeakingDub = false;
   private pausedVideoForSync = false;
 
-  private pendingSegments: Float32Array[] = [];
-  private isInferring = false;
+  private pendingAudioSegments: Array<{ pcm16k: Float32Array; durationMs: number }> = [];
+  private pendingTranslations: Array<{
+    text: string;
+    sourceDurationMs: number;
+    startedAt: number;
+    asrMs: number;
+  }> = [];
+  private isAsrBusy = false;
+  private isMtBusy = false;
   private lastLevelEmit = 0;
   private lastYtCaptionAt = 0;
   private activeSessionToken = 0;
@@ -182,9 +200,11 @@ class OffscreenPipelineController {
           this.setStatus(speaking ? 'speaking' : 'listening');
           this.updateTelemetry({ step: speaking ? 'speaking' : 'hearing' });
           if (this.settings.smartSyncPause && this.shouldDub()) {
-            if (speaking) {
+            const fallingBehind =
+              this.playbackQueue.pendingCount > 0 || this.pendingTranslations.length > 0;
+            if (speaking && fallingBehind) {
               this.controlVideo('pause');
-            } else if (!this.isInferring) {
+            } else if (!speaking && !this.isMtBusy && this.pendingTranslations.length === 0) {
               this.controlVideo('play');
             }
           }
@@ -503,8 +523,24 @@ class OffscreenPipelineController {
     this.chunker.updateConfig({
       rmsThreshold: settings.vadThreshold,
       minSilenceMs: settings.minSilenceMs,
-      maxChunkMs: Math.round(settings.maxChunkSeconds * 1000),
+      maxChunkMs: Math.max(4000, Math.round(settings.maxChunkSeconds * 1000)),
     });
+    this.pcmBuffer = new Float32Array(0);
+    this.vadFrameQueue = [];
+
+    // Warm up lightweight 639 KB Silero neural VAD in background (energy RMS runs seamlessly until ready)
+    void this.sileroVad
+      .init(chrome.runtime.getURL('wasm/'))
+      .then((ok) => {
+        if (ok && sessionToken === this.activeSessionToken) {
+          this.sileroVad.resetState();
+          this.vadMode = 'silero-v5';
+          this.log('info', 'vad', 'Silero neural VAD v5 active (filters music & noise)');
+        }
+      })
+      .catch(() => {
+        this.vadMode = 'energy-rms';
+      });
 
     try {
       const constraints: MediaStreamConstraints = {
@@ -538,23 +574,7 @@ class OffscreenPipelineController {
       this.workletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
         if (!this.isRunning || sessionToken !== this.activeSessionToken) return;
         const pcm16k = downsampleTo16k(event.data, inputSampleRate);
-        const { rms, segment } = this.chunker.push(pcm16k);
-
-        const now = Date.now();
-        if (now - this.lastLevelEmit > 160) {
-          this.lastLevelEmit = now;
-          this.audioLevel = Math.min(1, rms * 8);
-          this.emitState({ audioLevel: this.audioLevel });
-        }
-
-        // Ignore incoming chunks while models are warming up or dubbed audio is speaking
-        if (segment && this.modelsReadyForRun && !this.isSpeakingDub) {
-          const ytActive =
-            this.settings.useYoutubeCaptions && Date.now() - this.lastYtCaptionAt < 6500;
-          if (!ytActive) {
-            this.enqueueSegment(segment);
-          }
-        }
+        this.handleIncomingPcm16k(pcm16k, sessionToken);
       };
 
       source.connect(this.workletNode);
@@ -604,7 +624,7 @@ class OffscreenPipelineController {
     this.chunker.updateConfig({
       rmsThreshold: settings.vadThreshold,
       minSilenceMs: settings.minSilenceMs,
-      maxChunkMs: Math.round(settings.maxChunkSeconds * 1000),
+      maxChunkMs: Math.max(4000, Math.round(settings.maxChunkSeconds * 1000)),
     });
 
     this.playbackQueue.setVolume(settings.dubVolume);
@@ -628,7 +648,11 @@ class OffscreenPipelineController {
     }
 
     this.isRunning = false;
-    this.pendingSegments = [];
+    this.pendingAudioSegments = [];
+    this.pendingTranslations = [];
+    this.pcmBuffer = new Float32Array(0);
+    this.vadFrameQueue = [];
+    this.sileroVad.resetState();
     this.chunker.reset();
     this.playbackQueue.clear();
     if (typeof speechSynthesis !== 'undefined') {
@@ -724,60 +748,130 @@ class OffscreenPipelineController {
     return dup;
   }
 
-  private enqueueSegment(segment: Float32Array): void {
-    // Keep only the latest 1 pending audio chunk so latency never spirals
-    if (this.pendingSegments.length >= 1) {
-      this.pendingSegments.shift();
+  private handleIncomingPcm16k(pcm16k: Float32Array, sessionToken: number): void {
+    if (!this.sileroVad.isReady) {
+      const { rms, segment } = this.chunker.push(pcm16k);
+      this.emitAudioLevel(rms);
+      this.maybeEnqueueSegment(segment);
+      return;
     }
-    this.pendingSegments.push(segment);
-    if (!this.isInferring) {
-      void this.processLoop();
+
+    // Slice into exact 512-sample (32 ms) frames for Silero VAD v5
+    const combined = new Float32Array(this.pcmBuffer.length + pcm16k.length);
+    combined.set(this.pcmBuffer, 0);
+    combined.set(pcm16k, this.pcmBuffer.length);
+
+    let offset = 0;
+    while (offset + SILERO_FRAME_SAMPLES <= combined.length) {
+      this.vadFrameQueue.push(combined.slice(offset, offset + SILERO_FRAME_SAMPLES));
+      offset += SILERO_FRAME_SAMPLES;
+    }
+    this.pcmBuffer = combined.slice(offset);
+
+    // Cap backlog so VAD never lags real time
+    if (this.vadFrameQueue.length > 40) {
+      this.vadFrameQueue.splice(0, this.vadFrameQueue.length - 40);
+    }
+
+    if (!this.isRunningVad) {
+      void this.drainVadQueue(sessionToken);
     }
   }
 
-  private async processLoop(): Promise<void> {
-    if (this.isInferring) return;
-    this.isInferring = true;
+  private async drainVadQueue(sessionToken: number): Promise<void> {
+    if (this.isRunningVad) return;
+    this.isRunningVad = true;
 
     try {
-      while (this.isRunning && this.modelsReadyForRun && this.pendingSegments.length > 0) {
-        const segment = this.pendingSegments.shift();
-        if (!segment) continue;
-        await this.processSegment(segment);
-      }
-    } finally {
-      this.isInferring = false;
-      if (this.isRunning && this.modelsReadyForRun && !this.isSpeakingDub) {
-        this.setStatus('listening');
-        this.updateTelemetry({ step: 'hearing' });
-        if (this.settings.smartSyncPause && this.pausedVideoForSync) {
-          this.controlVideo('play');
+      while (
+        this.isRunning &&
+        sessionToken === this.activeSessionToken &&
+        this.vadFrameQueue.length > 0
+      ) {
+        const frame = this.vadFrameQueue.shift();
+        if (!frame) continue;
+        let speechProb: number | undefined;
+        if (this.sileroVad.isReady) {
+          try {
+            speechProb = await this.sileroVad.detectFrame(frame);
+          } catch {
+            speechProb = undefined;
+          }
         }
+        const { rms, segment } = this.chunker.push(frame, speechProb);
+        this.emitAudioLevel(rms);
+        this.maybeEnqueueSegment(segment);
       }
-    }
-  }
-
-  async handleYoutubeCaption(text: string): Promise<void> {
-    if (!this.isRunning || !this.modelsReadyForRun || !this.settings.useYoutubeCaptions) return;
-    const clean = text.trim();
-    if (!clean || this.isInferring || this.isDuplicateRecentPhrase(clean)) return;
-    this.lastYtCaptionAt = Date.now();
-    this.pendingSegments = [];
-    this.isInferring = true;
-    try {
-      await this.translateAndSpeak(clean, performance.now());
     } finally {
-      this.isInferring = false;
-      if (this.isRunning && !this.isSpeakingDub) {
-        this.setStatus('listening');
-      }
+      this.isRunningVad = false;
     }
   }
 
-  private async processSegment(pcm16k: Float32Array): Promise<void> {
+  private emitAudioLevel(rms: number): void {
+    const now = Date.now();
+    if (now - this.lastLevelEmit > 140) {
+      this.lastLevelEmit = now;
+      this.audioLevel = Math.min(1, rms * 8);
+      this.emitState({ audioLevel: this.audioLevel });
+    }
+  }
+
+  private maybeEnqueueSegment(segment: Float32Array | null): void {
+    if (!segment || !this.modelsReadyForRun) return;
+    // Tab capture never hears our offscreen dub playback; only gate mic mode to prevent echo
+    if (this.settings.audioSource === 'mic' && this.isSpeakingDub) return;
+    const ytActive =
+      this.settings.useYoutubeCaptions && Date.now() - this.lastYtCaptionAt < 6500;
+    if (!ytActive) {
+      this.enqueueSegment(segment);
+    }
+  }
+
+  private enqueueSegment(segment: Float32Array): void {
+    // Bounded queue (max 2) keeps latency low while allowing ASR + MT/TTS to overlap
+    while (this.pendingAudioSegments.length >= 2) {
+      this.pendingAudioSegments.shift();
+    }
+    const durationMs = Math.round((segment.length / 16000) * 1000);
+    this.pendingAudioSegments.push({ pcm16k: segment, durationMs });
+    if (!this.isAsrBusy) {
+      void this.asrLoop();
+    }
+  }
+
+  /**
+   * Stage 1 (asrWorker): Runs Whisper concurrently while Stage 2 (mtWorker)
+   * translates and synthesizes the previous utterance.
+   */
+  private async asrLoop(): Promise<void> {
+    if (this.isAsrBusy) return;
+    this.isAsrBusy = true;
+
+    try {
+      while (
+        this.isRunning &&
+        this.modelsReadyForRun &&
+        this.pendingAudioSegments.length > 0
+      ) {
+        const next = this.pendingAudioSegments.shift();
+        if (!next) continue;
+        await this.transcribeSegment(next.pcm16k, next.durationMs);
+      }
+    } finally {
+      this.isAsrBusy = false;
+      this.syncIdleState();
+    }
+  }
+
+  private async transcribeSegment(
+    pcm16k: Float32Array,
+    sourceDurationMs: number
+  ): Promise<void> {
     const startedAt = performance.now();
-    this.setStatus('processing');
-    this.updateTelemetry({ step: 'transcribing' });
+    if (!this.isSpeakingDub) {
+      this.setStatus('processing');
+      this.updateTelemetry({ step: 'transcribing' });
+    }
 
     try {
       const asrStart = performance.now();
@@ -803,13 +897,102 @@ class OffscreenPipelineController {
         lastAsrMs: asrMs,
       });
 
-      await this.translateAndSpeak(asrResult.text, startedAt, asrMs);
+      this.enqueueTranslation({
+        text: asrResult.text,
+        sourceDurationMs,
+        startedAt,
+        asrMs,
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.lastError = msg;
       this.log('error', 'asr', msg);
       this.emitState({ lastError: msg });
     }
+  }
+
+  private enqueueTranslation(item: {
+    text: string;
+    sourceDurationMs: number;
+    startedAt: number;
+    asrMs: number;
+  }): void {
+    while (this.pendingTranslations.length >= 2) {
+      this.pendingTranslations.shift();
+    }
+    this.pendingTranslations.push(item);
+    if (
+      this.settings.smartSyncPause &&
+      this.shouldDub() &&
+      this.isSpeakingDub &&
+      this.pendingTranslations.length >= 1
+    ) {
+      this.controlVideo('pause');
+    }
+    if (!this.isMtBusy) {
+      void this.mtLoop();
+    }
+  }
+
+  /**
+   * Stage 2 (mtWorker): Translates and speaks utterances in parallel with asrWorker.
+   */
+  private async mtLoop(): Promise<void> {
+    if (this.isMtBusy) return;
+    this.isMtBusy = true;
+
+    try {
+      while (
+        this.isRunning &&
+        this.modelsReadyForRun &&
+        this.pendingTranslations.length > 0
+      ) {
+        const next = this.pendingTranslations.shift();
+        if (!next) continue;
+        await this.translateAndSpeak(
+          next.text,
+          next.startedAt,
+          next.asrMs,
+          next.sourceDurationMs
+        );
+      }
+    } finally {
+      this.isMtBusy = false;
+      this.syncIdleState();
+    }
+  }
+
+  private syncIdleState(): void {
+    if (
+      this.isRunning &&
+      this.modelsReadyForRun &&
+      !this.isAsrBusy &&
+      !this.isMtBusy &&
+      !this.isSpeakingDub &&
+      this.pendingAudioSegments.length === 0 &&
+      this.pendingTranslations.length === 0
+    ) {
+      this.setStatus('listening');
+      this.updateTelemetry({ step: 'hearing' });
+      if (this.settings.smartSyncPause && this.pausedVideoForSync) {
+        this.controlVideo('play');
+      }
+    }
+  }
+
+  async handleYoutubeCaption(text: string): Promise<void> {
+    if (!this.isRunning || !this.modelsReadyForRun || !this.settings.useYoutubeCaptions) return;
+    const clean = text.trim();
+    if (!clean || this.isDuplicateRecentPhrase(clean)) return;
+    this.lastYtCaptionAt = Date.now();
+    this.pendingAudioSegments = [];
+    const estDurationMs = Math.max(1800, clean.split(/\s+/).length * 360);
+    this.enqueueTranslation({
+      text: clean,
+      sourceDurationMs: estDurationMs,
+      startedAt: performance.now(),
+      asrMs: 0,
+    });
   }
 
   private async phonemizeText(text: string): Promise<number[]> {
@@ -870,9 +1053,12 @@ class OffscreenPipelineController {
   async translateAndSpeak(
     sourceText: string,
     startedAt = performance.now(),
-    asrMs = 0
-  ): Promise<{ translatedText: string; audioBytes: number } | null> {
-    this.setStatus('processing');
+    asrMs = 0,
+    sourceDurationMs = 0
+  ): Promise<{ translatedText: string; audioBytes: number; effectiveRate: number } | null> {
+    if (!this.isSpeakingDub) {
+      this.setStatus('processing');
+    }
 
     try {
       await this.ensureWorkers();
@@ -922,6 +1108,7 @@ class OffscreenPipelineController {
 
       let audioBytes = 0;
       let ttsMs = 0;
+      let effectiveRate = this.settings.dubRate;
       if (this.shouldDub()) {
         this.updateTelemetry({ step: 'speaking' });
         const ttsStart = performance.now();
@@ -933,13 +1120,39 @@ class OffscreenPipelineController {
         if (!this.useWebSpeech && ttsText) {
           const phonemeIds = await this.phonemizeText(ttsText);
           if (phonemeIds.length > 0) {
+            effectiveRate = computeAutoFitRate({
+              baseRate: this.settings.dubRate,
+              sourceDurationMs,
+              phonemeCount: phonemeIds.length,
+              avgPhonemesPerSec: this.avgPhonemesPerSec,
+              queueDepth:
+                this.playbackQueue.pendingCount +
+                this.pendingTranslations.length +
+                (this.isSpeakingDub ? 1 : 0),
+            });
+
             const wavBuffer = await this.mtWorker.call<ArrayBuffer>({
               type: 'SYNTHESIZE_PHONEMES',
               phonemeIds,
-              rate: this.settings.dubRate,
+              rate: effectiveRate,
             });
             audioBytes = wavBuffer.byteLength;
             ttsMs = Math.round(performance.now() - ttsStart);
+
+            // Live-calibrate phonemes/sec from real Piper WAV duration (22050 Hz, 16-bit mono)
+            if (audioBytes > 44) {
+              const view = new DataView(wavBuffer);
+              const wavSampleRate = view.getUint32(24, true) || 22050;
+              const wavSec = (audioBytes - 44) / (2 * wavSampleRate);
+              if (wavSec > 0.2) {
+                const observedBasePps = phonemeIds.length / (wavSec * effectiveRate);
+                if (observedBasePps > 5 && observedBasePps < 30) {
+                  this.avgPhonemesPerSec =
+                    this.avgPhonemesPerSec * 0.75 + observedBasePps * 0.25;
+                }
+              }
+            }
+
             if (this.isRunning && audioBytes > 44) {
               this.playbackQueue.enqueue({
                 id: subtitle.id,
@@ -954,7 +1167,7 @@ class OffscreenPipelineController {
           await new Promise<void>((resolve) => {
             const utt = new SpeechSynthesisUtterance(ttsText);
             utt.lang = this.settings.targetLang === 'fa' ? 'fa-IR' : 'en-US';
-            utt.rate = this.settings.dubRate;
+            utt.rate = effectiveRate;
             utt.volume = Math.min(1, this.settings.dubVolume);
             utt.onend = () => resolve();
             utt.onerror = () => resolve();
@@ -966,20 +1179,80 @@ class OffscreenPipelineController {
 
       this.updateTelemetry({ lastTtsMs: ttsMs });
       this.log('info', 'pipeline', 'Utterance completed', {
+        vad: this.vadMode,
         asrMs,
         mtMs,
         ttsMs,
+        rate: effectiveRate,
         totalMs: Math.round(performance.now() - startedAt),
         audioBytes,
       });
 
-      return { translatedText, audioBytes };
+      return { translatedText, audioBytes, effectiveRate };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.lastError = msg;
       this.log('error', 'pipeline', msg);
       this.emitState({ lastError: msg });
       return null;
+    }
+  }
+
+  async previewVoice(
+    voiceId: string,
+    targetLang: Exclude<LanguageCode, 'auto'>,
+    rate = 1.0,
+    volume = 1.0
+  ): Promise<void> {
+    const sampleText =
+      targetLang === 'fa'
+        ? preparePersianForTts(
+            'سلام! این پیش‌نمایش صدای آواداب برای دوبله زنده ویدیو به فارسی است.'
+          )
+        : 'Hello! This is a preview of AvaDub local neural voice.';
+
+    this.log('info', 'tts', 'Previewing voice', { voiceId, targetLang });
+
+    if (voiceId === 'browser-speech-synthesis') {
+      if (typeof speechSynthesis !== 'undefined') {
+        speechSynthesis.cancel();
+        const utt = new SpeechSynthesisUtterance(sampleText);
+        utt.lang = targetLang === 'fa' ? 'fa-IR' : 'en-US';
+        utt.rate = Math.max(0.75, Math.min(1.5, rate));
+        utt.volume = Math.max(0, Math.min(1, volume));
+        speechSynthesis.speak(utt);
+      }
+      return;
+    }
+
+    await this.mtWorker.ensure();
+    const info = await this.mtWorker.call<{ espeakVoice: string; useWebSpeech: boolean }>({
+      type: 'INIT_TTS_ONLY',
+      ttsModelId: voiceId,
+      targetLang,
+    });
+    this.espeakVoice = info.espeakVoice || (targetLang === 'fa' ? 'fa' : 'en-us');
+    this.storage = await inspectModelCache();
+    this.emitState({ storage: this.storage });
+
+    if (info.useWebSpeech) return;
+
+    const phonemeIds = await this.phonemizeText(sampleText);
+    if (phonemeIds.length === 0) return;
+
+    const wavBuffer = await this.mtWorker.call<ArrayBuffer>({
+      type: 'SYNTHESIZE_PHONEMES',
+      phonemeIds,
+      rate,
+    });
+
+    if (wavBuffer.byteLength > 44) {
+      this.playbackQueue.enqueue({
+        id: `preview-${Date.now()}`,
+        blob: new Blob([wavBuffer], { type: 'audio/wav' }),
+        rate: 1.0,
+        volume,
+      });
     }
   }
 
@@ -1069,6 +1342,18 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
       controller.clearLogs();
       sendResponse({ ok: true });
       return false;
+    }
+    case 'OFFSCREEN_PREVIEW_VOICE': {
+      void controller
+        .previewVoice(message.voiceId, message.targetLang, message.rate, message.volume)
+        .then(() => sendResponse({ ok: true }))
+        .catch((err) =>
+          sendResponse({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        );
+      return true;
     }
     case 'OFFSCREEN_YT_CAPTION': {
       void controller.handleYoutubeCaption(message.text);

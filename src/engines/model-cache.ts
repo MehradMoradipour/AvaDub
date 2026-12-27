@@ -2,7 +2,9 @@ import { ALL_LOCAL_MODEL_IDS, findModelOption } from '../shared/tiers';
 import type { CachedModelInfo, StorageInventory } from '../shared/types';
 
 export const TRANSFORMERS_CACHE_NAME = 'transformers-cache';
+export const WEBLLM_CACHE_NAMES = ['webllm/model', 'webllm/config', 'webllm/wasm'] as const;
 export const PIPER_OPFS_DIR = 'avadub-piper';
+export const VAD_OPFS_DIR = 'avadub-vad';
 
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -82,6 +84,50 @@ export async function inspectModelCache(): Promise<StorageInventory> {
     } catch {
       // Cache API unavailable in restricted environments
     }
+
+    // 1b. Scan WebLLM sharded WebGPU Cache API entries ('webllm/model', 'webllm/config')
+    for (const bucketName of WEBLLM_CACHE_NAMES) {
+      try {
+        const cache = await caches.open(bucketName);
+        const requests = await cache.keys();
+        for (const req of requests) {
+          const matchedId = ALL_LOCAL_MODEL_IDS.find((id) => {
+            if (id.includes('/') || !id.includes('MLC')) return false;
+            const repoKey = id.replace(/-\d+k$/i, '');
+            return req.url.includes(repoKey);
+          });
+          if (!matchedId) continue;
+
+          let size = 0;
+          try {
+            const res = await cache.match(req);
+            if (res) {
+              const lenHeader = res.headers.get('content-length');
+              if (lenHeader && Number(lenHeader) > 0) {
+                size = Number(lenHeader);
+              } else {
+                const blob = await res.clone().blob();
+                size = blob.size;
+              }
+            }
+          } catch {
+            // Keep size 0 if unreadable
+          }
+
+          const entry = inv.models[matchedId];
+          if (entry) {
+            entry.fileCount += 1;
+            entry.bytes += size;
+            // WebLLM shards are ~30-50 MB each; > 50 MB confirms weights are cached
+            if (entry.bytes > 50 * 1024 * 1024) {
+              entry.cached = true;
+            }
+          }
+        }
+      } catch {
+        // Bucket does not exist yet
+      }
+    }
   }
 
   // 2. Scan Piper TTS OPFS directory
@@ -154,16 +200,33 @@ export async function deleteSingleCachedModel(modelId: string): Promise<StorageI
       }
     }
   } else if (typeof caches !== 'undefined') {
-    try {
-      const cache = await caches.open(TRANSFORMERS_CACHE_NAME);
-      const requests = await cache.keys();
-      await Promise.all(
-        requests
-          .filter((req) => req.url.includes(`/${modelId}/`))
-          .map((req) => cache.delete(req))
-      );
-    } catch {
-      // Ignore cache delete errors
+    if (opt?.mtKind === 'webllm') {
+      const repoKey = modelId.replace(/-\d+k$/i, '');
+      for (const bucketName of WEBLLM_CACHE_NAMES) {
+        try {
+          const cache = await caches.open(bucketName);
+          const requests = await cache.keys();
+          await Promise.all(
+            requests
+              .filter((req) => req.url.includes(repoKey))
+              .map((req) => cache.delete(req))
+          );
+        } catch {
+          // Ignore missing bucket
+        }
+      }
+    } else {
+      try {
+        const cache = await caches.open(TRANSFORMERS_CACHE_NAME);
+        const requests = await cache.keys();
+        await Promise.all(
+          requests
+            .filter((req) => req.url.includes(`/${modelId}/`))
+            .map((req) => cache.delete(req))
+        );
+      } catch {
+        // Ignore cache delete errors
+      }
     }
   }
 
@@ -183,6 +246,7 @@ export async function clearAllCachedModels(): Promise<StorageInventory> {
             (k) =>
               k === TRANSFORMERS_CACHE_NAME ||
               k.includes('transformers') ||
+              k.includes('webllm') ||
               k.includes('onnx') ||
               k.includes('avadub')
           )
@@ -196,7 +260,13 @@ export async function clearAllCachedModels(): Promise<StorageInventory> {
   if (typeof navigator !== 'undefined' && navigator.storage?.getDirectory) {
     try {
       const root = await navigator.storage.getDirectory();
-      await root.removeEntry(PIPER_OPFS_DIR, { recursive: true });
+      for (const dirName of [PIPER_OPFS_DIR, VAD_OPFS_DIR]) {
+        try {
+          await root.removeEntry(dirName, { recursive: true });
+        } catch {
+          // Directory may not exist
+        }
+      }
     } catch {
       // Directory may not exist
     }

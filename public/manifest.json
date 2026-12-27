@@ -26,7 +26,8 @@
   ],
   "host_permissions": [
     "https://huggingface.co/*",
-    "https://*.hf.co/*"
+    "https://*.hf.co/*",
+    "https://raw.githubusercontent.com/*"
   ],
   "background": {
     "service_worker": "service-worker.js",

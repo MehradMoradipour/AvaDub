@@ -2,6 +2,7 @@ import { formatBytes } from '../engines/model-cache';
 import { getDirection, getTranslations } from '../shared/i18n';
 import { buildGitHubIssueUrl, formatLogsAsReport } from '../shared/logger';
 import { isRtlLanguage } from '../shared/persian';
+import { exportSubtitlesToSrt } from '../shared/subtitles-export';
 import {
   ASR_MODEL_OPTIONS,
   findModelOption,
@@ -379,6 +380,8 @@ function renderI18n(): void {
   byId('lbl-dub-vol').textContent = t.dubVolume;
   byId('lbl-dub-rate').textContent = t.dubRate;
   byId('lbl-preview-title').textContent = t.livePreviewTitle;
+  byId('btn-export-srt').textContent = t.exportSrtBtn;
+  byId('btn-test-tts').textContent = t.testVoiceBtn;
 
   byId('lbl-preset-title').textContent = t.presetLabel;
   byId('lbl-models-hint').textContent = t.modelsHint;
@@ -717,6 +720,56 @@ function bindEvents(): void {
   bindDelete('asr', () => settings.asrModelId);
   bindDelete('mt', () => settings.mtModelId);
   bindDelete('tts', () => settings.ttsModelId);
+
+  byId('btn-test-tts').addEventListener('click', () => {
+    const btn = byId<HTMLButtonElement>('btn-test-tts');
+    const t = getTranslations(settings.uiLanguage);
+    btn.disabled = true;
+    btn.textContent = t.testingVoiceBtn;
+    showError(null);
+    void chrome.runtime
+      .sendMessage({
+        type: 'AVADUB_PREVIEW_VOICE',
+        voiceId: settings.ttsModelId,
+        targetLang: settings.targetLang,
+        rate: settings.dubRate,
+        volume: settings.dubVolume,
+      } satisfies RuntimeMessage)
+      .then(async (res: { ok?: boolean; error?: string }) => {
+        if (res && !res.ok) showError(res.error || 'Voice preview failed');
+        await syncState();
+      })
+      .finally(() => {
+        btn.disabled = false;
+        btn.textContent = getTranslations(settings.uiLanguage).testVoiceBtn;
+      });
+  });
+
+  byId('btn-export-srt').addEventListener('click', () => {
+    const t = getTranslations(settings.uiLanguage);
+    void chrome.runtime
+      .sendMessage({ type: 'AVADUB_EXPORT_SUBTITLES' } satisfies RuntimeMessage)
+      .then((res: { ok?: boolean; subtitles?: ExtensionStateSnapshot['recentSubtitles'] }) => {
+        const list =
+          res?.subtitles && res.subtitles.length > 0
+            ? res.subtitles
+            : state?.recentSubtitles ?? [];
+        if (list.length === 0) {
+          showError(t.noSubtitlesToExport);
+          return;
+        }
+        const srt = exportSubtitlesToSrt(list, settings.showSourceSubtitle);
+        const blob = new Blob([srt], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `avadub-subtitles-${new Date().toISOString().slice(0, 10)}.srt`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      });
+  });
 
   byId('btn-preload').addEventListener('click', () => {
     showError(null);

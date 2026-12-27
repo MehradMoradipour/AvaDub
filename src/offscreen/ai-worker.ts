@@ -44,6 +44,12 @@ export type WorkerRequest =
     }
   | {
       id: number;
+      type: 'INIT_TTS_ONLY';
+      ttsModelId: string;
+      targetLang: Exclude<LanguageCode, 'auto'>;
+    }
+  | {
+      id: number;
       type: 'SYNTHESIZE_PHONEMES';
       phonemeIds: number[];
       rate: number;
@@ -111,6 +117,19 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
           type: 'RESULT',
           ok: true,
           data: translated,
+        } satisfies WorkerResponse);
+        break;
+      }
+      case 'INIT_TTS_ONLY': {
+        await tts.init(req.ttsModelId, req.targetLang, emitProgress);
+        self.postMessage({
+          id: req.id,
+          type: 'RESULT',
+          ok: true,
+          data: {
+            espeakVoice: tts.getEspeakVoice(),
+            useWebSpeech: tts.isUsingWebSpeech(),
+          },
         } satisfies WorkerResponse);
         break;
       }

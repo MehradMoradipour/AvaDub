@@ -14,7 +14,7 @@ export interface SelectableModelOption {
   sourceLabel: string;
   preferredDevice?: ComputeDevice;
   dtype?: QuantizationDtype;
-  mtKind?: 'nllb' | 'llm' | 'chrome';
+  mtKind?: 'nllb' | 'webllm' | 'llm' | 'chrome';
   lang?: Exclude<LanguageCode, 'auto'> | 'multi';
 }
 
@@ -68,14 +68,26 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
 export const MT_MODEL_OPTIONS: SelectableModelOption[] = [
   {
     id: 'Xenova/nllb-200-distilled-600M',
-    nameEn: 'NLLB-200 Distilled 600M (Verified Local Persian)',
-    nameFa: 'NLLB-200 600M (تاییدشده و پایدار برای فارسی)',
+    nameEn: 'NLLB-200 Distilled 600M (Fast & Reliable CPU/GPU)',
+    nameFa: 'NLLB-200 600M (سریع و پایدار روی CPU و GPU)',
     approxMB: 860,
     store: 'cache-api',
     sourceLabel: 'Hugging Face (ONNX)',
     preferredDevice: 'wasm',
     dtype: 'q8',
     mtKind: 'nllb',
+    lang: 'multi',
+  },
+  {
+    id: 'gemma-2-2b-it-q4f16_1-MLC-1k',
+    nameEn: 'Gemma 2 2B WebLLM (Fluent Persian ~400ms / Sharded GPU)',
+    nameFa: 'Gemma 2 2B WebLLM (ترجمه روان و طبیعی فارسی / GPU)',
+    approxMB: 1350,
+    store: 'cache-api',
+    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
+    preferredDevice: 'webgpu',
+    dtype: 'q4f16',
+    mtKind: 'webllm',
     lang: 'multi',
   },
   {
@@ -273,7 +285,7 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
   'high-quality': {
     id: 'high-quality',
     order: 3,
-    approxDownloadMB: 1283,
+    approxDownloadMB: 1773,
     recommendedMinRamGB: 12,
     requiresWebGPU: true,
     asr: {
@@ -283,11 +295,11 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
       label: 'Whisper Small (WebGPU)',
     },
     mt: {
-      backend: 'nllb',
-      modelId: 'Xenova/nllb-200-distilled-600M',
-      preferredDevice: 'wasm',
-      dtype: 'q8',
-      label: 'NLLB-200 Distilled 600M (q8)',
+      backend: 'webgpu-llm',
+      modelId: 'gemma-2-2b-it-q4f16_1-MLC-1k',
+      preferredDevice: 'webgpu',
+      dtype: 'q4f16',
+      label: 'Gemma 2 2B WebLLM (Sharded GPU)',
     },
     tts: {
       backend: 'piper-onnx',
@@ -299,7 +311,7 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
   'max-quality': {
     id: 'max-quality',
     order: 4,
-    approxDownloadMB: 1873,
+    approxDownloadMB: 2363,
     recommendedMinRamGB: 16,
     requiresWebGPU: true,
     asr: {
@@ -309,11 +321,11 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
       label: 'Whisper Large v3 Turbo (WebGPU q4)',
     },
     mt: {
-      backend: 'nllb',
-      modelId: 'Xenova/nllb-200-distilled-600M',
-      preferredDevice: 'wasm',
-      dtype: 'q8',
-      label: 'NLLB-200 Distilled 600M (q8)',
+      backend: 'webgpu-llm',
+      modelId: 'gemma-2-2b-it-q4f16_1-MLC-1k',
+      preferredDevice: 'webgpu',
+      dtype: 'q4f16',
+      label: 'Gemma 2 2B WebLLM (Sharded GPU)',
     },
     tts: {
       backend: 'piper-onnx',

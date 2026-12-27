@@ -1,11 +1,7 @@
 import { pipeline } from '@huggingface/transformers';
 import { normalizePersianText } from '../shared/persian';
 import type { ProgressCallback, TranslatorEngine } from '../shared/providers';
-import {
-  findModelOption,
-  NLLB_LANG_CODES,
-  resolveEffectiveDevice,
-} from '../shared/tiers';
+import { findModelOption, NLLB_LANG_CODES } from '../shared/tiers';
 import type { HardwareTierId, LanguageCode } from '../shared/types';
 import {
   configureTransformersEnv,
@@ -30,17 +26,28 @@ interface ChromeTranslatorApi {
   }): Promise<ChromeTranslatorSession>;
 }
 
+interface WebLlmChatCompletion {
+  choices?: Array<{ message?: { content?: string | null } }>;
+}
+
+interface WebLlmEngineLike {
+  chat: {
+    completions: {
+      create(opts: {
+        messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
+        temperature?: number;
+        top_p?: number;
+        max_tokens?: number;
+      }): Promise<WebLlmChatCompletion>;
+    };
+  };
+  unload(): Promise<void>;
+}
+
 type MtPipelineFn = (
   text: string,
   options?: Record<string, unknown>
 ) => Promise<Array<{ translation_text?: string }> | { translation_text?: string }>;
-
-type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
-
-type LlmPipelineFn = (
-  messages: ChatMessage[],
-  options?: Record<string, unknown>
-) => Promise<Array<{ generated_text?: ChatMessage[] | string }>>;
 
 function getChromeTranslatorApi(): ChromeTranslatorApi | null {
   const g = globalThis as unknown as { Translator?: ChromeTranslatorApi };
@@ -64,17 +71,33 @@ export async function checkChromeTranslatorSupport(
   }
 }
 
+function cleanLlmTranslation(raw: string): string {
+  return (
+    raw
+      .replace(/<think>[\s\S]*?<\/think>/gi, '')
+      .replace(/<\/?think>/gi, '')
+      .split('\n')
+      .map((line) =>
+        line
+          .replace(/^(?:translation|persian|farsi|ترجمه)\s*[:：]\s*/i, '')
+          .replace(/^["«']+|["»']+$/g, '')
+          .trim()
+      )
+      .find((line) => line.length > 0) ?? ''
+  );
+}
+
 export class LocalTranslator implements TranslatorEngine {
-  readonly id = 'local-browser-mt-and-webgpu-llm';
+  readonly id = 'local-browser-mt-and-webllm';
   readonly isLocal = true;
 
   private nllbPipeline: MtPipelineFn | null = null;
-  private llmPipeline: LlmPipelineFn | null = null;
+  private webllmEngine: WebLlmEngineLike | null = null;
   private loadedKey: string | null = null;
   private chromeSessions = new Map<string, ChromeTranslatorSession>();
-  private activeMode: 'nllb' | 'llm' | 'chrome' = 'nllb';
+  private activeMode: 'nllb' | 'webllm' | 'chrome' = 'nllb';
   private targetModelId = NLLB_DEFAULT_MODEL;
-  private hasWebGPU = false;
+  private lastContext: { src: string; tgt: string } | null = null;
 
   async init(
     modelId: string,
@@ -83,10 +106,9 @@ export class LocalTranslator implements TranslatorEngine {
     onProgress?: ProgressCallback
   ): Promise<void> {
     configureTransformersEnv();
-    this.hasWebGPU = hasWebGPU;
 
     const opt = findModelOption(modelId);
-    const kind = opt?.mtKind ?? 'nllb';
+    const kind = opt?.mtKind ?? (modelId.includes('-MLC') ? 'webllm' : 'nllb');
 
     if (kind === 'chrome') {
       const supported = await checkChromeTranslatorSupport('en', 'fa');
@@ -100,17 +122,23 @@ export class LocalTranslator implements TranslatorEngine {
         });
         return;
       }
-      // Graceful fallback to NLLB when browser doesn't ship built-in Translator API
       this.activeMode = 'nllb';
       this.targetModelId = NLLB_DEFAULT_MODEL;
       await this.ensureNllb(onProgress);
       return;
     }
 
-    if (kind === 'llm') {
-      this.activeMode = 'llm';
+    if (kind === 'webllm') {
+      if (!hasWebGPU) {
+        // Graceful fallback to NLLB-200 on CPU-only devices
+        this.activeMode = 'nllb';
+        this.targetModelId = NLLB_DEFAULT_MODEL;
+        await this.ensureNllb(onProgress);
+        return;
+      }
+      this.activeMode = 'webllm';
       this.targetModelId = modelId;
-      await this.ensureWebGpuLlm(modelId, opt?.dtype ?? 'q4f16', onProgress);
+      await this.ensureWebLlm(modelId, onProgress);
       return;
     }
 
@@ -119,61 +147,62 @@ export class LocalTranslator implements TranslatorEngine {
     await this.ensureNllb(onProgress);
   }
 
-  private async ensureWebGpuLlm(
+  private async ensureWebLlm(
     modelId: string,
-    preferredDtype: string,
     onProgress?: ProgressCallback
   ): Promise<void> {
-    const device = resolveEffectiveDevice('webgpu', this.hasWebGPU);
-    const dtype = device === 'webgpu' ? preferredDtype : 'q4';
-    const cacheKey = `llm:${modelId}:${device}:${dtype}`;
-
-    if (this.llmPipeline && this.loadedKey === cacheKey) {
+    const cacheKey = `webllm:${modelId}`;
+    if (this.webllmEngine && this.loadedKey === cacheKey) {
       onProgress?.({ stage: 'mt', modelId, status: 'ready', progress: 100 });
       return;
     }
 
-    onProgress?.({ stage: 'mt', modelId, status: 'downloading', progress: 0 });
-    const tracker = createAggregateProgressTracker('mt', modelId, onProgress);
+    if (this.webllmEngine) {
+      try {
+        await this.webllmEngine.unload();
+      } catch {
+        // Ignore unload errors
+      }
+      this.webllmEngine = null;
+    }
 
-    const loadLlm = async (targetDevice: 'webgpu' | 'wasm', targetDtype: string) => {
-      return (pipeline as unknown as (
-        task: string,
-        model: string,
-        opts: Record<string, unknown>
-      ) => Promise<LlmPipelineFn>)('text-generation', modelId, {
-        device: targetDevice,
-        dtype: targetDtype,
-        progress_callback: tracker,
-      });
-    };
+    onProgress?.({ stage: 'mt', modelId, status: 'downloading', progress: 0 });
 
     try {
-      this.llmPipeline = await loadLlm(device, dtype);
+      const webllm = await import('@mlc-ai/web-llm');
+      const engine = await webllm.CreateMLCEngine(modelId, {
+        initProgressCallback: (report) => {
+          const pct = Math.max(0, Math.min(99, Math.round((report.progress ?? 0) * 100)));
+          const lower = (report.text || '').toLowerCase();
+          const isCacheOrShader =
+            lower.includes('from cache') ||
+            lower.includes('finish loading') ||
+            lower.includes('compiling') ||
+            pct >= 99;
+          onProgress?.({
+            stage: 'mt',
+            modelId,
+            status: isCacheOrShader ? 'loading' : 'downloading',
+            progress: pct,
+            file: report.text,
+          });
+        },
+      });
+
+      this.webllmEngine = engine as unknown as WebLlmEngineLike;
       this.nllbPipeline = null;
       this.loadedKey = cacheKey;
-    } catch (firstErr) {
-      try {
-        // Fallback to q4 if q4f16 shader/file isn't available on this GPU
-        this.llmPipeline = await loadLlm(device, 'q4');
-        this.nllbPipeline = null;
-        this.loadedKey = `llm:${modelId}:${device}:q4`;
-      } catch (err) {
-        const msg =
-          err instanceof Error
-            ? err.message
-            : firstErr instanceof Error
-              ? firstErr.message
-              : String(err);
-        onProgress?.({
-          stage: 'mt',
-          modelId,
-          status: 'error',
-          progress: 0,
-          error: msg,
-        });
-        throw new Error(`WebGPU LLM (${modelId}): ${msg}`);
-      }
+      this.lastContext = null;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      onProgress?.({
+        stage: 'mt',
+        modelId,
+        status: 'error',
+        progress: 0,
+        error: msg,
+      });
+      throw new Error(`WebLLM (${modelId}): ${msg}`);
     }
 
     onProgress?.({ stage: 'mt', modelId, status: 'ready', progress: 100 });
@@ -186,6 +215,15 @@ export class LocalTranslator implements TranslatorEngine {
     if (this.nllbPipeline && this.loadedKey === cacheKey) {
       onProgress?.({ stage: 'mt', modelId, status: 'ready', progress: 100 });
       return;
+    }
+
+    if (this.webllmEngine) {
+      try {
+        await this.webllmEngine.unload();
+      } catch {
+        // Ignore unload errors
+      }
+      this.webllmEngine = null;
     }
 
     onProgress?.({ stage: 'mt', modelId, status: 'downloading', progress: 0 });
@@ -201,8 +239,8 @@ export class LocalTranslator implements TranslatorEngine {
         dtype: 'q8',
         progress_callback: tracker,
       });
-      this.llmPipeline = null;
       this.loadedKey = cacheKey;
+      this.lastContext = null;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       onProgress?.({
@@ -229,44 +267,36 @@ export class LocalTranslator implements TranslatorEngine {
       return targetLang === 'fa' ? normalizePersianText(trimmed) : trimmed;
     }
 
-    // 1. In-browser WebGPU LLM (Gemma 3 / Qwen 2.5 — far more natural spoken Persian!)
-    if (this.activeMode === 'llm' && this.llmPipeline) {
-      const isQwen3 = this.targetModelId.toLowerCase().includes('qwen3');
+    // 1. Sharded WebGPU LLM via WebLLM (Gemma 2 2B — ~400ms fluent spoken Persian!)
+    if (this.activeMode === 'webllm' && this.webllmEngine) {
       const systemPrompt =
         targetLang === 'fa'
-          ? 'You are a subtitle translator. Translate English into natural, fluent spoken Persian (Farsi). Output ONLY the Persian translation—no quotes, no notes, no English.'
-          : 'You are a subtitle translator. Translate into natural, concise English. Output ONLY the translation.';
-      const userPrompt = isQwen3 ? `${trimmed} /no_think` : trimmed;
+          ? 'You are a professional live video dubbing translator. Translate English speech into natural, fluent spoken Persian (Farsi) with clean Persian grammar. Keep product/brand names intact, never mix English conjunctions like "and" into Persian words, and output ONLY the Persian translation without quotes or notes.'
+          : 'You are a live video subtitle translator. Translate into natural, concise English. Output ONLY the English translation.';
 
-      const out = await this.llmPipeline(
-        [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
-        {
-          max_new_tokens: 96,
-          do_sample: false,
-          repetition_penalty: 1.15,
-        }
-      );
-
-      const generated = out[0]?.generated_text;
-      let reply = '';
-      if (Array.isArray(generated)) {
-        const last = generated[generated.length - 1];
-        reply = typeof last?.content === 'string' ? last.content : '';
-      } else if (typeof generated === 'string') {
-        reply = generated;
+      const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+        { role: 'system', content: systemPrompt },
+      ];
+      if (this.lastContext) {
+        messages.push({ role: 'user', content: this.lastContext.src });
+        messages.push({ role: 'assistant', content: this.lastContext.tgt });
       }
+      messages.push({ role: 'user', content: trimmed });
 
-      const cleaned = reply
-        .replace(/<think>[\s\S]*?<\/think>/gi, '')
-        .replace(/<\/?think>/gi, '')
-        .split('\n')
-        .map((line) => line.replace(/^["«']+|["»']+$/g, '').trim())
-        .find((line) => line.length > 0) ?? '';
+      const completion = await this.webllmEngine.chat.completions.create({
+        messages,
+        temperature: 0.1,
+        top_p: 0.9,
+        max_tokens: 160,
+      });
 
-      return targetLang === 'fa' ? normalizePersianText(cleaned) : cleaned;
+      const raw = completion.choices?.[0]?.message?.content ?? '';
+      const cleaned = cleanLlmTranslation(raw);
+      const finalOut = targetLang === 'fa' ? normalizePersianText(cleaned) : cleaned;
+      if (finalOut) {
+        this.lastContext = { src: trimmed, tgt: finalOut };
+      }
+      return finalOut;
     }
 
     // 2. Chrome Built-in Translator API
@@ -324,8 +354,16 @@ export class LocalTranslator implements TranslatorEngine {
       session.destroy?.();
     }
     this.chromeSessions.clear();
+    if (this.webllmEngine) {
+      try {
+        await this.webllmEngine.unload();
+      } catch {
+        // Ignore unload errors
+      }
+      this.webllmEngine = null;
+    }
     this.nllbPipeline = null;
-    this.llmPipeline = null;
     this.loadedKey = null;
+    this.lastContext = null;
   }
 }

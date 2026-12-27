@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  computeAutoFitRate,
   computeRms,
   downsampleTo16k,
   VadSpeechChunker,
@@ -90,5 +91,73 @@ describe('VAD audio chunker and 16kHz resampler', () => {
 
     chunker.push(toneFrame(1600, 0.4)); // 100ms click
     expect(chunker.flush()).toBeNull();
+  });
+
+  it('ignores loud background music when Silero neural speechProb is low', () => {
+    const chunker = new VadSpeechChunker({
+      sampleRate: 16000,
+      rmsThreshold: 0.015,
+      speechProbStart: 0.48,
+      speechProbEnd: 0.30,
+      minSpeechMs: 200,
+      minSilenceMs: 200,
+      maxChunkMs: 2000,
+      preRollMs: 0,
+    });
+
+    const loudMusic = toneFrame(1600, 0.5);
+    for (let i = 0; i < 6; i++) {
+      const res = chunker.push(loudMusic, 0.08);
+      expect(res.isVoice).toBe(false);
+      expect(res.segment).toBeNull();
+    }
+    expect(chunker.flush()).toBeNull();
+  });
+
+  it('cuts cleanly at a micro-pause once past softMaxChunkMs', () => {
+    const chunker = new VadSpeechChunker({
+      sampleRate: 16000,
+      speechProbStart: 0.48,
+      speechProbEnd: 0.30,
+      minSpeechMs: 200,
+      minSilenceMs: 500,
+      softMaxChunkMs: 600,
+      microPauseMs: 100,
+      maxChunkMs: 2000,
+      preRollMs: 0,
+    });
+
+    const frame = toneFrame(1600, 0.25); // 100ms
+    for (let i = 0; i < 6; i++) {
+      expect(chunker.push(frame, 0.9).segment).toBeNull();
+    }
+    // Single 100ms micro-pause triggers clean clause cut without waiting 500ms
+    const cut = chunker.push(new Float32Array(1600), 0.1).segment;
+    expect(cut).not.toBeNull();
+    expect(cut!.length).toBe(11200); // 700ms
+  });
+
+  it('auto-fits Piper speaking rate smoothly when Persian dub exceeds English window', () => {
+    // Short Persian (20 phonemes ~ 1.5s) in a 3.0s window -> keeps baseRate 1.0
+    expect(
+      computeAutoFitRate({
+        baseRate: 1.0,
+        sourceDurationMs: 3000,
+        phonemeCount: 20,
+        avgPhonemesPerSec: 13.5,
+        queueDepth: 0,
+      })
+    ).toBe(1.0);
+
+    // Long Persian (60 phonemes ~ 4.4s) in a 3.0s window -> speeds up cleanly, capped at 1.3
+    const boosted = computeAutoFitRate({
+      baseRate: 1.0,
+      sourceDurationMs: 3000,
+      phonemeCount: 60,
+      avgPhonemesPerSec: 13.5,
+      queueDepth: 0,
+    });
+    expect(boosted).toBeGreaterThan(1.15);
+    expect(boosted).toBeLessThanOrEqual(1.3);
   });
 });
