@@ -231,18 +231,20 @@ export class LocalTranslator implements TranslatorEngine {
 
     // 1. In-browser WebGPU LLM (Gemma 3 / Qwen 2.5 — far more natural spoken Persian!)
     if (this.activeMode === 'llm' && this.llmPipeline) {
+      const isQwen3 = this.targetModelId.toLowerCase().includes('qwen3');
       const systemPrompt =
         targetLang === 'fa'
-          ? 'You are a professional subtitle and dubbing translator. Translate the user text into natural, fluent, conversational Persian (Farsi). Output ONLY the Persian translation without quotes, notes, or explanations.'
-          : 'You are a professional subtitle translator. Translate the user text into natural, concise English. Output ONLY the English translation.';
+          ? 'You are a subtitle translator. Translate English into natural, fluent spoken Persian (Farsi). Output ONLY the Persian translation—no quotes, no notes, no English.'
+          : 'You are a subtitle translator. Translate into natural, concise English. Output ONLY the translation.';
+      const userPrompt = isQwen3 ? `${trimmed} /no_think` : trimmed;
 
       const out = await this.llmPipeline(
         [
           { role: 'system', content: systemPrompt },
-          { role: 'user', content: trimmed },
+          { role: 'user', content: userPrompt },
         ],
         {
-          max_new_tokens: 120,
+          max_new_tokens: 96,
           do_sample: false,
           repetition_penalty: 1.15,
         }
@@ -259,9 +261,10 @@ export class LocalTranslator implements TranslatorEngine {
 
       const cleaned = reply
         .replace(/<think>[\s\S]*?<\/think>/gi, '')
-        .replace(/^["«']+|["»']+$/g, '')
-        .split('\n')[0]
-        .trim();
+        .replace(/<\/?think>/gi, '')
+        .split('\n')
+        .map((line) => line.replace(/^["«']+|["»']+$/g, '').trim())
+        .find((line) => line.length > 0) ?? '';
 
       return targetLang === 'fa' ? normalizePersianText(cleaned) : cleaned;
     }
