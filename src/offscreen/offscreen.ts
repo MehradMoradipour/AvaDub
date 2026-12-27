@@ -194,19 +194,31 @@ class OffscreenPipelineController {
   }
 
   private handleModelProgress(p: ModelProgress): void {
-    this.models[p.stage] = p;
+    const alreadyCached = Boolean(this.storage?.models[p.modelId]?.cached);
+    const effectiveStatus =
+      p.status === 'downloading' && alreadyCached ? 'loading' : p.status;
+    const normalized: ModelProgress = { ...p, status: effectiveStatus };
+
+    this.models[p.stage] = normalized;
     const bytesText =
       p.loadedBytes && p.totalBytes
         ? ` (${formatBytes(p.loadedBytes)} / ${formatBytes(p.totalBytes)})`
         : '';
     const shortName = p.modelId.split('/').pop() || p.modelId;
     const detail =
-      p.status === 'downloading'
-        ? `${shortName}: ${p.progress}%${bytesText}`
-        : p.status === 'error'
-          ? p.error || 'Error'
-          : '';
-    this.status = p.status === 'error' ? 'error' : 'downloading';
+      effectiveStatus === 'loading'
+        ? `Loading ${shortName} into memory (${p.progress}%)...`
+        : effectiveStatus === 'downloading'
+          ? `Downloading ${shortName}: ${p.progress}%${bytesText}`
+          : effectiveStatus === 'error'
+            ? p.error || 'Error'
+            : '';
+    this.status =
+      effectiveStatus === 'error'
+        ? 'error'
+        : effectiveStatus === 'loading'
+          ? 'starting'
+          : 'downloading';
     this.statusDetail = detail;
     this.emitState({
       models: { ...this.models },
@@ -283,16 +295,19 @@ class OffscreenPipelineController {
         await this.callWorker({ type: 'DISPOSE_STAGE', stage: 'asr' });
         this.models.asr = { stage: 'asr', modelId: '', status: 'idle', progress: 0 };
         this.modelsReadyForRun = false;
+        this.loadedSignature = null;
       }
       if (this.models.mt.modelId === modelId) {
         await this.callWorker({ type: 'DISPOSE_STAGE', stage: 'mt' });
         this.models.mt = { stage: 'mt', modelId: '', status: 'idle', progress: 0 };
         this.modelsReadyForRun = false;
+        this.loadedSignature = null;
       }
       if (this.models.tts.modelId === modelId) {
         await this.callWorker({ type: 'DISPOSE_STAGE', stage: 'tts' });
         this.models.tts = { stage: 'tts', modelId: '', status: 'idle', progress: 0 };
         this.modelsReadyForRun = false;
+        this.loadedSignature = null;
       }
     }
 
@@ -302,17 +317,45 @@ class OffscreenPipelineController {
     return this.storage;
   }
 
+  private loadedSignature: string | null = null;
+
+  private getModelSignature(settings: AvaDubSettings): string {
+    return [
+      settings.asrModelId,
+      settings.mtModelId,
+      this.shouldDub() ? settings.ttsModelId : 'no-tts',
+      settings.targetLang,
+    ].join('|');
+  }
+
   async preloadTier(tier: HardwareTierId, settings: AvaDubSettings): Promise<void> {
     if (this.isDownloading) return;
+    this.settings = { ...settings, tier };
+    const sig = this.getModelSignature(settings);
+
+    // Instant return if these exact models are already warm in ai-worker RAM!
+    if (this.modelsReadyForRun && this.loadedSignature === sig) {
+      this.log('info', 'models', 'Models already warm in RAM — instant start');
+      return;
+    }
+
     this.isDownloading = true;
     this.lastError = null;
-    this.settings = { ...settings, tier };
 
     const hw = this.hardware ?? (await this.detectHardware());
     await this.ensureWorker();
 
+    const anyUncached = [
+      settings.asrModelId,
+      settings.mtModelId,
+      ...(this.shouldDub() ? [settings.ttsModelId] : []),
+    ].some((id) => {
+      const info = this.storage?.models[id];
+      return info && !info.cached;
+    });
+
     this.emitState({ isDownloading: true, lastError: null });
-    this.setStatus('downloading', '');
+    this.setStatus(anyUncached ? 'downloading' : 'starting', '');
     const t0 = performance.now();
     this.log('info', 'models', 'Loading selected local models', {
       asr: settings.asrModelId,
@@ -336,6 +379,7 @@ class OffscreenPipelineController {
       this.useWebSpeech = Boolean(info.useWebSpeech);
       this.storage = await inspectModelCache();
       this.modelsReadyForRun = true;
+      this.loadedSignature = sig;
       this.lastError = null;
       this.log('info', 'models', 'All local models ready', {
         loadMs: Math.round(performance.now() - t0),
@@ -377,7 +421,6 @@ class OffscreenPipelineController {
     this.settings = { ...settings };
     this.activeTabId = tabId;
     this.isRunning = true;
-    this.modelsReadyForRun = false;
     this.lastError = null;
     this.recentSpoken = [];
     this.setStatus('starting', 'Connecting tab audio...');
@@ -520,7 +563,6 @@ class OffscreenPipelineController {
     }
 
     this.isRunning = false;
-    this.modelsReadyForRun = false;
     this.pendingSegments = [];
     this.chunker.reset();
     this.playbackQueue.clear();
@@ -569,6 +611,7 @@ class OffscreenPipelineController {
       await this.callWorker({ type: 'DISPOSE_STAGE', stage: 'all' });
     }
     this.modelsReadyForRun = false;
+    this.loadedSignature = null;
     this.storage = await clearAllCachedModels();
 
     this.models = {

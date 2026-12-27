@@ -151,13 +151,14 @@ function renderStageRow(stage: PipelineStage, modelId: string): void {
 
   delBtn.textContent = t.deleteModelBtn;
 
-  if (isLiveForThis && live.status === 'downloading') {
+  if (isLiveForThis && (live.status === 'downloading' || live.status === 'loading')) {
     badge.className = 'pill-badge downloading';
-    badge.textContent = `${t.modelDownloading} ${live.progress}%`;
+    const label = live.status === 'loading' ? t.modelLoadingCache : t.modelDownloading;
+    badge.textContent = `${label} ${live.progress}%`;
     progWrap.classList.remove('hidden');
     bar.style.width = `${live.progress}%`;
     pctEl.textContent =
-      live.loadedBytes && live.totalBytes
+      live.status === 'downloading' && live.loadedBytes && live.totalBytes
         ? `${live.progress}% (${formatBytes(live.loadedBytes)}/${formatBytes(live.totalBytes)})`
         : `${live.progress}%`;
     delBtn.classList.add('hidden');

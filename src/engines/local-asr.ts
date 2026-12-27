@@ -79,10 +79,12 @@ export function createAggregateProgressTracker(
             ? Math.round(Math.min(99, Math.max(0, info.progress)))
             : 0;
 
+    const isCompiling = info.status === 'done' && totalBytes > 0 && loadedBytes >= totalBytes;
+
     onProgress?.({
       stage,
       modelId,
-      status: info.status === 'ready' ? 'ready' : 'downloading',
+      status: info.status === 'ready' ? 'ready' : isCompiling ? 'loading' : 'downloading',
       progress: pct,
       loadedBytes: loadedBytes || undefined,
       totalBytes: totalBytes || undefined,
@@ -221,11 +223,18 @@ function targetDtypeForWhisper(
   device: 'webgpu' | 'wasm',
   dtype: string
 ): string | Record<string, string> {
-  if (device === 'webgpu') {
+  if (dtype === 'q4') {
+    // Keep Large v3 Turbo compact so browser WebGPU/WASM memory never stalls at 99%
     return {
-      encoder_model: 'fp32',
-      decoder_model_merged: dtype === 'q4' ? 'q4' : 'q8',
+      encoder_model: 'q4',
+      decoder_model_merged: 'q4',
     };
   }
-  return dtype === 'q4' ? 'q4' : 'q8';
+  if (device === 'webgpu') {
+    return {
+      encoder_model: 'fp16',
+      decoder_model_merged: 'q8',
+    };
+  }
+  return 'q8';
 }

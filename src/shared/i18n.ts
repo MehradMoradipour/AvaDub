@@ -39,6 +39,7 @@ export interface Translations {
   modelBuiltIn: string;
   modelNeedsDownload: string;
   modelDownloading: string;
+  modelLoadingCache: string;
   modelReadyLive: string;
   modelError: string;
   deleteModelBtn: string;
@@ -131,6 +132,7 @@ export const I18N: Record<UiLanguage, Translations> = {
     modelBuiltIn: 'محلی (۰ MB مرورگر)',
     modelNeedsDownload: 'دانلود نشده',
     modelDownloading: 'دانلود',
+    modelLoadingCache: 'بارگذاری از حافظه',
     modelReadyLive: 'آماده',
     modelError: 'خطا',
     deleteModelBtn: 'حذف',
@@ -230,6 +232,7 @@ export const I18N: Record<UiLanguage, Translations> = {
     modelBuiltIn: 'Local (0 MB browser)',
     modelNeedsDownload: 'Not downloaded',
     modelDownloading: 'Downloading',
+    modelLoadingCache: 'Loading from cache',
     modelReadyLive: 'Ready',
     modelError: 'Error',
     deleteModelBtn: 'Delete',
