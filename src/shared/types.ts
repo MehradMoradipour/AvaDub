@@ -236,7 +236,7 @@ export type RuntimeMessage =
   | { type: 'CONTENT_CLEAR_SUBTITLE' }
   | { type: 'CONTENT_REQUEST_STOP' }
   | { type: 'CONTENT_UPDATE_SETTING_PATCH'; settings: Partial<AvaDubSettings> }
-  | { type: 'CONTENT_REQUEST_TRANSCRIPT' }
+  | { type: 'CONTENT_REQUEST_TRANSCRIPT'; sourceLang?: LanguageCode }
   | { type: 'CONTENT_VIDEO_TRANSCRIPT'; pack: VideoContextPack }
   | { type: 'CONTENT_VIDEO_SYNC'; sync: VideoSyncPayload }
   | { type: 'OFFSCREEN_VIDEO_TRANSCRIPT'; pack: VideoContextPack }

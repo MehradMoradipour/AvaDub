@@ -53,6 +53,8 @@ async function loadSettings(): Promise<AvaDubSettings> {
   ) {
     currentSettings.mtModelId = 'Xenova/nllb-200-distilled-600M';
   }
+  // Disable obsolete legacy DOM CC scraper (replaced by 45s Look-Ahead Transcript Engine)
+  currentSettings.useYoutubeCaptions = false;
   return currentSettings;
 }
 
@@ -60,6 +62,8 @@ async function saveSettings(patch: Partial<AvaDubSettings>): Promise<AvaDubSetti
   await loadSettings();
   currentSettings = { ...currentSettings, ...patch };
   await chrome.storage.local.set({ [STORAGE_KEY]: currentSettings });
+  // Disable obsolete legacy DOM CC scraper (replaced by 45s Look-Ahead Transcript Engine)
+  currentSettings.useYoutubeCaptions = false;
   return currentSettings;
 }
 
@@ -223,8 +227,24 @@ async function startTabDubbing(
     detail: '',
     isRunning: true,
   });
+
+  // Ensure MAIN-world YouTube transcript bridge is injected even on tabs opened BEFORE extension reload!
+  try {
+    const tabInfo = await chrome.tabs.get(tabId);
+    if (tabInfo.url && tabInfo.url.includes('youtube.com')) {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        files: ['yt-bridge.js'],
+        world: 'MAIN',
+      });
+    }
+  } catch {
+    // Ignore on non-YouTube or restricted tabs
+  }
+
   await notifyContentTab(tabId, {
     type: 'CONTENT_REQUEST_TRANSCRIPT',
+    sourceLang: currentSettings.sourceLang,
   });
 
   // Returns immediately once capture starts; model loading streams progress via OFFSCREEN_STATE_EVENT

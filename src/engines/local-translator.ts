@@ -321,7 +321,7 @@ export class LocalTranslator implements TranslatorEngine {
           messages,
           temperature: 0.1,
           top_p: 0.9,
-          max_tokens: 160,
+          max_tokens: 96,
         });
 
         const raw = completion.choices?.[0]?.message?.content ?? '';

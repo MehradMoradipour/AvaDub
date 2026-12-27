@@ -212,10 +212,10 @@ class OffscreenPipelineController {
         if (this.isRunning && this.modelsReadyForRun) {
           this.setStatus(speaking ? 'speaking' : 'listening');
           this.updateTelemetry({ step: speaking ? 'speaking' : 'hearing' });
-          if (this.settings.smartSyncPause && this.shouldDub()) {
-            const fallingBehind =
-              this.playbackQueue.pendingCount > 0 || this.pendingTranslations.length > 0;
-            if (speaking && fallingBehind) {
+          if (this.settings.smartSyncPause && this.shouldDub() && !this.scheduler.isActive) {
+            const heavilyBackedUp =
+              this.playbackQueue.pendingCount >= 2 || this.pendingTranslations.length >= 2;
+            if (speaking && heavilyBackedUp) {
               this.controlVideo('pause');
             } else if (!speaking && !this.isMtBusy && this.pendingTranslations.length === 0) {
               this.controlVideo('play');
@@ -605,23 +605,43 @@ class OffscreenPipelineController {
       throw err;
     }
 
-    // Load models in Web Worker asynchronously, then pre-buffer look-ahead (if available) or auto-resume video!
+    // Load models in Web Worker asynchronously, wait briefly for YouTube transcript,
+    // pre-buffer first 3 full sentences (~15-25s) while paused, then auto-resume video!
     void this.preloadTier(settings.tier, settings)
-      .then(() => {
-        if (this.isRunning && sessionToken === this.activeSessionToken) {
-          this.modelsReadyForRun = true;
-          this.chunker.reset();
-          this.applyDuckingVolume();
+      .then(async () => {
+        if (!this.isRunning || sessionToken !== this.activeSessionToken) return;
+        this.modelsReadyForRun = true;
+        this.chunker.reset();
+        this.applyDuckingVolume();
 
-          if (this.scheduler.isActive) {
-            this.waitingForInitialBuffer = settings.autoPauseVideo;
-            this.setStatus('processing', 'Preparing first 30s of Persian dub...');
-            void this.lookAheadLoop(sessionToken);
-          } else {
-            this.setStatus('listening', '');
-            if (settings.autoPauseVideo) {
-              this.controlVideo('play');
-            }
+        // Give YouTube transcript bridge up to 2.2s to deliver full timed captions before resuming
+        if (!this.scheduler.isActive) {
+          this.setStatus('processing', 'Checking for video transcript...');
+          const waitStart = Date.now();
+          while (
+            !this.scheduler.isActive &&
+            this.isRunning &&
+            sessionToken === this.activeSessionToken &&
+            Date.now() - waitStart < 2200
+          ) {
+            await new Promise((r) => setTimeout(r, 150));
+          }
+        }
+
+        if (!this.isRunning || sessionToken !== this.activeSessionToken) return;
+
+        if (this.scheduler.isActive) {
+          this.waitingForInitialBuffer = settings.autoPauseVideo;
+          if (settings.autoPauseVideo) {
+            this.controlVideo('pause');
+          }
+          this.setStatus('processing', 'Preparing first 30s of Persian dub...');
+          void this.lookAheadLoop(sessionToken);
+        } else {
+          this.log('info', 'lookahead', 'No transcript detected — using live Silero VAD + Whisper audio');
+          this.setStatus('listening', '');
+          if (settings.autoPauseVideo) {
+            this.controlVideo('play');
           }
         }
       })
@@ -878,7 +898,7 @@ class OffscreenPipelineController {
     this.applyDuckingVolume();
 
     if (this.modelsReadyForRun) {
-      if (this.settings.autoPauseVideo && !this.scheduler.hasInitialBufferReady(this.currentVideoTimeMs, 2)) {
+      if (this.settings.autoPauseVideo && !this.scheduler.hasInitialBufferReady(this.currentVideoTimeMs, 3)) {
         this.waitingForInitialBuffer = true;
         this.controlVideo('pause');
         this.setStatus('processing', 'Preparing first 30s of Persian dub...');
@@ -953,12 +973,15 @@ class OffscreenPipelineController {
               this.scheduler.getBufferedAheadMs(this.currentVideoTimeMs) / 1000
             );
             if (this.waitingForInitialBuffer) {
-              if (this.scheduler.hasInitialBufferReady(this.currentVideoTimeMs, 2)) {
+              if (this.scheduler.hasInitialBufferReady(this.currentVideoTimeMs, 3)) {
                 this.waitingForInitialBuffer = false;
                 this.setStatus('listening', `Buffered +${bufSec}s ahead`);
+                this.log('info', 'lookahead', 'Initial dub buffer ready — resuming video', {
+                  bufferedSec: bufSec,
+                });
                 this.controlVideo('play');
               } else {
-                this.setStatus('processing', `Pre-buffering Persian dub (+${bufSec}s)...`);
+                this.setStatus('processing', `Preparing Persian dub (+${bufSec}s)...`);
               }
             } else if (!this.isSpeakingDub && !this.videoPausedByUser) {
               this.setStatus('listening', bufSec > 0 ? `Buffered +${bufSec}s` : '');
@@ -1205,8 +1228,9 @@ class OffscreenPipelineController {
     if (
       this.settings.smartSyncPause &&
       this.shouldDub() &&
+      !this.scheduler.isActive &&
       this.isSpeakingDub &&
-      this.pendingTranslations.length >= 1
+      this.pendingTranslations.length >= 2
     ) {
       this.controlVideo('pause');
     }
@@ -1261,19 +1285,9 @@ class OffscreenPipelineController {
     }
   }
 
-  async handleYoutubeCaption(text: string): Promise<void> {
-    if (!this.isRunning || !this.modelsReadyForRun || !this.settings.useYoutubeCaptions) return;
-    const clean = text.trim();
-    if (!clean || this.isDuplicateRecentPhrase(clean)) return;
-    this.lastYtCaptionAt = Date.now();
-    this.pendingAudioSegments = [];
-    const estDurationMs = Math.max(1800, clean.split(/\s+/).length * 360);
-    this.enqueueTranslation({
-      text: clean,
-      sourceDurationMs: estDurationMs,
-      startedAt: performance.now(),
-      asrMs: 0,
-    });
+  async handleYoutubeCaption(_text: string): Promise<void> {
+    // Legacy 2-word DOM caption scraper intentionally disabled (replaced by 45s Look-Ahead Engine)
+    return;
   }
 
   private async phonemizeText(text: string): Promise<number[]> {
