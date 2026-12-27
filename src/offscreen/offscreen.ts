@@ -406,6 +406,7 @@ class OffscreenPipelineController {
   }
 
   private loadedSignature: string | null = null;
+  private activePreloadPromise: Promise<void> | null = null;
 
   private getModelSignature(settings: AvaDubSettings): string {
     return [
@@ -417,7 +418,9 @@ class OffscreenPipelineController {
   }
 
   async preloadTier(tier: HardwareTierId, settings: AvaDubSettings): Promise<void> {
-    if (this.isDownloading) return;
+    if (this.activePreloadPromise) {
+      await this.activePreloadPromise;
+    }
     this.settings = { ...settings, tier };
     const sig = this.getModelSignature(settings);
 
@@ -427,6 +430,17 @@ class OffscreenPipelineController {
       return;
     }
 
+    this.activePreloadPromise = this.runPreloadTier(tier, settings, sig).finally(() => {
+      this.activePreloadPromise = null;
+    });
+    return this.activePreloadPromise;
+  }
+
+  private async runPreloadTier(
+    tier: HardwareTierId,
+    settings: AvaDubSettings,
+    sig: string
+  ): Promise<void> {
     this.isDownloading = true;
     this.lastError = null;
 
@@ -573,6 +587,9 @@ class OffscreenPipelineController {
       this.mediaStream = await navigator.mediaDevices.getUserMedia(constraints);
 
       this.captureCtx = new AudioContext();
+      if (this.captureCtx.state === 'suspended') {
+        await this.captureCtx.resume();
+      }
       this.playbackQueue.attachAudioContext(this.captureCtx);
 
       const source = this.captureCtx.createMediaStreamSource(this.mediaStream);
@@ -933,7 +950,9 @@ class OffscreenPipelineController {
       this.playbackQueue.clear();
       if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
       this.scheduler.handleSeek(sync.currentTimeMs);
-      if (this.scheduler.isActive && this.modelsReadyForRun) {
+      if (!sync.paused && this.scheduler.isActive && this.modelsReadyForRun) {
+        const due = this.scheduler.popDueCue(sync.currentTimeMs);
+        if (due) this.playRenderedLookAheadCue(due);
         void this.lookAheadLoop(this.activeSessionToken);
       }
       return;
@@ -980,11 +999,17 @@ class OffscreenPipelineController {
                   bufferedSec: bufSec,
                 });
                 this.controlVideo('play');
+                const dueNow = this.scheduler.popDueCue(this.currentVideoTimeMs);
+                if (dueNow) this.playRenderedLookAheadCue(dueNow);
               } else {
                 this.setStatus('processing', `Preparing Persian dub (+${bufSec}s)...`);
               }
-            } else if (!this.isSpeakingDub && !this.videoPausedByUser) {
-              this.setStatus('listening', bufSec > 0 ? `Buffered +${bufSec}s` : '');
+            } else if (!this.videoPausedByUser) {
+              const dueNow = this.scheduler.popDueCue(this.currentVideoTimeMs);
+              if (dueNow) this.playRenderedLookAheadCue(dueNow);
+              if (!this.isSpeakingDub) {
+                this.setStatus('listening', bufSec > 0 ? `Buffered +${bufSec}s` : '');
+              }
             }
           } else {
             this.scheduler.unmarkInFlight(nextCue.index);

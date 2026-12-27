@@ -228,25 +228,6 @@ async function startTabDubbing(
     isRunning: true,
   });
 
-  // Ensure MAIN-world YouTube transcript bridge is injected even on tabs opened BEFORE extension reload!
-  try {
-    const tabInfo = await chrome.tabs.get(tabId);
-    if (tabInfo.url && tabInfo.url.includes('youtube.com')) {
-      await chrome.scripting.executeScript({
-        target: { tabId },
-        files: ['yt-bridge.js'],
-        world: 'MAIN',
-      });
-    }
-  } catch {
-    // Ignore on non-YouTube or restricted tabs
-  }
-
-  await notifyContentTab(tabId, {
-    type: 'CONTENT_REQUEST_TRANSCRIPT',
-    sourceLang: currentSettings.sourceLang,
-  });
-
   // Returns immediately once capture starts; model loading streams progress via OFFSCREEN_STATE_EVENT
   const response = (await chrome.runtime.sendMessage({
     type: 'OFFSCREEN_START_CAPTURE',
@@ -267,6 +248,25 @@ async function startTabDubbing(
     await notifyContentTab(tabId, { type: 'CONTENT_CLEAR_SUBTITLE' });
     throw new Error(state.lastError ?? 'Start failed');
   }
+
+  // Request YouTube transcript AFTER offscreen capture is running so offscreen never drops/clears it!
+  try {
+    const tabInfo = await chrome.tabs.get(tabId);
+    if (tabInfo.url && tabInfo.url.includes('youtube.com')) {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        files: ['yt-bridge.js'],
+        world: 'MAIN',
+      });
+    }
+  } catch {
+    // Ignore on non-YouTube or restricted tabs
+  }
+
+  await notifyContentTab(tabId, {
+    type: 'CONTENT_REQUEST_TRANSCRIPT',
+    sourceLang: currentSettings.sourceLang,
+  });
 }
 
 async function stopDubbing(): Promise<void> {

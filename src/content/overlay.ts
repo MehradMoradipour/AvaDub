@@ -720,7 +720,7 @@ function controlActiveVideo(action: 'pause' | 'play'): void {
       primary.pause();
     }
   } else if (action === 'play') {
-    if (primary.dataset.avadubPaused === '1') {
+    if (primary.dataset.avadubPaused === '1' || primary.paused) {
       delete primary.dataset.avadubPaused;
       void primary.play().catch(() => {});
     }
