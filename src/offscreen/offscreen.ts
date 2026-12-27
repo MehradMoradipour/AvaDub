@@ -37,9 +37,16 @@ class OffscreenPipelineController {
 
   private settings: AvaDubSettings = { ...DEFAULT_SETTINGS };
   private hardware: HardwareCapabilities | null = null;
+  private storage: StorageInventory | null = null;
   private isRunning = false;
   private isDownloading = false;
+  private modelsReadyForRun = false;
   private activeTabId: number | null = null;
+  private status: SessionStatus = 'idle';
+  private statusDetail = '';
+  private lastError: string | null = null;
+  private audioLevel = 0;
+
   private models: Record<PipelineStage, ModelProgress> = {
     asr: { stage: 'asr', modelId: '', status: 'idle', progress: 0 },
     mt: { stage: 'mt', modelId: '', status: 'idle', progress: 0 },
@@ -56,6 +63,7 @@ class OffscreenPipelineController {
   private isInferring = false;
   private lastLevelEmit = 0;
   private lastYtCaptionAt = 0;
+  private activeSessionToken = 0;
 
   constructor() {
     this.playbackQueue = new DubPlaybackQueue({
@@ -63,11 +71,26 @@ class OffscreenPipelineController {
       onSpeakingChange: (speaking) => {
         this.isSpeakingDub = speaking;
         this.applyDuckingVolume();
-        if (this.isRunning) {
+        if (this.isRunning && this.modelsReadyForRun) {
           this.setStatus(speaking ? 'speaking' : 'listening');
         }
       },
     });
+  }
+
+  getStateSnapshot(): Partial<ExtensionStateSnapshot> {
+    return {
+      isRunning: this.isRunning,
+      isDownloading: this.isDownloading,
+      activeTabId: this.activeTabId,
+      status: this.status,
+      statusDetail: this.statusDetail,
+      lastError: this.lastError,
+      hardware: this.hardware,
+      storage: this.storage,
+      models: { ...this.models },
+      audioLevel: this.audioLevel,
+    };
   }
 
   async detectHardware(): Promise<HardwareCapabilities> {
@@ -95,39 +118,43 @@ class OffscreenPipelineController {
       supportsChromeTranslator,
     });
 
-    const storage = await inspectModelCache();
-    this.emitState({ hardware: this.hardware, storage });
+    this.storage = await inspectModelCache();
+    this.emitState({ hardware: this.hardware, storage: this.storage });
     return this.hardware;
   }
 
   async inspectStorage(): Promise<StorageInventory> {
-    const storage = await inspectModelCache();
-    this.emitState({ storage });
-    return storage;
+    this.storage = await inspectModelCache();
+    this.emitState({ storage: this.storage });
+    return this.storage;
   }
 
   async deleteModel(modelId: string): Promise<StorageInventory> {
     if (this.models.asr.modelId === modelId) {
       await this.asr.dispose();
       this.models.asr = { stage: 'asr', modelId: '', status: 'idle', progress: 0 };
+      this.modelsReadyForRun = false;
     }
     if (this.models.mt.modelId === modelId) {
       await this.translator.dispose();
       this.models.mt = { stage: 'mt', modelId: '', status: 'idle', progress: 0 };
+      this.modelsReadyForRun = false;
     }
     if (this.models.tts.modelId === modelId) {
       await this.tts.dispose();
       this.models.tts = { stage: 'tts', modelId: '', status: 'idle', progress: 0 };
+      this.modelsReadyForRun = false;
     }
 
-    const storage = await deleteSingleCachedModel(modelId);
-    this.emitState({ storage, models: { ...this.models } });
-    return storage;
+    this.storage = await deleteSingleCachedModel(modelId);
+    this.emitState({ storage: this.storage, models: { ...this.models } });
+    return this.storage;
   }
 
   async preloadTier(tier: HardwareTierId, settings: AvaDubSettings): Promise<void> {
     if (this.isDownloading) return;
     this.isDownloading = true;
+    this.lastError = null;
     this.settings = { ...settings, tier };
 
     const hw = this.hardware ?? (await this.detectHardware());
@@ -140,16 +167,19 @@ class OffscreenPipelineController {
         p.loadedBytes && p.totalBytes
           ? ` (${formatBytes(p.loadedBytes)} / ${formatBytes(p.totalBytes)})`
           : '';
+      const shortName = p.modelId.split('/').pop() || p.modelId;
       const detail =
         p.status === 'downloading'
-          ? `${p.modelId}: ${p.progress}%${bytesText}`
+          ? `${shortName}: ${p.progress}%${bytesText}`
           : p.status === 'error'
             ? p.error || 'Error'
             : '';
+      this.status = p.status === 'error' ? 'error' : 'downloading';
+      this.statusDetail = detail;
       this.emitState({
         models: { ...this.models },
-        status: p.status === 'error' ? 'error' : this.isRunning ? 'starting' : 'downloading',
-        statusDetail: detail,
+        status: this.status,
+        statusDetail: this.statusDetail,
       });
     };
 
@@ -159,15 +189,26 @@ class OffscreenPipelineController {
       if (settings.enableDubbing) {
         await this.tts.init(settings.ttsModelId, settings.targetLang, onProgress);
       }
-      const storage = await inspectModelCache();
-      this.emitState({ storage, lastError: null });
+      this.storage = await inspectModelCache();
+      this.modelsReadyForRun = true;
+      this.lastError = null;
+      this.emitState({ storage: this.storage, lastError: null });
       if (!this.isRunning) {
         this.setStatus('idle', '');
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      const storage = await inspectModelCache();
-      this.emitState({ storage, lastError: msg, status: 'error', statusDetail: msg });
+      this.lastError = msg;
+      this.modelsReadyForRun = false;
+      this.storage = await inspectModelCache();
+      this.status = 'error';
+      this.statusDetail = msg;
+      this.emitState({
+        storage: this.storage,
+        lastError: msg,
+        status: 'error',
+        statusDetail: msg,
+      });
       throw err;
     } finally {
       this.isDownloading = false;
@@ -175,16 +216,24 @@ class OffscreenPipelineController {
     }
   }
 
+  /**
+   * Captures tab audio immediately (keeping original audio audible at 100% while
+   * models load in the background) so sendResponse returns quickly and never times out.
+   */
   async startCapture(
     streamId: string,
     tabId: number,
     settings: AvaDubSettings
   ): Promise<void> {
     await this.stopCapture();
+    const sessionToken = ++this.activeSessionToken;
+
     this.settings = { ...settings };
     this.activeTabId = tabId;
     this.isRunning = true;
-    this.setStatus('starting', 'Initializing audio capture & local AI...');
+    this.modelsReadyForRun = false;
+    this.lastError = null;
+    this.setStatus('starting', 'Connecting tab audio...');
 
     this.chunker.updateConfig({
       rmsThreshold: settings.vadThreshold,
@@ -209,6 +258,7 @@ class OffscreenPipelineController {
 
       const source = this.captureCtx.createMediaStreamSource(this.mediaStream);
       this.passThroughGain = this.captureCtx.createGain();
+      // Keep original audio 100% audible until models finish loading
       this.passThroughGain.gain.value = 1.0;
       source.connect(this.passThroughGain);
       this.passThroughGain.connect(this.captureCtx.destination);
@@ -222,18 +272,18 @@ class OffscreenPipelineController {
 
       const inputSampleRate = this.captureCtx.sampleRate;
       this.workletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
-        if (!this.isRunning) return;
+        if (!this.isRunning || sessionToken !== this.activeSessionToken) return;
         const pcm16k = downsampleTo16k(event.data, inputSampleRate);
         const { rms, segment } = this.chunker.push(pcm16k);
 
         const now = Date.now();
         if (now - this.lastLevelEmit > 160) {
           this.lastLevelEmit = now;
-          this.emitState({ audioLevel: Math.min(1, rms * 8) });
+          this.audioLevel = Math.min(1, rms * 8);
+          this.emitState({ audioLevel: this.audioLevel });
         }
 
-        if (segment) {
-          // Skip Whisper ASR while live YouTube captions are actively streaming
+        if (segment && this.modelsReadyForRun) {
           const ytActive =
             this.settings.useYoutubeCaptions && Date.now() - this.lastYtCaptionAt < 6500;
           if (!ytActive) {
@@ -243,20 +293,32 @@ class OffscreenPipelineController {
       };
 
       source.connect(this.workletNode);
-
-      await this.preloadTier(settings.tier, settings);
-
-      if (this.isRunning) {
-        this.setStatus('listening', '');
-        this.applyDuckingVolume();
-      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      this.lastError = msg;
       this.setStatus('error', msg);
-      this.emitState({ lastError: msg, isRunning: false });
       await this.stopCapture();
       throw err;
     }
+
+    // Kick off model initialization asynchronously so startCapture returns cleanly right away
+    void this.preloadTier(settings.tier, settings)
+      .then(() => {
+        if (this.isRunning && sessionToken === this.activeSessionToken) {
+          this.modelsReadyForRun = true;
+          this.setStatus('listening', '');
+          this.applyDuckingVolume();
+        }
+      })
+      .catch(async (err) => {
+        if (sessionToken === this.activeSessionToken) {
+          const msg = err instanceof Error ? err.message : String(err);
+          this.lastError = msg;
+          await this.stopCapture();
+          this.setStatus('error', msg);
+          this.emitState({ lastError: msg, isRunning: false });
+        }
+      });
   }
 
   updateSettings(settings: AvaDubSettings): void {
@@ -277,16 +339,21 @@ class OffscreenPipelineController {
     this.playbackQueue.setVolume(settings.dubVolume);
     this.applyDuckingVolume();
 
-    // Only reload automatically if live dubbing is currently active
     if (this.isRunning && modelsChanged) {
+      this.modelsReadyForRun = false;
       void this.preloadTier(settings.tier, settings).then(() => {
-        if (this.isRunning) this.setStatus('listening');
+        if (this.isRunning) {
+          this.modelsReadyForRun = true;
+          this.setStatus('listening');
+        }
       });
     }
   }
 
   async stopCapture(): Promise<void> {
+    this.activeSessionToken++;
     this.isRunning = false;
+    this.modelsReadyForRun = false;
     this.pendingSegments = [];
     this.chunker.reset();
     this.playbackQueue.clear();
@@ -321,7 +388,10 @@ class OffscreenPipelineController {
 
     this.activeTabId = null;
     this.isSpeakingDub = false;
-    this.setStatus('idle', '');
+    this.audioLevel = 0;
+    if (!this.isDownloading) {
+      this.setStatus('idle', '');
+    }
     this.emitState({ isRunning: false, activeTabId: null, audioLevel: 0 });
   }
 
@@ -329,25 +399,30 @@ class OffscreenPipelineController {
     await this.asr.dispose();
     await this.translator.dispose();
     await this.tts.dispose();
+    this.modelsReadyForRun = false;
 
-    const storage = await clearAllCachedModels();
+    this.storage = await clearAllCachedModels();
 
     this.models = {
       asr: { stage: 'asr', modelId: '', status: 'idle', progress: 0 },
       mt: { stage: 'mt', modelId: '', status: 'idle', progress: 0 },
       tts: { stage: 'tts', modelId: '', status: 'idle', progress: 0 },
     };
-    this.emitState({ models: { ...this.models }, storage });
-    return storage;
+    this.emitState({ models: { ...this.models }, storage: this.storage });
+    return this.storage;
   }
 
   private applyDuckingVolume(): void {
     if (!this.passThroughGain || !this.captureCtx) return;
+    if (!this.modelsReadyForRun) {
+      this.passThroughGain.gain.setTargetAtTime(1.0, this.captureCtx.currentTime, 0.08);
+      return;
+    }
     const targetGain =
       this.settings.enableDubbing && this.isSpeakingDub
         ? this.settings.originalVolume
         : this.settings.enableDubbing
-          ? Math.max(this.settings.originalVolume, 0.35)
+          ? Math.max(this.settings.originalVolume, 0.45)
           : 1.0;
 
     this.passThroughGain.gain.setTargetAtTime(
@@ -372,25 +447,25 @@ class OffscreenPipelineController {
     this.isInferring = true;
 
     try {
-      while (this.isRunning && this.pendingSegments.length > 0) {
+      while (this.isRunning && this.modelsReadyForRun && this.pendingSegments.length > 0) {
         const segment = this.pendingSegments.shift();
         if (!segment) continue;
         await this.processSegment(segment);
       }
     } finally {
       this.isInferring = false;
-      if (this.isRunning && !this.isSpeakingDub) {
+      if (this.isRunning && this.modelsReadyForRun && !this.isSpeakingDub) {
         this.setStatus('listening');
       }
     }
   }
 
   async handleYoutubeCaption(text: string): Promise<void> {
-    if (!this.isRunning || !this.settings.useYoutubeCaptions) return;
+    if (!this.isRunning || !this.modelsReadyForRun || !this.settings.useYoutubeCaptions) return;
     const clean = text.trim();
     if (!clean) return;
     this.lastYtCaptionAt = Date.now();
-    this.pendingSegments = []; // Avoid duplicate Whisper processing
+    this.pendingSegments = [];
     await this.translateAndSpeak(clean, performance.now());
   }
 
@@ -404,11 +479,15 @@ class OffscreenPipelineController {
       await this.translateAndSpeak(asrResult.text, startedAt);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      this.lastError = msg;
       this.emitState({ lastError: msg });
     }
   }
 
-  private async translateAndSpeak(sourceText: string, startedAt: number): Promise<void> {
+  async translateAndSpeak(
+    sourceText: string,
+    startedAt = performance.now()
+  ): Promise<{ translatedText: string; audioBytes: number } | null> {
     this.setStatus('processing');
 
     try {
@@ -424,7 +503,7 @@ class OffscreenPipelineController {
         effectiveSource,
         this.settings.targetLang
       );
-      if (!translatedText || !this.isRunning) return;
+      if (!translatedText) return null;
 
       const latencyMs = Math.round(performance.now() - startedAt);
       const subtitle: SubtitlePayload = {
@@ -446,7 +525,8 @@ class OffscreenPipelineController {
         } satisfies RuntimeMessage);
       }
 
-      if (this.settings.enableDubbing && this.isRunning) {
+      let audioBytes = 0;
+      if (this.settings.enableDubbing) {
         const output = await this.tts.synthesize(
           translatedText,
           this.settings.targetLang,
@@ -456,7 +536,8 @@ class OffscreenPipelineController {
           }
         );
 
-        if (output.blob || output.audioBuffer) {
+        audioBytes = output.blob?.size ?? 0;
+        if (this.isRunning && (output.blob || output.audioBuffer)) {
           this.playbackQueue.enqueue({
             id: subtitle.id,
             blob: output.blob,
@@ -466,13 +547,19 @@ class OffscreenPipelineController {
           });
         }
       }
+
+      return { translatedText, audioBytes };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      this.lastError = msg;
       this.emitState({ lastError: msg });
+      return null;
     }
   }
 
   private setStatus(status: SessionStatus, detail = ''): void {
+    this.status = status;
+    this.statusDetail = detail;
     this.emitState({ status, statusDetail: detail });
   }
 
@@ -486,8 +573,16 @@ class OffscreenPipelineController {
 
 const controller = new OffscreenPipelineController();
 
+// Expose clean diagnostic handle on globalThis for E2E verification
+(globalThis as unknown as { __avadubController?: OffscreenPipelineController }).__avadubController =
+  controller;
+
 chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResponse) => {
   switch (message.type) {
+    case 'OFFSCREEN_GET_STATE': {
+      sendResponse({ ok: true, state: controller.getStateSnapshot() });
+      return false;
+    }
     case 'OFFSCREEN_DETECT_HARDWARE': {
       void controller
         .detectHardware()
@@ -510,16 +605,12 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
       return true;
     }
     case 'OFFSCREEN_PRELOAD_TIER': {
-      void controller
-        .preloadTier(message.tier, message.settings)
-        .then(() => sendResponse({ ok: true }))
-        .catch((err) =>
-          sendResponse({
-            ok: false,
-            error: err instanceof Error ? err.message : String(err),
-          })
-        );
-      return true;
+      // Return immediately so popup/service-worker message channel never times out on big downloads
+      sendResponse({ ok: true, started: true });
+      void controller.preloadTier(message.tier, message.settings).catch(() => {
+        // Error already published via OFFSCREEN_STATE_EVENT
+      });
+      return false;
     }
     case 'OFFSCREEN_START_CAPTURE': {
       void controller

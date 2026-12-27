@@ -26,9 +26,11 @@ function byId<T extends HTMLElement>(id: string): T {
   return el as T;
 }
 
+type PopupTab = 'live' | 'models' | 'api';
+
 let settings: AvaDubSettings = { ...DEFAULT_SETTINGS };
 let state: ExtensionStateSnapshot | null = null;
-let activeTabPanel: 'local' | 'api' = 'local';
+let activeTab: PopupTab = 'live';
 
 function showError(message: string | null): void {
   const banner = byId<HTMLParagraphElement>('error-banner');
@@ -48,9 +50,49 @@ function showTransientNote(text: string): void {
   window.setTimeout(() => note.classList.add('hidden'), 3500);
 }
 
+function switchTab(tab: PopupTab): void {
+  activeTab = tab;
+  for (const name of ['live', 'models', 'api'] as const) {
+    const isCurrent = name === activeTab;
+    byId(`tab-${name}`).classList.toggle('active', isCurrent);
+    byId(`tab-${name}`).setAttribute('aria-selected', String(isCurrent));
+    byId(`panel-${name}`).classList.toggle('hidden', !isCurrent);
+  }
+}
+
+function isModelCached(modelId: string): { cached: boolean; bytes: number; builtIn: boolean } {
+  const opt = findModelOption(modelId);
+  if (!opt || opt.store === 'built-in') {
+    return { cached: true, bytes: 0, builtIn: true };
+  }
+  const info = state?.storage?.models[modelId];
+  return {
+    cached: Boolean(info?.cached),
+    bytes: info?.bytes ?? 0,
+    builtIn: false,
+  };
+}
+
+function getMissingModelStats(): { missingCount: number; missingMB: number } {
+  const selectedIds = [
+    settings.asrModelId,
+    settings.mtModelId,
+    ...(settings.enableDubbing ? [settings.ttsModelId] : []),
+  ];
+  let missingCount = 0;
+  let missingMB = 0;
+  for (const id of selectedIds) {
+    const info = isModelCached(id);
+    if (!info.cached && !info.builtIn) {
+      missingCount += 1;
+      missingMB += findModelOption(id)?.approxMB ?? 0;
+    }
+  }
+  return { missingCount, missingMB };
+}
+
 function populateModelSelects(): void {
   const isFa = settings.uiLanguage === 'fa';
-
   const fill = (
     id: string,
     options: typeof ASR_MODEL_OPTIONS,
@@ -73,20 +115,7 @@ function populateModelSelects(): void {
   fill('select-tts-model', TTS_MODEL_OPTIONS, settings.ttsModelId);
 }
 
-function isModelCached(modelId: string): { cached: boolean; bytes: number; builtIn: boolean } {
-  const opt = findModelOption(modelId);
-  if (!opt || opt.store === 'built-in') {
-    return { cached: true, bytes: 0, builtIn: true };
-  }
-  const info = state?.storage?.models[modelId];
-  return {
-    cached: Boolean(info?.cached),
-    bytes: info?.bytes ?? 0,
-    builtIn: false,
-  };
-}
-
-function renderStageCard(stage: PipelineStage, modelId: string): void {
+function renderStageRow(stage: PipelineStage, modelId: string): void {
   const t = getTranslations(settings.uiLanguage);
   const badge = byId(`badge-${stage}`);
   const delBtn = byId<HTMLButtonElement>(`btn-del-${stage}`);
@@ -102,7 +131,7 @@ function renderStageCard(stage: PipelineStage, modelId: string): void {
   delBtn.textContent = t.deleteModelBtn;
 
   if (isLiveForThis && live.status === 'downloading') {
-    badge.className = 'status-pill downloading';
+    badge.className = 'pill-badge downloading';
     badge.textContent = `${t.modelDownloading} ${live.progress}%`;
     progWrap.classList.remove('hidden');
     bar.style.width = `${live.progress}%`;
@@ -115,7 +144,7 @@ function renderStageCard(stage: PipelineStage, modelId: string): void {
   }
 
   if (isLiveForThis && live.status === 'error') {
-    badge.className = 'status-pill error';
+    badge.className = 'pill-badge error';
     badge.textContent = t.modelError;
     progWrap.classList.add('hidden');
     delBtn.classList.toggle('hidden', !cacheInfo.cached || cacheInfo.builtIn);
@@ -125,76 +154,62 @@ function renderStageCard(stage: PipelineStage, modelId: string): void {
   progWrap.classList.add('hidden');
 
   if (cacheInfo.builtIn) {
-    badge.className = 'status-pill cached';
+    badge.className = 'pill-badge cached';
     badge.textContent = t.modelBuiltIn;
     delBtn.classList.add('hidden');
   } else if (cacheInfo.cached) {
-    badge.className = 'status-pill cached';
+    badge.className = 'pill-badge cached';
     const loadedNow = isLiveForThis && live.status === 'ready';
     badge.textContent = `${loadedNow ? t.modelReadyLive : t.modelCached} (${formatBytes(cacheInfo.bytes)})`;
     delBtn.classList.remove('hidden');
   } else {
-    badge.className = 'status-pill needs-dl';
-    const est = opt?.approxMB ? ` (~${opt.approxMB} MB)` : '';
+    badge.className = 'pill-badge needs-dl';
+    const est = opt?.approxMB ? ` ~${opt.approxMB} MB` : '';
     badge.textContent = `${t.modelNeedsDownload}${est}`;
     delBtn.classList.add('hidden');
   }
 }
 
-function renderModelSection(): void {
+function renderPresets(): void {
   const t = getTranslations(settings.uiLanguage);
-  renderStageCard('asr', settings.asrModelId);
-  renderStageCard('mt', settings.mtModelId);
-  renderStageCard('tts', settings.ttsModelId);
+  const container = byId<HTMLDivElement>('tier-list');
+  const recommended = state?.hardware?.recommendedTier ?? 'balanced';
+  container.innerHTML = '';
 
-  const selectedIds = [
-    settings.asrModelId,
-    settings.mtModelId,
-    ...(settings.enableDubbing ? [settings.ttsModelId] : []),
-  ];
+  byId('lbl-preset-desc').textContent = t.tiers[settings.tier].subtitle;
 
-  let missingMB = 0;
-  let missingCount = 0;
-  for (const id of selectedIds) {
-    const info = isModelCached(id);
-    if (!info.cached && !info.builtIn) {
-      missingCount += 1;
-      missingMB += findModelOption(id)?.approxMB ?? 0;
-    }
+  for (const spec of TIER_LIST) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `preset-btn ${settings.tier === spec.id ? 'selected' : ''}`;
+    btn.setAttribute('role', 'radio');
+    btn.setAttribute('aria-checked', String(settings.tier === spec.id));
+    const star = spec.id === recommended ? ' ★' : '';
+    btn.textContent = `${t.tierShort[spec.id]}${star}`;
+    btn.addEventListener('click', () => {
+      const preset = getPresetModelsForTier(
+        spec.id as HardwareTierId,
+        settings.targetLang
+      );
+      void updateSettings({
+        tier: spec.id as HardwareTierId,
+        ...preset,
+      });
+    });
+    container.appendChild(btn);
   }
-
-  const callout = byId('download-callout');
-  const preloadBtn = byId<HTMLButtonElement>('btn-preload');
-
-  if (state?.isDownloading) {
-    callout.className = 'callout warn';
-    callout.textContent = state.statusDetail || t.downloadingModelsBtn;
-    preloadBtn.textContent = t.downloadingModelsBtn;
-    preloadBtn.disabled = true;
-  } else if (missingCount > 0) {
-    callout.className = 'callout warn';
-    callout.textContent = `${t.downloadConfirmPrefix} ~${missingMB} MB`;
-    preloadBtn.textContent = `${t.preloadModels} (~${missingMB} MB)`;
-    preloadBtn.disabled = false;
-  } else {
-    callout.className = 'callout ok';
-    callout.textContent = t.allModelsReadyNotice;
-    preloadBtn.textContent = t.modelsReadyBtn;
-    preloadBtn.disabled = false;
-  }
-
-  const totalBytes = state?.storage?.totalCachedBytes ?? 0;
-  byId('val-storage-used').textContent = formatBytes(totalBytes);
 }
 
 function renderI18n(): void {
   const t = getTranslations(settings.uiLanguage);
-  const dir = getDirection(settings.uiLanguage);
   document.documentElement.lang = settings.uiLanguage;
-  document.documentElement.dir = dir;
+  document.documentElement.dir = getDirection(settings.uiLanguage);
 
   byId('app-title').textContent = t.appName;
-  byId('app-tagline').textContent = t.tagline;
+  byId('tab-live').textContent = t.tabLive;
+  byId('tab-models').textContent = t.tabModels;
+  byId('tab-api').textContent = t.tabApi;
+
   byId('lbl-source-lang').textContent = t.sourceLanguage;
   byId('lbl-target-lang').textContent = t.targetLanguage;
   byId('btn-swap-lang').title = t.swapLanguages;
@@ -211,26 +226,26 @@ function renderI18n(): void {
   tgtSelect.options[1].textContent = t.langEn;
   tgtSelect.value = settings.targetLang;
 
-  byId('tab-local').textContent = t.engineTabLocal;
-  byId('tab-api').textContent = t.engineTabApi;
-  byId('lbl-tier-title').textContent = t.tierTitle;
-  byId('lbl-audio-title').textContent = t.audioControlsTitle;
-  byId('lbl-enable-dubbing').textContent = t.enableDubbing;
-  byId('lbl-enable-subtitles').textContent = t.enableSubtitles;
+  byId('pill-dub').textContent = t.pillDub;
+  byId('pill-subtitles').textContent = t.pillSubtitles;
+  byId('pill-yt-cc').textContent = t.pillYtCc;
+
+  byId('lbl-mixer-title').textContent = t.mixerTitle;
   byId('lbl-show-source').textContent = t.showSourceSubtitle;
-  byId('lbl-yt-captions').textContent = t.useYoutubeCaptions;
   byId('lbl-orig-vol').textContent = t.originalVolume;
   byId('lbl-dub-vol').textContent = t.dubVolume;
   byId('lbl-dub-rate').textContent = t.dubRate;
-  byId('lbl-models-title').textContent = t.modelsTitle;
-  byId('lbl-models-subtitle').textContent = t.modelsSubtitle;
+  byId('lbl-preview-title').textContent = t.livePreviewTitle;
+
+  byId('lbl-preset-title').textContent = t.presetLabel;
+  byId('lbl-models-hint').textContent = t.modelsHint;
   byId('lbl-stage-asr').textContent = t.stageAsr;
   byId('lbl-stage-mt').textContent = t.stageMt;
   byId('lbl-stage-tts').textContent = t.stageTts;
-  byId('lbl-storage-title').textContent = t.storageLocationTitle;
+  byId('lbl-storage-title').textContent = t.storageTitle;
   byId('lbl-storage-path').textContent = t.storageLocationPath;
   byId('btn-clear-cache').textContent = t.clearCache;
-  byId('lbl-preview-title').textContent = t.livePreviewTitle;
+
   byId('lbl-api-title').textContent = t.apiComingSoonTitle;
   byId('lbl-api-body').textContent = t.apiComingSoonBody;
   byId('footer-privacy').textContent = t.footerPrivacy;
@@ -247,77 +262,22 @@ function renderI18n(): void {
   byId('btn-ui-en').classList.toggle('active', settings.uiLanguage === 'en');
 
   populateModelSelects();
-  renderTiers();
+  renderPresets();
   renderControls();
   renderState();
 }
 
-function renderTiers(): void {
-  const t = getTranslations(settings.uiLanguage);
-  const container = byId<HTMLDivElement>('tier-list');
-  const recommended = state?.hardware?.recommendedTier ?? 'balanced';
-  container.innerHTML = '';
-
-  for (const spec of TIER_LIST) {
-    const copy = t.tiers[spec.id];
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `tier-item ${settings.tier === spec.id ? 'selected' : ''}`;
-    btn.setAttribute('role', 'radio');
-    btn.setAttribute('aria-checked', String(settings.tier === spec.id));
-
-    const top = document.createElement('div');
-    top.className = 'tier-top';
-
-    const name = document.createElement('span');
-    name.className = 'tier-name';
-    name.textContent = copy.name;
-
-    const badges = document.createElement('div');
-    badges.className = 'tier-badges';
-
-    const tierBadge = document.createElement('span');
-    tierBadge.className = 'badge';
-    tierBadge.textContent = copy.badge;
-    badges.appendChild(tierBadge);
-
-    if (spec.id === recommended) {
-      const recBadge = document.createElement('span');
-      recBadge.className = 'badge rec';
-      recBadge.textContent = t.recommendedBadge;
-      badges.appendChild(recBadge);
-    }
-
-    top.appendChild(name);
-    top.appendChild(badges);
-
-    const sub = document.createElement('span');
-    sub.className = 'tier-sub';
-    sub.textContent = copy.subtitle;
-
-    btn.appendChild(top);
-    btn.appendChild(sub);
-
-    btn.addEventListener('click', () => {
-      const preset = getPresetModelsForTier(
-        spec.id as HardwareTierId,
-        settings.targetLang
-      );
-      void updateSettings({
-        tier: spec.id as HardwareTierId,
-        ...preset,
-      });
-    });
-
-    container.appendChild(btn);
-  }
-}
-
 function renderControls(): void {
-  byId<HTMLInputElement>('chk-dubbing').checked = settings.enableDubbing;
-  byId<HTMLInputElement>('chk-subtitles').checked = settings.enableSubtitles;
+  const setPill = (id: string, on: boolean) => {
+    const btn = byId(id);
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', String(on));
+  };
+  setPill('pill-dub', settings.enableDubbing);
+  setPill('pill-subtitles', settings.enableSubtitles);
+  setPill('pill-yt-cc', settings.useYoutubeCaptions);
+
   byId<HTMLInputElement>('chk-source-sub').checked = settings.showSourceSubtitle;
-  byId<HTMLInputElement>('chk-yt-captions').checked = settings.useYoutubeCaptions;
 
   const origPct = Math.round(settings.originalVolume * 100);
   byId<HTMLInputElement>('range-orig-vol').value = String(origPct);
@@ -336,9 +296,9 @@ function renderState(): void {
   const t = getTranslations(settings.uiLanguage);
   const running = Boolean(state?.isRunning);
   const status = state?.status ?? 'idle';
+  const { missingCount, missingMB } = getMissingModelStats();
 
-  const dot = byId('status-dot');
-  dot.className = `status-dot ${status}`;
+  byId('status-dot').className = `dot ${status}`;
   byId('status-text').textContent = t.statusLabels[status];
 
   const detailEl = byId('status-detail');
@@ -350,21 +310,58 @@ function renderState(): void {
     detailEl.classList.add('hidden');
   }
 
-  const meter = byId('audio-meter');
-  meter.style.width = `${Math.round((state?.audioLevel ?? 0) * 100)}%`;
-
-  const cta = byId<HTMLButtonElement>('btn-toggle-dub');
-  cta.textContent = running ? t.stopDubbing : t.startDubbing;
-  cta.classList.toggle('running', running);
+  byId('audio-meter').style.width = `${Math.round((state?.audioLevel ?? 0) * 100)}%`;
 
   const hwPill = byId('hardware-pill');
-  if (state?.hardware) {
-    hwPill.textContent = state.hardware.hasWebGPU ? t.webgpuYes : t.webgpuNo;
+  hwPill.textContent = state?.hardware
+    ? state.hardware.hasWebGPU
+      ? t.webgpuShort
+      : t.cpuShort
+    : '...';
+
+  // Summary strip on Live tab
+  const summaryDot = byId('summary-dot');
+  summaryDot.classList.toggle('ready', missingCount === 0);
+  byId('summary-text').textContent =
+    missingCount === 0
+      ? `${t.tierShort[settings.tier]} • ${t.modelsSummaryReady}`
+      : `${t.tierShort[settings.tier]} • ${t.modelsSummaryMissing} (~${missingMB} MB)`;
+  byId('summary-link').textContent = t.manageModelsLink;
+
+  // Primary CTA button
+  const cta = byId<HTMLButtonElement>('btn-toggle-dub');
+  if (running) {
+    cta.textContent = t.stopDubbing;
+    cta.classList.add('running');
   } else {
-    hwPill.textContent = '...';
+    cta.textContent =
+      missingCount > 0 ? `${t.startWithDownload} (~${missingMB} MB)` : t.startDubbing;
+    cta.classList.remove('running');
   }
 
-  renderModelSection();
+  // Models tab stages + download button + storage used
+  renderStageRow('asr', settings.asrModelId);
+  renderStageRow('mt', settings.mtModelId);
+  renderStageRow('tts', settings.ttsModelId);
+
+  const preloadBtn = byId<HTMLButtonElement>('btn-preload');
+  if (state?.isDownloading) {
+    preloadBtn.textContent = state.statusDetail || t.downloadingModelsBtn;
+    preloadBtn.classList.remove('ready');
+    preloadBtn.disabled = true;
+  } else if (missingCount > 0) {
+    preloadBtn.textContent = `${t.preloadModels} (~${missingMB} MB)`;
+    preloadBtn.classList.remove('ready');
+    preloadBtn.disabled = false;
+  } else {
+    preloadBtn.textContent = t.modelsReadyBtn;
+    preloadBtn.classList.add('ready');
+    preloadBtn.disabled = false;
+  }
+
+  byId('val-storage-used').textContent = formatBytes(
+    state?.storage?.totalCachedBytes ?? 0
+  );
 
   if (state?.lastError) {
     showError(state.lastError);
@@ -375,24 +372,24 @@ function renderState(): void {
   const items = state?.recentSubtitles ?? [];
   if (items.length === 0) {
     const empty = document.createElement('p');
-    empty.className = 'tier-sub';
+    empty.className = 'feed-empty';
     empty.textContent = t.noTranscriptYet;
     list.appendChild(empty);
   } else {
     for (const item of items) {
       const card = document.createElement('div');
-      card.className = 'transcript-item';
+      card.className = 'feed-item';
 
       const target = document.createElement('div');
-      target.className = 'transcript-target';
+      target.className = 'feed-target';
       target.dir = isRtlLanguage(item.targetLang) ? 'rtl' : 'ltr';
       target.textContent = item.translatedText;
       card.appendChild(target);
 
       const src = document.createElement('div');
-      src.className = 'transcript-source';
+      src.className = 'feed-source';
       src.dir = isRtlLanguage(item.sourceLang) ? 'rtl' : 'ltr';
-      src.textContent = `${item.sourceText} (${item.latencyMs}ms)`;
+      src.textContent = `${item.sourceText} • ${item.latencyMs}ms`;
       card.appendChild(src);
 
       list.appendChild(card);
@@ -432,18 +429,18 @@ async function handleToggleDubbing(): Promise<void> {
     return;
   }
 
-  const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!activeTab || typeof activeTab.id !== 'number') {
+  const [activeTabInfo] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!activeTabInfo || typeof activeTabInfo.id !== 'number') {
     showError(t.errorNoActiveTab);
     return;
   }
 
   if (
-    activeTab.url &&
-    (activeTab.url.startsWith('chrome://') ||
-      activeTab.url.startsWith('chrome-extension://') ||
-      activeTab.url.startsWith('brave://') ||
-      activeTab.url.startsWith('edge://'))
+    activeTabInfo.url &&
+    (activeTabInfo.url.startsWith('chrome://') ||
+      activeTabInfo.url.startsWith('chrome-extension://') ||
+      activeTabInfo.url.startsWith('brave://') ||
+      activeTabInfo.url.startsWith('edge://'))
   ) {
     showError(t.errorProtectedTab);
     return;
@@ -451,7 +448,7 @@ async function handleToggleDubbing(): Promise<void> {
 
   const res = (await chrome.runtime.sendMessage({
     type: 'AVADUB_START_TAB',
-    tabId: activeTab.id,
+    tabId: activeTabInfo.id,
     settings,
   } satisfies RuntimeMessage)) as { ok?: boolean; error?: string };
 
@@ -459,16 +456,6 @@ async function handleToggleDubbing(): Promise<void> {
     showError(res?.error || 'Failed to start dubbing');
   }
   await syncState();
-}
-
-function switchTab(tab: 'local' | 'api'): void {
-  activeTabPanel = tab;
-  byId('tab-local').classList.toggle('active', activeTabPanel === 'local');
-  byId('tab-api').classList.toggle('active', activeTabPanel === 'api');
-  byId('tab-local').setAttribute('aria-selected', String(activeTabPanel === 'local'));
-  byId('tab-api').setAttribute('aria-selected', String(activeTabPanel === 'api'));
-  byId('panel-local').classList.toggle('hidden', activeTabPanel !== 'local');
-  byId('panel-api').classList.toggle('hidden', activeTabPanel !== 'api');
 }
 
 function bindEvents(): void {
@@ -479,9 +466,13 @@ function bindEvents(): void {
     void updateSettings({ uiLanguage: 'en' as UiLanguage });
   });
 
+  byId('tab-live').addEventListener('click', () => switchTab('live'));
+  byId('tab-models').addEventListener('click', () => switchTab('models'));
+  byId('tab-api').addEventListener('click', () => switchTab('api'));
+  byId('btn-models-summary').addEventListener('click', () => switchTab('models'));
+
   byId<HTMLSelectElement>('select-source-lang').addEventListener('change', (e) => {
-    const val = (e.target as HTMLSelectElement).value as LanguageCode;
-    void updateSettings({ sourceLang: val });
+    void updateSettings({ sourceLang: (e.target as HTMLSelectElement).value as LanguageCode });
   });
   byId<HTMLSelectElement>('select-target-lang').addEventListener('change', (e) => {
     const val = (e.target as HTMLSelectElement).value as Exclude<LanguageCode, 'auto'>;
@@ -507,47 +498,18 @@ function bindEvents(): void {
     void handleToggleDubbing();
   });
 
-  byId('tab-local').addEventListener('click', () => switchTab('local'));
-  byId('tab-api').addEventListener('click', () => switchTab('api'));
-
-  // Individual model selectors
-  byId<HTMLSelectElement>('select-asr-model').addEventListener('change', (e) => {
-    void updateSettings({ asrModelId: (e.target as HTMLSelectElement).value });
+  byId('pill-dub').addEventListener('click', () => {
+    void updateSettings({ enableDubbing: !settings.enableDubbing });
   });
-  byId<HTMLSelectElement>('select-mt-model').addEventListener('change', (e) => {
-    void updateSettings({ mtModelId: (e.target as HTMLSelectElement).value });
+  byId('pill-subtitles').addEventListener('click', () => {
+    void updateSettings({ enableSubtitles: !settings.enableSubtitles });
   });
-  byId<HTMLSelectElement>('select-tts-model').addEventListener('change', (e) => {
-    void updateSettings({ ttsModelId: (e.target as HTMLSelectElement).value });
+  byId('pill-yt-cc').addEventListener('click', () => {
+    void updateSettings({ useYoutubeCaptions: !settings.useYoutubeCaptions });
   });
 
-  // Per-model delete buttons
-  const bindDelete = (stage: PipelineStage, getModelId: () => string) => {
-    byId(`btn-del-${stage}`).addEventListener('click', () => {
-      const modelId = getModelId();
-      void chrome.runtime
-        .sendMessage({ type: 'AVADUB_DELETE_MODEL', modelId } satisfies RuntimeMessage)
-        .then(async () => {
-          showTransientNote(getTranslations(settings.uiLanguage).modelDeleted);
-          await syncState();
-        });
-    });
-  };
-  bindDelete('asr', () => settings.asrModelId);
-  bindDelete('mt', () => settings.mtModelId);
-  bindDelete('tts', () => settings.ttsModelId);
-
-  byId<HTMLInputElement>('chk-dubbing').addEventListener('change', (e) => {
-    void updateSettings({ enableDubbing: (e.target as HTMLInputElement).checked });
-  });
-  byId<HTMLInputElement>('chk-subtitles').addEventListener('change', (e) => {
-    void updateSettings({ enableSubtitles: (e.target as HTMLInputElement).checked });
-  });
   byId<HTMLInputElement>('chk-source-sub').addEventListener('change', (e) => {
     void updateSettings({ showSourceSubtitle: (e.target as HTMLInputElement).checked });
-  });
-  byId<HTMLInputElement>('chk-yt-captions').addEventListener('change', (e) => {
-    void updateSettings({ useYoutubeCaptions: (e.target as HTMLInputElement).checked });
   });
 
   byId<HTMLInputElement>('range-orig-vol').addEventListener('input', (e) => {
@@ -565,6 +527,33 @@ function bindEvents(): void {
     byId('val-dub-rate').textContent = `${v.toFixed(2)}x`;
     void updateSettings({ dubRate: v });
   });
+
+  byId<HTMLSelectElement>('select-asr-model').addEventListener('change', (e) => {
+    void updateSettings({ asrModelId: (e.target as HTMLSelectElement).value });
+  });
+  byId<HTMLSelectElement>('select-mt-model').addEventListener('change', (e) => {
+    void updateSettings({ mtModelId: (e.target as HTMLSelectElement).value });
+  });
+  byId<HTMLSelectElement>('select-tts-model').addEventListener('change', (e) => {
+    void updateSettings({ ttsModelId: (e.target as HTMLSelectElement).value });
+  });
+
+  const bindDelete = (stage: PipelineStage, getModelId: () => string) => {
+    byId(`btn-del-${stage}`).addEventListener('click', () => {
+      void chrome.runtime
+        .sendMessage({
+          type: 'AVADUB_DELETE_MODEL',
+          modelId: getModelId(),
+        } satisfies RuntimeMessage)
+        .then(async () => {
+          showTransientNote(getTranslations(settings.uiLanguage).modelDeleted);
+          await syncState();
+        });
+    });
+  };
+  bindDelete('asr', () => settings.asrModelId);
+  bindDelete('mt', () => settings.mtModelId);
+  bindDelete('tts', () => settings.ttsModelId);
 
   byId('btn-preload').addEventListener('click', () => {
     showError(null);

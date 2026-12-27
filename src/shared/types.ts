@@ -150,6 +150,7 @@ export type RuntimeMessage =
       tabId: number;
       settings: AvaDubSettings;
     }
+  | { type: 'OFFSCREEN_GET_STATE' }
   | { type: 'OFFSCREEN_STOP_CAPTURE' }
   | { type: 'OFFSCREEN_UPDATE_SETTINGS'; settings: AvaDubSettings }
   | { type: 'OFFSCREEN_PRELOAD_TIER'; tier: HardwareTierId; settings: AvaDubSettings }
@@ -160,7 +161,9 @@ export type RuntimeMessage =
   | { type: 'OFFSCREEN_STATE_EVENT'; state: Partial<ExtensionStateSnapshot> }
   | { type: 'OFFSCREEN_SUBTITLE_EVENT'; tabId: number; subtitle: SubtitlePayload }
   | { type: 'CONTENT_SHOW_SUBTITLE'; subtitle: SubtitlePayload; settings: AvaDubSettings }
+  | { type: 'CONTENT_SHOW_STATUS'; status: SessionStatus; detail: string; isRunning: boolean }
   | { type: 'CONTENT_UPDATE_SETTINGS'; settings: AvaDubSettings }
   | { type: 'CONTENT_CLEAR_SUBTITLE' }
+  | { type: 'CONTENT_REQUEST_STOP' }
   | { type: 'CONTENT_YT_CAPTION'; text: string }
   | { type: 'OFFSCREEN_YT_CAPTION'; text: string };

@@ -78,7 +78,7 @@ export const MT_MODEL_OPTIONS: SelectableModelOption[] = [
     id: 'Xenova/nllb-200-distilled-600M',
     nameEn: 'NLLB-200 Distilled 600M (Best Local Persian)',
     nameFa: 'NLLB-200 600M (بهترین ترجمه محلی فارسی)',
-    approxMB: 520,
+    approxMB: 860,
     store: 'cache-api',
     sourceLabel: 'Hugging Face (ONNX)',
     preferredDevice: 'wasm',
@@ -182,7 +182,7 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
   'ultra-light': {
     id: 'ultra-light',
     order: 1,
-    approxDownloadMB: 95,
+    approxDownloadMB: 955,
     recommendedMinRamGB: 4,
     requiresWebGPU: false,
     asr: {
@@ -192,11 +192,11 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
       label: 'Whisper Tiny (q8)',
     },
     mt: {
-      backend: 'chrome-or-nllb',
-      modelId: 'chrome-built-in-translator',
+      backend: 'nllb',
+      modelId: 'Xenova/nllb-200-distilled-600M',
       preferredDevice: 'wasm',
       dtype: 'q8',
-      label: 'Browser Translator / NLLB-600M',
+      label: 'NLLB-200 Distilled 600M (q8)',
     },
     tts: {
       backend: 'web-speech',
@@ -208,7 +208,7 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
   balanced: {
     id: 'balanced',
     order: 2,
-    approxDownloadMB: 748,
+    approxDownloadMB: 1088,
     recommendedMinRamGB: 8,
     requiresWebGPU: false,
     asr: {
@@ -234,7 +234,7 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
   'high-quality': {
     id: 'high-quality',
     order: 3,
-    approxDownloadMB: 943,
+    approxDownloadMB: 1283,
     recommendedMinRamGB: 12,
     requiresWebGPU: true,
     asr: {
@@ -260,7 +260,7 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
   'max-quality': {
     id: 'max-quality',
     order: 4,
-    approxDownloadMB: 1533,
+    approxDownloadMB: 1873,
     recommendedMinRamGB: 16,
     requiresWebGPU: true,
     asr: {

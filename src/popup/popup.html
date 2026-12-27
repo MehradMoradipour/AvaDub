@@ -8,36 +8,31 @@
   </head>
   <body>
     <div id="app" class="app">
-      <!-- Header -->
-      <header class="header">
+      <!-- Compact Top Bar -->
+      <header class="topbar">
         <div class="brand">
-          <div class="logo-dot" aria-hidden="true">آ</div>
-          <div>
-            <h1 id="app-title" class="title">آواداب (AvaDub)</h1>
-            <p id="app-tagline" class="tagline"></p>
-          </div>
+          <div class="logo" aria-hidden="true">آ</div>
+          <span id="app-title" class="brand-name">آواداب</span>
+          <span id="hardware-pill" class="chip">...</span>
         </div>
-        <div class="lang-switch" role="group" aria-label="Menu Language">
-          <button id="btn-ui-fa" class="lang-pill active" type="button">FA</button>
-          <button id="btn-ui-en" class="lang-pill" type="button">EN</button>
+        <div class="lang-toggle" role="group" aria-label="Menu Language">
+          <button id="btn-ui-fa" class="seg-mini active" type="button">FA</button>
+          <button id="btn-ui-en" class="seg-mini" type="button">EN</button>
         </div>
       </header>
 
-      <!-- Live Status + Primary CTA -->
-      <section class="card hero-card">
-        <div class="status-row">
-          <span id="status-dot" class="status-dot idle"></span>
-          <div class="status-col">
-            <span id="status-text" class="status-text"></span>
-            <span id="status-detail" class="status-detail hidden"></span>
-          </div>
-          <div class="meter-track" aria-hidden="true">
-            <div id="audio-meter" class="meter-fill"></div>
-          </div>
-        </div>
+      <!-- Clean 3-Tab Navigation -->
+      <nav class="nav-tabs" role="tablist">
+        <button id="tab-live" class="nav-tab active" type="button" role="tab" aria-selected="true"></button>
+        <button id="tab-models" class="nav-tab" type="button" role="tab" aria-selected="false"></button>
+        <button id="tab-api" class="nav-tab" type="button" role="tab" aria-selected="false"></button>
+      </nav>
 
-        <div class="lang-pair">
-          <div class="field">
+      <!-- TAB 1: LIVE (Focused, Uncluttered Player View) -->
+      <main id="panel-live" class="panel">
+        <!-- Language Bar -->
+        <div class="lang-bar">
+          <div class="lang-col">
             <label id="lbl-source-lang" for="select-source-lang"></label>
             <select id="select-source-lang">
               <option value="en">English</option>
@@ -45,8 +40,8 @@
               <option value="auto">Auto</option>
             </select>
           </div>
-          <button id="btn-swap-lang" class="icon-btn" type="button" title="Swap">⇄</button>
-          <div class="field">
+          <button id="btn-swap-lang" class="swap-btn" type="button" title="Swap">⇄</button>
+          <div class="lang-col">
             <label id="lbl-target-lang" for="select-target-lang"></label>
             <select id="select-target-lang">
               <option value="fa">Persian</option>
@@ -55,152 +50,157 @@
           </div>
         </div>
 
-        <button id="btn-toggle-dub" class="primary-btn" type="button"></button>
-        <p id="error-banner" class="error-banner hidden" role="alert"></p>
-      </section>
-
-      <!-- Engine Mode Tabs -->
-      <nav class="tabs" role="tablist">
-        <button id="tab-local" class="tab active" type="button" role="tab" aria-selected="true"></button>
-        <button id="tab-api" class="tab" type="button" role="tab" aria-selected="false"></button>
-      </nav>
-
-      <!-- Local AI Panel -->
-      <main id="panel-local" class="panel">
-        <!-- Hardware & Preset Selector -->
-        <section class="card">
-          <div class="section-head">
-            <h2 id="lbl-tier-title"></h2>
-            <span id="hardware-pill" class="hw-pill"></span>
+        <!-- Hero Status + Primary CTA Card -->
+        <section class="hero">
+          <div class="hero-status">
+            <span id="status-dot" class="dot idle"></span>
+            <div class="status-meta">
+              <span id="status-text" class="status-title"></span>
+              <span id="status-detail" class="status-sub hidden"></span>
+            </div>
+            <div class="meter" aria-hidden="true">
+              <div id="audio-meter" class="meter-fill"></div>
+            </div>
           </div>
-          <div id="tier-list" class="tier-list" role="radiogroup"></div>
+
+          <button id="btn-models-summary" class="summary-strip" type="button">
+            <span id="summary-dot" class="mini-dot"></span>
+            <span id="summary-text" class="summary-text"></span>
+            <span id="summary-link" class="summary-link"></span>
+          </button>
+
+          <button id="btn-toggle-dub" class="cta-btn" type="button"></button>
+          <p id="error-banner" class="error-box hidden" role="alert"></p>
         </section>
 
-        <!-- Transparent Model Picker & Download Status -->
-        <section class="card">
-          <h2 id="lbl-models-title"></h2>
-          <p id="lbl-models-subtitle" class="sub-copy"></p>
+        <!-- Quick Feature Pills -->
+        <div class="pill-row">
+          <button id="pill-dub" class="feat-pill active" type="button" aria-pressed="true"></button>
+          <button id="pill-subtitles" class="feat-pill active" type="button" aria-pressed="true"></button>
+          <button id="pill-yt-cc" class="feat-pill active" type="button" aria-pressed="true"></button>
+        </div>
 
-          <!-- Stage 1: ASR -->
-          <div class="model-card">
-            <div class="model-card-head">
-              <label id="lbl-stage-asr" for="select-asr-model"></label>
-              <span id="badge-asr" class="status-pill"></span>
+        <!-- Collapsible Audio Mixer (Keeps Live Tab Clean) -->
+        <details class="mixer">
+          <summary id="lbl-mixer-title" class="mixer-summary"></summary>
+          <div class="mixer-body">
+            <label class="check-row">
+              <input id="chk-source-sub" type="checkbox" />
+              <span id="lbl-show-source"></span>
+            </label>
+            <div class="slider-row">
+              <div class="slider-head">
+                <label id="lbl-orig-vol" for="range-orig-vol"></label>
+                <span id="val-orig-vol" class="mono">15%</span>
+              </div>
+              <input id="range-orig-vol" type="range" min="0" max="100" step="5" value="15" />
             </div>
-            <div class="model-picker-row">
+            <div class="slider-row">
+              <div class="slider-head">
+                <label id="lbl-dub-vol" for="range-dub-vol"></label>
+                <span id="val-dub-vol" class="mono">100%</span>
+              </div>
+              <input id="range-dub-vol" type="range" min="0" max="150" step="5" value="100" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head">
+                <label id="lbl-dub-rate" for="range-dub-rate"></label>
+                <span id="val-dub-rate" class="mono">1.05x</span>
+              </div>
+              <input id="range-dub-rate" type="range" min="75" max="150" step="5" value="105" />
+            </div>
+          </div>
+        </details>
+
+        <!-- Live Transcript Box -->
+        <section class="feed-card">
+          <div class="feed-head">
+            <span id="lbl-preview-title"></span>
+          </div>
+          <div id="transcript-list" class="feed-list"></div>
+        </section>
+      </main>
+
+      <!-- TAB 2: MODELS (Clean, Transparent Local Model Manager) -->
+      <section id="panel-models" class="panel hidden">
+        <!-- Compact 4-Preset Segmented Bar -->
+        <div class="preset-block">
+          <div class="preset-head">
+            <span id="lbl-preset-title" class="label-sm"></span>
+            <span id="lbl-preset-desc" class="preset-desc"></span>
+          </div>
+          <div id="tier-list" class="preset-seg" role="radiogroup"></div>
+        </div>
+
+        <p id="lbl-models-hint" class="micro-hint"></p>
+
+        <!-- 3 Individual Model Rows -->
+        <div class="model-stack">
+          <div class="model-row">
+            <div class="model-top">
+              <label id="lbl-stage-asr" for="select-asr-model"></label>
+              <span id="badge-asr" class="pill-badge"></span>
+            </div>
+            <div class="model-ctrl">
               <select id="select-asr-model"></select>
               <button id="btn-del-asr" class="del-btn hidden" type="button"></button>
             </div>
-            <div id="prog-wrap-asr" class="prog-wrap hidden">
+            <div id="prog-wrap-asr" class="prog-row hidden">
               <div class="bar"><div id="bar-asr" class="bar-fill"></div></div>
               <span id="pct-asr" class="mono">0%</span>
             </div>
           </div>
 
-          <!-- Stage 2: MT -->
-          <div class="model-card">
-            <div class="model-card-head">
+          <div class="model-row">
+            <div class="model-top">
               <label id="lbl-stage-mt" for="select-mt-model"></label>
-              <span id="badge-mt" class="status-pill"></span>
+              <span id="badge-mt" class="pill-badge"></span>
             </div>
-            <div class="model-picker-row">
+            <div class="model-ctrl">
               <select id="select-mt-model"></select>
               <button id="btn-del-mt" class="del-btn hidden" type="button"></button>
             </div>
-            <div id="prog-wrap-mt" class="prog-wrap hidden">
+            <div id="prog-wrap-mt" class="prog-row hidden">
               <div class="bar"><div id="bar-mt" class="bar-fill"></div></div>
               <span id="pct-mt" class="mono">0%</span>
             </div>
           </div>
 
-          <!-- Stage 3: TTS -->
-          <div class="model-card">
-            <div class="model-card-head">
+          <div class="model-row">
+            <div class="model-top">
               <label id="lbl-stage-tts" for="select-tts-model"></label>
-              <span id="badge-tts" class="status-pill"></span>
+              <span id="badge-tts" class="pill-badge"></span>
             </div>
-            <div class="model-picker-row">
+            <div class="model-ctrl">
               <select id="select-tts-model"></select>
               <button id="btn-del-tts" class="del-btn hidden" type="button"></button>
             </div>
-            <div id="prog-wrap-tts" class="prog-wrap hidden">
+            <div id="prog-wrap-tts" class="prog-row hidden">
               <div class="bar"><div id="bar-tts" class="bar-fill"></div></div>
               <span id="pct-tts" class="mono">0%</span>
             </div>
           </div>
+        </div>
 
-          <!-- Clear Download Notice + Action -->
-          <div id="download-callout" class="callout"></div>
-          <button id="btn-preload" class="secondary-btn full-btn" type="button"></button>
+        <button id="btn-preload" class="dl-btn" type="button"></button>
 
-          <!-- Storage Location & Disk Usage -->
-          <div class="storage-box">
-            <div class="storage-head">
-              <strong id="lbl-storage-title"></strong>
+        <!-- Clean Storage Location & Cleanup Footer -->
+        <div class="storage-card">
+          <div class="storage-top">
+            <span id="lbl-storage-title" class="storage-title"></span>
+            <div class="storage-actions">
               <span id="val-storage-used" class="mono">0 B</span>
+              <button id="btn-clear-cache" class="link-danger" type="button"></button>
             </div>
-            <p id="lbl-storage-path" class="storage-path"></p>
-            <button id="btn-clear-cache" class="ghost-btn full-btn" type="button"></button>
-            <p id="cache-note" class="hint hidden"></p>
           </div>
-        </section>
+          <p id="lbl-storage-path" class="storage-path"></p>
+          <p id="cache-note" class="ok-note hidden"></p>
+        </div>
+      </section>
 
-        <!-- Audio & Subtitle Controls -->
-        <section class="card">
-          <h2 id="lbl-audio-title"></h2>
-
-          <label class="toggle-row">
-            <input id="chk-dubbing" type="checkbox" />
-            <span id="lbl-enable-dubbing"></span>
-          </label>
-          <label class="toggle-row">
-            <input id="chk-subtitles" type="checkbox" />
-            <span id="lbl-enable-subtitles"></span>
-          </label>
-          <label class="toggle-row">
-            <input id="chk-source-sub" type="checkbox" />
-            <span id="lbl-show-source"></span>
-          </label>
-          <label class="toggle-row">
-            <input id="chk-yt-captions" type="checkbox" />
-            <span id="lbl-yt-captions"></span>
-          </label>
-
-          <div class="slider-group">
-            <div class="slider-head">
-              <label id="lbl-orig-vol" for="range-orig-vol"></label>
-              <span id="val-orig-vol" class="mono">15%</span>
-            </div>
-            <input id="range-orig-vol" type="range" min="0" max="100" step="5" value="15" />
-          </div>
-
-          <div class="slider-group">
-            <div class="slider-head">
-              <label id="lbl-dub-vol" for="range-dub-vol"></label>
-              <span id="val-dub-vol" class="mono">100%</span>
-            </div>
-            <input id="range-dub-vol" type="range" min="0" max="150" step="5" value="100" />
-          </div>
-
-          <div class="slider-group">
-            <div class="slider-head">
-              <label id="lbl-dub-rate" for="range-dub-rate"></label>
-              <span id="val-dub-rate" class="mono">1.05x</span>
-            </div>
-            <input id="range-dub-rate" type="range" min="75" max="150" step="5" value="105" />
-          </div>
-        </section>
-
-        <!-- Recent Transcripts -->
-        <section class="card">
-          <h2 id="lbl-preview-title"></h2>
-          <div id="transcript-list" class="transcript-list"></div>
-        </section>
-      </main>
-
-      <!-- Online BYOK API Panel (Phase 2) -->
+      <!-- TAB 3: CLOUD API (Phase 2) -->
       <section id="panel-api" class="panel hidden">
-        <div class="card">
+        <div class="api-card">
           <h2 id="lbl-api-title"></h2>
           <p id="lbl-api-body" class="api-body"></p>
           <ul id="api-list" class="api-list"></ul>
