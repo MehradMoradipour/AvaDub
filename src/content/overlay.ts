@@ -4,6 +4,7 @@ import type {
   RuntimeMessage,
   SubtitlePayload,
 } from '../shared/types';
+import { YouTubeCaptionDeduplicator } from './yt-captions';
 
 const HOST_ID = 'avadub-subtitle-overlay-host';
 const AUTO_HIDE_MS = 9500;
@@ -183,6 +184,26 @@ class SubtitleOverlay {
 }
 
 const overlay = new SubtitleOverlay();
+const ytDedup = new YouTubeCaptionDeduplicator();
+
+function startYouTubeCaptionWatcher(): void {
+  if (!location.hostname.includes('youtube.com')) return;
+
+  window.setInterval(() => {
+    const segments = document.querySelectorAll('.ytp-caption-segment');
+    if (!segments.length) return;
+    const combined = Array.from(segments)
+      .map((el) => el.textContent ?? '')
+      .join(' ');
+    const readyPhrase = ytDedup.feed(combined);
+    if (readyPhrase && typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+      void chrome.runtime.sendMessage({
+        type: 'CONTENT_YT_CAPTION',
+        text: readyPhrase,
+      } satisfies RuntimeMessage);
+    }
+  }, 300);
+}
 
 if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
   chrome.runtime.onMessage.addListener((message: RuntimeMessage) => {
@@ -192,8 +213,10 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
       overlay.updateSettings(message.settings);
     } else if (message.type === 'CONTENT_CLEAR_SUBTITLE') {
       overlay.clear();
+      ytDedup.reset();
     }
   });
+  startYouTubeCaptionWatcher();
 }
 
 export { SubtitleOverlay };

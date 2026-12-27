@@ -13,11 +13,13 @@ let currentSettings: AvaDubSettings = { ...DEFAULT_SETTINGS };
 
 let state: ExtensionStateSnapshot = {
   isRunning: false,
+  isDownloading: false,
   activeTabId: null,
   status: 'idle',
   statusDetail: '',
   lastError: null,
   hardware: null,
+  storage: null,
   models: {
     asr: { stage: 'asr', modelId: '', status: 'idle', progress: 0 },
     mt: { stage: 'mt', modelId: '', status: 'idle', progress: 0 },
@@ -66,7 +68,6 @@ async function notifyContentTab(tabId: number, msg: RuntimeMessage): Promise<voi
   try {
     await chrome.tabs.sendMessage(tabId, msg);
   } catch {
-    // Content script might not be injected yet on tabs open before install
     try {
       await chrome.scripting.executeScript({
         target: { tabId },
@@ -79,10 +80,12 @@ async function notifyContentTab(tabId: number, msg: RuntimeMessage): Promise<voi
   }
 }
 
-function updateBadge(isRunning: boolean): void {
-  void chrome.action.setBadgeText({ text: isRunning ? 'LIVE' : '' });
+function updateBadge(isRunning: boolean, isDownloading = false): void {
+  void chrome.action.setBadgeText({
+    text: isRunning ? 'LIVE' : isDownloading ? 'DL' : '',
+  });
   void chrome.action.setBadgeBackgroundColor({
-    color: isRunning ? '#10b981' : '#64748b',
+    color: isRunning ? '#10b981' : isDownloading ? '#0ea5e9' : '#64748b',
   });
 }
 
@@ -184,6 +187,33 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
       })().catch((err) => sendResponse({ ok: false, error: String(err) }));
       return true;
     }
+    case 'AVADUB_INSPECT_STORAGE': {
+      void (async () => {
+        await ensureOffscreenDocument();
+        const res = await chrome.runtime.sendMessage({
+          type: 'OFFSCREEN_INSPECT_STORAGE',
+        } satisfies RuntimeMessage);
+        if (res?.storage) {
+          state = { ...state, storage: res.storage };
+        }
+        sendResponse({ ok: true, storage: state.storage });
+      })().catch((err) => sendResponse({ ok: false, error: String(err) }));
+      return true;
+    }
+    case 'AVADUB_DELETE_MODEL': {
+      void (async () => {
+        await ensureOffscreenDocument();
+        const res = await chrome.runtime.sendMessage({
+          type: 'OFFSCREEN_DELETE_MODEL',
+          modelId: message.modelId,
+        } satisfies RuntimeMessage);
+        if (res?.storage) {
+          state = { ...state, storage: res.storage };
+        }
+        sendResponse({ ok: true, storage: state.storage });
+      })().catch((err) => sendResponse({ ok: false, error: String(err) }));
+      return true;
+    }
     case 'AVADUB_PRELOAD_TIER': {
       void (async () => {
         currentSettings = await saveSettings(message.settings);
@@ -238,10 +268,13 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
     case 'AVADUB_CLEAR_CACHE': {
       void (async () => {
         await ensureOffscreenDocument();
-        await chrome.runtime.sendMessage({
+        const res = await chrome.runtime.sendMessage({
           type: 'OFFSCREEN_CLEAR_CACHE',
         } satisfies RuntimeMessage);
-        sendResponse({ ok: true });
+        if (res?.storage) {
+          state = { ...state, storage: res.storage };
+        }
+        sendResponse({ ok: true, storage: state.storage });
       })().catch((err) => sendResponse({ ok: false, error: String(err) }));
       return true;
     }
@@ -253,9 +286,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
           ? { ...state.models, ...message.state.models }
           : state.models,
       };
-      if (typeof message.state.isRunning === 'boolean') {
-        updateBadge(message.state.isRunning);
-      }
+      updateBadge(state.isRunning, state.isDownloading);
       return false;
     }
     case 'OFFSCREEN_SUBTITLE_EVENT': {
@@ -271,6 +302,21 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
           subtitle: message.subtitle,
           settings: currentSettings,
         });
+      }
+      return false;
+    }
+    case 'CONTENT_YT_CAPTION': {
+      const senderTabId = _sender.tab?.id;
+      if (
+        state.isRunning &&
+        currentSettings.useYoutubeCaptions &&
+        senderTabId !== undefined &&
+        senderTabId === state.activeTabId
+      ) {
+        void chrome.runtime.sendMessage({
+          type: 'OFFSCREEN_YT_CAPTION',
+          text: message.text,
+        } satisfies RuntimeMessage);
       }
       return false;
     }

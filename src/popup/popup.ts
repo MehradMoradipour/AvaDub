@@ -1,11 +1,20 @@
+import { formatBytes } from '../engines/model-cache';
 import { getDirection, getTranslations } from '../shared/i18n';
 import { isRtlLanguage } from '../shared/persian';
-import { TIER_LIST } from '../shared/tiers';
+import {
+  ASR_MODEL_OPTIONS,
+  findModelOption,
+  getPresetModelsForTier,
+  MT_MODEL_OPTIONS,
+  TIER_LIST,
+  TTS_MODEL_OPTIONS,
+} from '../shared/tiers';
 import type {
   AvaDubSettings,
   ExtensionStateSnapshot,
   HardwareTierId,
   LanguageCode,
+  PipelineStage,
   RuntimeMessage,
   UiLanguage,
 } from '../shared/types';
@@ -30,6 +39,152 @@ function showError(message: string | null): void {
     banner.textContent = message;
     banner.classList.remove('hidden');
   }
+}
+
+function showTransientNote(text: string): void {
+  const note = byId('cache-note');
+  note.textContent = text;
+  note.classList.remove('hidden');
+  window.setTimeout(() => note.classList.add('hidden'), 3500);
+}
+
+function populateModelSelects(): void {
+  const isFa = settings.uiLanguage === 'fa';
+
+  const fill = (
+    id: string,
+    options: typeof ASR_MODEL_OPTIONS,
+    selectedValue: string
+  ) => {
+    const sel = byId<HTMLSelectElement>(id);
+    sel.innerHTML = '';
+    for (const opt of options) {
+      const el = document.createElement('option');
+      el.value = opt.id;
+      const sizeStr = opt.approxMB > 0 ? ` (~${opt.approxMB} MB)` : '';
+      el.textContent = `${isFa ? opt.nameFa : opt.nameEn}${sizeStr}`;
+      sel.appendChild(el);
+    }
+    sel.value = selectedValue;
+  };
+
+  fill('select-asr-model', ASR_MODEL_OPTIONS, settings.asrModelId);
+  fill('select-mt-model', MT_MODEL_OPTIONS, settings.mtModelId);
+  fill('select-tts-model', TTS_MODEL_OPTIONS, settings.ttsModelId);
+}
+
+function isModelCached(modelId: string): { cached: boolean; bytes: number; builtIn: boolean } {
+  const opt = findModelOption(modelId);
+  if (!opt || opt.store === 'built-in') {
+    return { cached: true, bytes: 0, builtIn: true };
+  }
+  const info = state?.storage?.models[modelId];
+  return {
+    cached: Boolean(info?.cached),
+    bytes: info?.bytes ?? 0,
+    builtIn: false,
+  };
+}
+
+function renderStageCard(stage: PipelineStage, modelId: string): void {
+  const t = getTranslations(settings.uiLanguage);
+  const badge = byId(`badge-${stage}`);
+  const delBtn = byId<HTMLButtonElement>(`btn-del-${stage}`);
+  const progWrap = byId(`prog-wrap-${stage}`);
+  const bar = byId(`bar-${stage}`);
+  const pctEl = byId(`pct-${stage}`);
+
+  const live = state?.models[stage];
+  const isLiveForThis = live && live.modelId === modelId;
+  const cacheInfo = isModelCached(modelId);
+  const opt = findModelOption(modelId);
+
+  delBtn.textContent = t.deleteModelBtn;
+
+  if (isLiveForThis && live.status === 'downloading') {
+    badge.className = 'status-pill downloading';
+    badge.textContent = `${t.modelDownloading} ${live.progress}%`;
+    progWrap.classList.remove('hidden');
+    bar.style.width = `${live.progress}%`;
+    pctEl.textContent =
+      live.loadedBytes && live.totalBytes
+        ? `${live.progress}% (${formatBytes(live.loadedBytes)}/${formatBytes(live.totalBytes)})`
+        : `${live.progress}%`;
+    delBtn.classList.add('hidden');
+    return;
+  }
+
+  if (isLiveForThis && live.status === 'error') {
+    badge.className = 'status-pill error';
+    badge.textContent = t.modelError;
+    progWrap.classList.add('hidden');
+    delBtn.classList.toggle('hidden', !cacheInfo.cached || cacheInfo.builtIn);
+    return;
+  }
+
+  progWrap.classList.add('hidden');
+
+  if (cacheInfo.builtIn) {
+    badge.className = 'status-pill cached';
+    badge.textContent = t.modelBuiltIn;
+    delBtn.classList.add('hidden');
+  } else if (cacheInfo.cached) {
+    badge.className = 'status-pill cached';
+    const loadedNow = isLiveForThis && live.status === 'ready';
+    badge.textContent = `${loadedNow ? t.modelReadyLive : t.modelCached} (${formatBytes(cacheInfo.bytes)})`;
+    delBtn.classList.remove('hidden');
+  } else {
+    badge.className = 'status-pill needs-dl';
+    const est = opt?.approxMB ? ` (~${opt.approxMB} MB)` : '';
+    badge.textContent = `${t.modelNeedsDownload}${est}`;
+    delBtn.classList.add('hidden');
+  }
+}
+
+function renderModelSection(): void {
+  const t = getTranslations(settings.uiLanguage);
+  renderStageCard('asr', settings.asrModelId);
+  renderStageCard('mt', settings.mtModelId);
+  renderStageCard('tts', settings.ttsModelId);
+
+  const selectedIds = [
+    settings.asrModelId,
+    settings.mtModelId,
+    ...(settings.enableDubbing ? [settings.ttsModelId] : []),
+  ];
+
+  let missingMB = 0;
+  let missingCount = 0;
+  for (const id of selectedIds) {
+    const info = isModelCached(id);
+    if (!info.cached && !info.builtIn) {
+      missingCount += 1;
+      missingMB += findModelOption(id)?.approxMB ?? 0;
+    }
+  }
+
+  const callout = byId('download-callout');
+  const preloadBtn = byId<HTMLButtonElement>('btn-preload');
+
+  if (state?.isDownloading) {
+    callout.className = 'callout warn';
+    callout.textContent = state.statusDetail || t.downloadingModelsBtn;
+    preloadBtn.textContent = t.downloadingModelsBtn;
+    preloadBtn.disabled = true;
+  } else if (missingCount > 0) {
+    callout.className = 'callout warn';
+    callout.textContent = `${t.downloadConfirmPrefix} ~${missingMB} MB`;
+    preloadBtn.textContent = `${t.preloadModels} (~${missingMB} MB)`;
+    preloadBtn.disabled = false;
+  } else {
+    callout.className = 'callout ok';
+    callout.textContent = t.allModelsReadyNotice;
+    preloadBtn.textContent = t.modelsReadyBtn;
+    preloadBtn.disabled = false;
+  }
+
+  const totalBytes = state?.storage?.totalCachedBytes ?? 0;
+  byId('val-storage-used').textContent = formatBytes(totalBytes);
 }
 
 function renderI18n(): void {
@@ -63,14 +218,17 @@ function renderI18n(): void {
   byId('lbl-enable-dubbing').textContent = t.enableDubbing;
   byId('lbl-enable-subtitles').textContent = t.enableSubtitles;
   byId('lbl-show-source').textContent = t.showSourceSubtitle;
+  byId('lbl-yt-captions').textContent = t.useYoutubeCaptions;
   byId('lbl-orig-vol').textContent = t.originalVolume;
   byId('lbl-dub-vol').textContent = t.dubVolume;
   byId('lbl-dub-rate').textContent = t.dubRate;
   byId('lbl-models-title').textContent = t.modelsTitle;
+  byId('lbl-models-subtitle').textContent = t.modelsSubtitle;
   byId('lbl-stage-asr').textContent = t.stageAsr;
   byId('lbl-stage-mt').textContent = t.stageMt;
   byId('lbl-stage-tts').textContent = t.stageTts;
-  byId('btn-preload').textContent = t.preloadModels;
+  byId('lbl-storage-title').textContent = t.storageLocationTitle;
+  byId('lbl-storage-path').textContent = t.storageLocationPath;
   byId('btn-clear-cache').textContent = t.clearCache;
   byId('lbl-preview-title').textContent = t.livePreviewTitle;
   byId('lbl-api-title').textContent = t.apiComingSoonTitle;
@@ -88,6 +246,7 @@ function renderI18n(): void {
   byId('btn-ui-fa').classList.toggle('active', settings.uiLanguage === 'fa');
   byId('btn-ui-en').classList.toggle('active', settings.uiLanguage === 'en');
 
+  populateModelSelects();
   renderTiers();
   renderControls();
   renderState();
@@ -140,7 +299,14 @@ function renderTiers(): void {
     btn.appendChild(sub);
 
     btn.addEventListener('click', () => {
-      void updateSettings({ tier: spec.id as HardwareTierId });
+      const preset = getPresetModelsForTier(
+        spec.id as HardwareTierId,
+        settings.targetLang
+      );
+      void updateSettings({
+        tier: spec.id as HardwareTierId,
+        ...preset,
+      });
     });
 
     container.appendChild(btn);
@@ -151,6 +317,7 @@ function renderControls(): void {
   byId<HTMLInputElement>('chk-dubbing').checked = settings.enableDubbing;
   byId<HTMLInputElement>('chk-subtitles').checked = settings.enableSubtitles;
   byId<HTMLInputElement>('chk-source-sub').checked = settings.showSourceSubtitle;
+  byId<HTMLInputElement>('chk-yt-captions').checked = settings.useYoutubeCaptions;
 
   const origPct = Math.round(settings.originalVolume * 100);
   byId<HTMLInputElement>('range-orig-vol').value = String(origPct);
@@ -174,6 +341,15 @@ function renderState(): void {
   dot.className = `status-dot ${status}`;
   byId('status-text').textContent = t.statusLabels[status];
 
+  const detailEl = byId('status-detail');
+  if (state?.statusDetail) {
+    detailEl.textContent = state.statusDetail;
+    detailEl.classList.remove('hidden');
+  } else {
+    detailEl.textContent = '';
+    detailEl.classList.add('hidden');
+  }
+
   const meter = byId('audio-meter');
   meter.style.width = `${Math.round((state?.audioLevel ?? 0) * 100)}%`;
 
@@ -188,11 +364,7 @@ function renderState(): void {
     hwPill.textContent = '...';
   }
 
-  for (const stage of ['asr', 'mt', 'tts'] as const) {
-    const progress = state?.models[stage]?.progress ?? 0;
-    byId(`pct-${stage}`).textContent = `${progress}%`;
-    byId(`bar-${stage}`).style.width = `${progress}%`;
-  }
+  renderModelSection();
 
   if (state?.lastError) {
     showError(state.lastError);
@@ -247,7 +419,7 @@ async function syncState(): Promise<void> {
   };
   if (res?.settings) settings = { ...DEFAULT_SETTINGS, ...res.settings };
   if (res?.state) state = res.state;
-  renderI18n();
+  renderState();
 }
 
 async function handleToggleDubbing(): Promise<void> {
@@ -270,6 +442,7 @@ async function handleToggleDubbing(): Promise<void> {
     activeTab.url &&
     (activeTab.url.startsWith('chrome://') ||
       activeTab.url.startsWith('chrome-extension://') ||
+      activeTab.url.startsWith('brave://') ||
       activeTab.url.startsWith('edge://'))
   ) {
     showError(t.errorProtectedTab);
@@ -312,16 +485,21 @@ function bindEvents(): void {
   });
   byId<HTMLSelectElement>('select-target-lang').addEventListener('change', (e) => {
     const val = (e.target as HTMLSelectElement).value as Exclude<LanguageCode, 'auto'>;
-    void updateSettings({ targetLang: val });
+    const preset = getPresetModelsForTier(settings.tier, val);
+    void updateSettings({ targetLang: val, ttsModelId: preset.ttsModelId });
   });
 
   byId('btn-swap-lang').addEventListener('click', () => {
     const nextSource: LanguageCode = settings.targetLang;
-    const nextTarget: Exclude<LanguageCode, 'auto'> =
+    const rawTarget: Exclude<LanguageCode, 'auto'> =
       settings.sourceLang === 'fa' ? 'fa' : 'en';
+    const nextTarget =
+      rawTarget === nextSource ? (nextSource === 'fa' ? 'en' : 'fa') : rawTarget;
+    const preset = getPresetModelsForTier(settings.tier, nextTarget);
     void updateSettings({
       sourceLang: nextSource,
-      targetLang: nextTarget === nextSource ? (nextSource === 'fa' ? 'en' : 'fa') : nextTarget,
+      targetLang: nextTarget,
+      ttsModelId: preset.ttsModelId,
     });
   });
 
@@ -332,6 +510,33 @@ function bindEvents(): void {
   byId('tab-local').addEventListener('click', () => switchTab('local'));
   byId('tab-api').addEventListener('click', () => switchTab('api'));
 
+  // Individual model selectors
+  byId<HTMLSelectElement>('select-asr-model').addEventListener('change', (e) => {
+    void updateSettings({ asrModelId: (e.target as HTMLSelectElement).value });
+  });
+  byId<HTMLSelectElement>('select-mt-model').addEventListener('change', (e) => {
+    void updateSettings({ mtModelId: (e.target as HTMLSelectElement).value });
+  });
+  byId<HTMLSelectElement>('select-tts-model').addEventListener('change', (e) => {
+    void updateSettings({ ttsModelId: (e.target as HTMLSelectElement).value });
+  });
+
+  // Per-model delete buttons
+  const bindDelete = (stage: PipelineStage, getModelId: () => string) => {
+    byId(`btn-del-${stage}`).addEventListener('click', () => {
+      const modelId = getModelId();
+      void chrome.runtime
+        .sendMessage({ type: 'AVADUB_DELETE_MODEL', modelId } satisfies RuntimeMessage)
+        .then(async () => {
+          showTransientNote(getTranslations(settings.uiLanguage).modelDeleted);
+          await syncState();
+        });
+    });
+  };
+  bindDelete('asr', () => settings.asrModelId);
+  bindDelete('mt', () => settings.mtModelId);
+  bindDelete('tts', () => settings.ttsModelId);
+
   byId<HTMLInputElement>('chk-dubbing').addEventListener('change', (e) => {
     void updateSettings({ enableDubbing: (e.target as HTMLInputElement).checked });
   });
@@ -340,6 +545,9 @@ function bindEvents(): void {
   });
   byId<HTMLInputElement>('chk-source-sub').addEventListener('change', (e) => {
     void updateSettings({ showSourceSubtitle: (e.target as HTMLInputElement).checked });
+  });
+  byId<HTMLInputElement>('chk-yt-captions').addEventListener('change', (e) => {
+    void updateSettings({ useYoutubeCaptions: (e.target as HTMLInputElement).checked });
   });
 
   byId<HTMLInputElement>('range-orig-vol').addEventListener('input', (e) => {
@@ -366,31 +574,42 @@ function bindEvents(): void {
         tier: settings.tier,
         settings,
       } satisfies RuntimeMessage)
-      .then((res) => {
-        if (res && !res.ok) showError(res.error || 'Preload failed');
+      .then(async (res) => {
+        if (res && !res.ok) showError(res.error || 'Download failed');
+        await syncState();
       });
   });
 
   byId('btn-clear-cache').addEventListener('click', () => {
     void chrome.runtime
       .sendMessage({ type: 'AVADUB_CLEAR_CACHE' } satisfies RuntimeMessage)
-      .then(() => {
-        const note = byId('cache-note');
-        note.textContent = getTranslations(settings.uiLanguage).cacheCleared;
-        note.classList.remove('hidden');
-        window.setTimeout(() => note.classList.add('hidden'), 3000);
-        return syncState();
+      .then(async () => {
+        showTransientNote(getTranslations(settings.uiLanguage).cacheCleared);
+        await syncState();
       });
   });
 }
 
 async function init(): Promise<void> {
   bindEvents();
-  await syncState();
+  const res = (await chrome.runtime.sendMessage({
+    type: 'AVADUB_GET_STATE',
+  } satisfies RuntimeMessage)) as {
+    ok?: boolean;
+    state?: ExtensionStateSnapshot;
+    settings?: AvaDubSettings;
+  };
+  if (res?.settings) settings = { ...DEFAULT_SETTINGS, ...res.settings };
+  if (res?.state) state = res.state;
+  renderI18n();
 
   if (!state?.hardware) {
     void chrome.runtime
       .sendMessage({ type: 'AVADUB_DETECT_HARDWARE' } satisfies RuntimeMessage)
+      .then(() => syncState());
+  } else {
+    void chrome.runtime
+      .sendMessage({ type: 'AVADUB_INSPECT_STORAGE' } satisfies RuntimeMessage)
       .then(() => syncState());
   }
 

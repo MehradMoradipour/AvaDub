@@ -2,6 +2,7 @@ import { env, pipeline } from '@huggingface/transformers';
 import { cleanAsrTranscript } from '../shared/persian';
 import type { ASREngine, ASRResult, ProgressCallback } from '../shared/providers';
 import {
+  findModelOption,
   getTierSpec,
   resolveEffectiveDevice,
   WHISPER_LANG_NAMES,
@@ -26,6 +27,59 @@ export function configureTransformersEnv(): void {
   }
 }
 
+export function createAggregateProgressTracker(
+  stage: 'asr' | 'mt',
+  modelId: string,
+  onProgress?: ProgressCallback
+) {
+  const files = new Map<string, { loaded: number; total: number }>();
+
+  return (info: {
+    status?: string;
+    file?: string;
+    loaded?: number;
+    total?: number;
+    progress?: number;
+  }) => {
+    const key = info.file || 'model';
+    if (typeof info.total === 'number' && info.total > 0) {
+      files.set(key, {
+        loaded: typeof info.loaded === 'number' ? info.loaded : 0,
+        total: info.total,
+      });
+    } else if (info.status === 'done' && files.has(key)) {
+      const prev = files.get(key)!;
+      files.set(key, { loaded: prev.total, total: prev.total });
+    }
+
+    let loadedBytes = 0;
+    let totalBytes = 0;
+    for (const f of files.values()) {
+      loadedBytes += f.loaded;
+      totalBytes += f.total;
+    }
+
+    const pct =
+      info.status === 'ready'
+        ? 100
+        : totalBytes > 0
+          ? Math.round(Math.min(99, (loadedBytes * 100) / totalBytes))
+          : typeof info.progress === 'number'
+            ? Math.round(Math.min(99, Math.max(0, info.progress)))
+            : 0;
+
+    onProgress?.({
+      stage,
+      modelId,
+      status: info.status === 'ready' ? 'ready' : 'downloading',
+      progress: pct,
+      loadedBytes: loadedBytes || undefined,
+      totalBytes: totalBytes || undefined,
+      file: info.file,
+    });
+  };
+}
+
 export class LocalWhisperASR implements ASREngine {
   readonly id = 'local-whisper-transformers';
   readonly isLocal = true;
@@ -34,19 +88,23 @@ export class LocalWhisperASR implements ASREngine {
   private loadedKey: string | null = null;
 
   async init(
+    modelId: string,
     tier: HardwareTierId,
     hasWebGPU: boolean,
     onProgress?: ProgressCallback
   ): Promise<void> {
     configureTransformersEnv();
-    const spec = getTierSpec(tier).asr;
-    const device = resolveEffectiveDevice(spec.preferredDevice, hasWebGPU);
-    const cacheKey = `${spec.modelId}:${device}:${spec.dtype}`;
+    const resolvedId = modelId || getTierSpec(tier).asr.modelId;
+    const opt = findModelOption(resolvedId);
+    const preferredDevice = opt?.preferredDevice ?? getTierSpec(tier).asr.preferredDevice;
+    const dtype = opt?.dtype ?? getTierSpec(tier).asr.dtype;
+    const device = resolveEffectiveDevice(preferredDevice, hasWebGPU);
+    const cacheKey = `${resolvedId}:${device}:${dtype}`;
 
     if (this.transcriber && this.loadedKey === cacheKey) {
       onProgress?.({
         stage: 'asr',
-        modelId: spec.modelId,
+        modelId: resolvedId,
         status: 'ready',
         progress: 100,
       });
@@ -55,65 +113,58 @@ export class LocalWhisperASR implements ASREngine {
 
     onProgress?.({
       stage: 'asr',
-      modelId: spec.modelId,
+      modelId: resolvedId,
       status: 'downloading',
       progress: 0,
     });
 
-    const loadWithDevice = async (targetDevice: 'webgpu' | 'wasm') => {
-      const fn = await (pipeline as unknown as (
+    const tracker = createAggregateProgressTracker('asr', resolvedId, onProgress);
+
+    const loadWithConfig = async (
+      targetDevice: 'webgpu' | 'wasm',
+      targetDtype: string | Record<string, string>
+    ) => {
+      return (pipeline as unknown as (
         task: string,
         model: string,
         opts: Record<string, unknown>
-      ) => Promise<AsrPipelineFn>)('automatic-speech-recognition', spec.modelId, {
+      ) => Promise<AsrPipelineFn>)('automatic-speech-recognition', resolvedId, {
         device: targetDevice,
-        dtype: spec.dtype,
-        progress_callback: (info: {
-          status?: string;
-          progress?: number;
-          file?: string;
-        }) => {
-          const pct =
-            typeof info.progress === 'number'
-              ? Math.round(Math.max(0, Math.min(100, info.progress)))
-              : info.status === 'ready'
-                ? 100
-                : 0;
-          onProgress?.({
-            stage: 'asr',
-            modelId: spec.modelId,
-            status: info.status === 'ready' ? 'ready' : 'downloading',
-            progress: pct,
-            file: info.file,
-          });
-        },
+        dtype: targetDtype,
+        progress_callback: tracker,
       });
-      return fn;
     };
 
     try {
-      this.transcriber = await loadWithDevice(device);
+      const encoderDtype = targetDtypeForWhisper(device, dtype);
+      this.transcriber = await loadWithConfig(device, encoderDtype);
       this.loadedKey = cacheKey;
-    } catch (err) {
-      if (device === 'webgpu') {
-        // Graceful fallback to WASM when WebGPU adapter/shader fails
-        this.transcriber = await loadWithDevice('wasm');
-        this.loadedKey = `${spec.modelId}:wasm:${spec.dtype}`;
-      } else {
+    } catch (firstErr) {
+      try {
+        // Fallback to universally available WASM q8/fp32 combination
+        this.transcriber = await loadWithConfig('wasm', 'q8');
+        this.loadedKey = `${resolvedId}:wasm:q8`;
+      } catch (err) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : firstErr instanceof Error
+              ? firstErr.message
+              : String(err);
         onProgress?.({
           stage: 'asr',
-          modelId: spec.modelId,
+          modelId: resolvedId,
           status: 'error',
           progress: 0,
-          error: err instanceof Error ? err.message : String(err),
+          error: message,
         });
-        throw err;
+        throw new Error(`ASR (${resolvedId}): ${message}`);
       }
     }
 
     onProgress?.({
       stage: 'asr',
-      modelId: spec.modelId,
+      modelId: resolvedId,
       status: 'ready',
       progress: 100,
     });
@@ -138,7 +189,9 @@ export class LocalWhisperASR implements ASREngine {
     }
 
     const raw = await this.transcriber(pcm16k, opts);
-    const rawText = Array.isArray(raw) ? raw.map((r) => r.text ?? '').join(' ') : raw.text ?? '';
+    const rawText = Array.isArray(raw)
+      ? raw.map((r) => r.text ?? '').join(' ')
+      : raw.text ?? '';
     const cleaned = cleanAsrTranscript(rawText);
 
     return {
@@ -151,4 +204,17 @@ export class LocalWhisperASR implements ASREngine {
     this.transcriber = null;
     this.loadedKey = null;
   }
+}
+
+function targetDtypeForWhisper(
+  device: 'webgpu' | 'wasm',
+  dtype: string
+): string | Record<string, string> {
+  if (device === 'webgpu') {
+    return {
+      encoder_model: 'fp32',
+      decoder_model_merged: dtype === 'q4' ? 'q4' : 'q8',
+    };
+  }
+  return dtype === 'q4' ? 'q4' : 'q8';
 }

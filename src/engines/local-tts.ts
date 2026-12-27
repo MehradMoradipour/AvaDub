@@ -1,12 +1,12 @@
 import * as ort from 'onnxruntime-web/wasm';
-import { normalizePersianText } from '../shared/persian';
+import { preparePersianForTts } from '../shared/persian';
 import type {
   ProgressCallback,
   TTSAudioOutput,
   TTSEngine,
 } from '../shared/providers';
-import { getTierSpec } from '../shared/tiers';
-import type { HardwareTierId, LanguageCode } from '../shared/types';
+import type { LanguageCode } from '../shared/types';
+import { PIPER_OPFS_DIR } from './model-cache';
 
 const HF_PIPER_BASE =
   'https://huggingface.co/diffusionstudio/piper-voices/resolve/main';
@@ -60,7 +60,7 @@ export function pcmToWavBuffer(samples: Float32Array, sampleRate: number): Array
   writeAscii(8, 'WAVE');
   writeAscii(12, 'fmt ');
   view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true); // PCM
+  view.setUint16(20, 1, true);
   view.setUint16(22, numChannels, true);
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, sampleRate * numChannels * 2, true);
@@ -82,7 +82,7 @@ export function pcmToWavBuffer(samples: Float32Array, sampleRate: number): Array
 async function readOpfsFile(filename: string): Promise<ArrayBuffer | null> {
   try {
     const root = await navigator.storage.getDirectory();
-    const dir = await root.getDirectoryHandle('avadub-piper', { create: true });
+    const dir = await root.getDirectoryHandle(PIPER_OPFS_DIR, { create: true });
     const handle = await dir.getFileHandle(filename);
     const file = await handle.getFile();
     return await file.arrayBuffer();
@@ -94,13 +94,13 @@ async function readOpfsFile(filename: string): Promise<ArrayBuffer | null> {
 async function writeOpfsFile(filename: string, data: ArrayBuffer): Promise<void> {
   try {
     const root = await navigator.storage.getDirectory();
-    const dir = await root.getDirectoryHandle('avadub-piper', { create: true });
+    const dir = await root.getDirectoryHandle(PIPER_OPFS_DIR, { create: true });
     const handle = await dir.getFileHandle(filename, { create: true });
     const writable = await handle.createWritable();
     await writable.write(data);
     await writable.close();
   } catch {
-    // OPFS may be unavailable in restricted contexts; keep running in memory
+    // OPFS may be unavailable in restricted contexts
   }
 }
 
@@ -147,16 +147,13 @@ export class LocalTTS implements TTSEngine {
   private voiceConfig: PiperVoiceConfig | null = null;
 
   async init(
-    tier: HardwareTierId,
+    modelId: string,
     targetLang: Exclude<LanguageCode, 'auto'>,
-    voiceId: string,
     onProgress?: ProgressCallback
   ): Promise<void> {
-    const spec = getTierSpec(tier).tts;
-    this.activeBackend = spec.backend;
-
-    if (this.activeBackend === 'web-speech') {
-      this.loadedVoiceId = `webspeech:${targetLang}`;
+    if (modelId === 'browser-speech-synthesis') {
+      this.activeBackend = 'web-speech';
+      this.loadedVoiceId = 'browser-speech-synthesis';
       onProgress?.({
         stage: 'tts',
         modelId: 'browser-speech-synthesis',
@@ -166,9 +163,10 @@ export class LocalTTS implements TTSEngine {
       return;
     }
 
+    this.activeBackend = 'piper-onnx';
     const resolvedVoice =
-      voiceId && PIPER_VOICE_PATHS[voiceId]
-        ? voiceId
+      modelId && PIPER_VOICE_PATHS[modelId]
+        ? modelId
         : DEFAULT_PIPER_VOICES[targetLang];
 
     if (this.session && this.voiceConfig && this.loadedVoiceId === resolvedVoice) {
@@ -193,7 +191,6 @@ export class LocalTTS implements TTSEngine {
     });
 
     try {
-      // Point ONNX Runtime strictly to locally bundled extension WASM files (MV3 CSP safe)
       if (
         typeof chrome !== 'undefined' &&
         chrome.runtime &&
@@ -208,8 +205,9 @@ export class LocalTTS implements TTSEngine {
         configBytes = await fetchWithProgress(`${HF_PIPER_BASE}/${relPath}.json`);
         await writeOpfsFile(configFile, configBytes);
       }
-      const configText = new TextDecoder().decode(configBytes);
-      const parsedConfig = JSON.parse(configText) as PiperVoiceConfig;
+      const parsedConfig = JSON.parse(
+        new TextDecoder().decode(configBytes)
+      ) as PiperVoiceConfig;
 
       let modelBytes = await readOpfsFile(modelFile);
       if (!modelBytes) {
@@ -222,6 +220,8 @@ export class LocalTTS implements TTSEngine {
               modelId: resolvedVoice,
               status: 'downloading',
               progress: pct,
+              loadedBytes: loaded,
+              totalBytes: total || undefined,
               file: modelFile,
             });
           }
@@ -247,17 +247,18 @@ export class LocalTTS implements TTSEngine {
         progress: 100,
       });
     } catch (err) {
-      // Seamless fallback to OS Web Speech if model download or ONNX fails
       this.activeBackend = 'web-speech';
       this.session = null;
       this.voiceConfig = null;
+      const msg = err instanceof Error ? err.message : String(err);
       onProgress?.({
         stage: 'tts',
         modelId: resolvedVoice,
         status: 'error',
         progress: 0,
-        error: err instanceof Error ? err.message : String(err),
+        error: msg,
       });
+      throw new Error(`TTS (${resolvedVoice}): ${msg}`);
     }
   }
 
@@ -266,7 +267,8 @@ export class LocalTTS implements TTSEngine {
     targetLang: Exclude<LanguageCode, 'auto'>,
     options?: { rate?: number; volume?: number }
   ): Promise<TTSAudioOutput> {
-    const cleanText = targetLang === 'fa' ? normalizePersianText(text) : text.trim();
+    const cleanText =
+      targetLang === 'fa' ? preparePersianForTts(text) : text.trim();
     if (!cleanText) return {};
 
     if (this.activeBackend === 'piper-onnx' && this.session && this.voiceConfig) {
@@ -336,7 +338,7 @@ export class LocalTTS implements TTSEngine {
               collected.push(...parsed.phoneme_ids);
             }
           } catch {
-            // Ignore non-JSON log lines
+            // Ignore non-JSON output
           }
         },
         printErr: (line: string) => {
@@ -413,14 +415,5 @@ export class LocalTTS implements TTSEngine {
     }
     this.voiceConfig = null;
     this.loadedVoiceId = null;
-  }
-
-  static async clearStoredVoices(): Promise<void> {
-    try {
-      const root = await navigator.storage.getDirectory();
-      await root.removeEntry('avadub-piper', { recursive: true });
-    } catch {
-      // Directory may not exist yet
-    }
   }
 }

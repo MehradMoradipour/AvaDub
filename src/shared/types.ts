@@ -16,7 +16,14 @@ export type PipelineStage = 'asr' | 'mt' | 'tts';
 
 export type ModelStatus = 'idle' | 'downloading' | 'loading' | 'ready' | 'error';
 
-export type SessionStatus = 'idle' | 'starting' | 'listening' | 'processing' | 'speaking' | 'error';
+export type SessionStatus =
+  | 'idle'
+  | 'starting'
+  | 'downloading'
+  | 'listening'
+  | 'processing'
+  | 'speaking'
+  | 'error';
 
 export interface HardwareCapabilities {
   hasWebGPU: boolean;
@@ -31,8 +38,25 @@ export interface ModelProgress {
   modelId: string;
   status: ModelStatus;
   progress: number; // 0 to 100
+  loadedBytes?: number;
+  totalBytes?: number;
   file?: string;
   error?: string;
+}
+
+export interface CachedModelInfo {
+  modelId: string;
+  cached: boolean;
+  bytes: number;
+  fileCount: number;
+  store: 'cache-api' | 'opfs' | 'built-in';
+}
+
+export interface StorageInventory {
+  totalCachedBytes: number;
+  browserUsageBytes: number;
+  quotaBytes: number;
+  models: Record<string, CachedModelInfo>;
 }
 
 export interface SubtitlePayload {
@@ -51,15 +75,19 @@ export interface AvaDubSettings {
   sourceLang: LanguageCode;
   targetLang: Exclude<LanguageCode, 'auto'>;
   tier: HardwareTierId;
+  asrModelId: string;
+  mtModelId: string;
+  ttsModelId: string;
   engineMode: EngineMode;
   audioSource: AudioSourceMode;
   enableDubbing: boolean;
   enableSubtitles: boolean;
   showSourceSubtitle: boolean;
+  useYoutubeCaptions: boolean;
   originalVolume: number; // 0..1 (ducking level during dubbing)
   dubVolume: number; // 0..1
   dubRate: number; // 0.75..1.5
-  vadThreshold: number; // RMS speech detection threshold
+  vadThreshold: number;
   maxChunkSeconds: number;
   minSilenceMs: number;
   persianVoiceId: string;
@@ -72,11 +100,15 @@ export const DEFAULT_SETTINGS: AvaDubSettings = {
   sourceLang: 'en',
   targetLang: 'fa',
   tier: 'balanced',
+  asrModelId: 'onnx-community/whisper-base',
+  mtModelId: 'Xenova/nllb-200-distilled-600M',
+  ttsModelId: 'fa_IR-amir-medium',
   engineMode: 'local',
   audioSource: 'tab',
   enableDubbing: true,
   enableSubtitles: true,
   showSourceSubtitle: true,
+  useYoutubeCaptions: true,
   originalVolume: 0.15,
   dubVolume: 1.0,
   dubRate: 1.05,
@@ -90,11 +122,13 @@ export const DEFAULT_SETTINGS: AvaDubSettings = {
 
 export interface ExtensionStateSnapshot {
   isRunning: boolean;
+  isDownloading: boolean;
   activeTabId: number | null;
   status: SessionStatus;
   statusDetail: string;
   lastError: string | null;
   hardware: HardwareCapabilities | null;
+  storage: StorageInventory | null;
   models: Record<PipelineStage, ModelProgress>;
   recentSubtitles: SubtitlePayload[];
   audioLevel: number;
@@ -107,6 +141,8 @@ export type RuntimeMessage =
   | { type: 'AVADUB_UPDATE_SETTINGS'; settings: Partial<AvaDubSettings> }
   | { type: 'AVADUB_PRELOAD_TIER'; tier: HardwareTierId; settings: AvaDubSettings }
   | { type: 'AVADUB_CLEAR_CACHE' }
+  | { type: 'AVADUB_DELETE_MODEL'; modelId: string }
+  | { type: 'AVADUB_INSPECT_STORAGE' }
   | { type: 'AVADUB_DETECT_HARDWARE' }
   | {
       type: 'OFFSCREEN_START_CAPTURE';
@@ -118,9 +154,13 @@ export type RuntimeMessage =
   | { type: 'OFFSCREEN_UPDATE_SETTINGS'; settings: AvaDubSettings }
   | { type: 'OFFSCREEN_PRELOAD_TIER'; tier: HardwareTierId; settings: AvaDubSettings }
   | { type: 'OFFSCREEN_CLEAR_CACHE' }
+  | { type: 'OFFSCREEN_DELETE_MODEL'; modelId: string }
+  | { type: 'OFFSCREEN_INSPECT_STORAGE' }
   | { type: 'OFFSCREEN_DETECT_HARDWARE' }
   | { type: 'OFFSCREEN_STATE_EVENT'; state: Partial<ExtensionStateSnapshot> }
   | { type: 'OFFSCREEN_SUBTITLE_EVENT'; tabId: number; subtitle: SubtitlePayload }
   | { type: 'CONTENT_SHOW_SUBTITLE'; subtitle: SubtitlePayload; settings: AvaDubSettings }
   | { type: 'CONTENT_UPDATE_SETTINGS'; settings: AvaDubSettings }
-  | { type: 'CONTENT_CLEAR_SUBTITLE' };
+  | { type: 'CONTENT_CLEAR_SUBTITLE' }
+  | { type: 'CONTENT_YT_CAPTION'; text: string }
+  | { type: 'OFFSCREEN_YT_CAPTION'; text: string };

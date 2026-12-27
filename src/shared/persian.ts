@@ -6,6 +6,8 @@ const WHISPER_NOISE_PATTERNS: RegExp[] = [
   /^[\s.,!?;:\-–—…]+$/,
 ];
 
+const PERSIAN_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
+
 /**
  * Normalizes Persian (Farsi) text for clean RTL display and accurate Piper TTS phonemization.
  */
@@ -14,20 +16,52 @@ export function normalizePersianText(input: string): string {
 
   return (
     input
-      // Normalize Arabic forms of Yeh & Kaf to standard Persian Unicode characters
+      // Normalize Arabic forms of Yeh, Kaf, and Alef variants to standard Persian Unicode
       .replace(/\u064A/g, '\u06CC') // ي -> ی
       .replace(/\u0649/g, '\u06CC') // ى -> ی
       .replace(/\u0643/g, '\u06A9') // ك -> ک
       .replace(/\u06C0/g, '\u0647\u200C\u06CC') // ۀ -> ه‌ی
+      .replace(/\u0629/g, '\u0647') // ة -> ه
       // Normalize Persian/Arabic comma & question mark spacing
       .replace(/\s+([،؛؟!.])/g, '$1')
-      // Normalize common verb prefixes (می / نمی) with half-space (ZWNJ)
+      // Normalize common verb prefixes (می / نمی) and plural suffix (ها) with ZWNJ half-space
       .replace(/(^|\s)(ن?می)\s+(?=[آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی])/g, '$1$2\u200C')
+      .replace(/([آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی])\s+(ها(?:ی|یی|یم|یت|یش)?)(?=\s|[،؛؟!.]|$)/g, '$1\u200C$2')
       // Collapse repeated half-spaces and whitespace
       .replace(/\u200C{2,}/g, '\u200C')
       .replace(/\s+/g, ' ')
       .trim()
   );
+}
+
+/**
+ * Preprocesses normalized Persian text specifically for local Piper / espeak-ng TTS
+ * to improve syllable boundary & short-vowel pronunciation clarity.
+ */
+export function preparePersianForTts(input: string): string {
+  let text = normalizePersianText(input);
+  if (!text) return '';
+
+  // Convert Persian/Arabic digits to ASCII digits (espeak-ng Persian number rules parse ASCII cleanly)
+  text = text.replace(/[۰-۹]/g, (d) => String(PERSIAN_DIGITS.indexOf(d)));
+  text = text.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
+
+  // Expand common symbols & acronyms that confuse Persian G2P phonemizers
+  text = text
+    .replace(/%/g, ' درصد ')
+    .replace(/\$/g, ' دلار ')
+    .replace(/€/g, ' یورو ')
+    .replace(/&/g, ' و ')
+    .replace(/\+/g, ' به علاوه ')
+    .replace(/\bAI\b/gi, 'اِی آی')
+    .replace(/\bAPI\b/gi, 'اِی پی آی')
+    .replace(/\bGPU\b/gi, 'جی پی یو')
+    .replace(/\bCPU\b/gi, 'سی پی یو')
+    .replace(/[«»"()[\]{}]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return text;
 }
 
 /**

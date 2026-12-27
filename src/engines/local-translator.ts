@@ -1,13 +1,14 @@
 import { pipeline } from '@huggingface/transformers';
 import { normalizePersianText } from '../shared/persian';
 import type { ProgressCallback, TranslatorEngine } from '../shared/providers';
-import {
-  getTierSpec,
-  NLLB_LANG_CODES,
-  resolveEffectiveDevice,
-} from '../shared/tiers';
+import { NLLB_LANG_CODES } from '../shared/tiers';
 import type { HardwareTierId, LanguageCode } from '../shared/types';
-import { configureTransformersEnv } from './local-asr';
+import {
+  configureTransformersEnv,
+  createAggregateProgressTracker,
+} from './local-asr';
+
+const NLLB_DEFAULT_MODEL = 'Xenova/nllb-200-distilled-600M';
 
 interface ChromeTranslatorSession {
   translate(input: string): Promise<string>;
@@ -59,21 +60,21 @@ export class LocalTranslator implements TranslatorEngine {
   private nllbPipeline: MtPipelineFn | null = null;
   private loadedKey: string | null = null;
   private chromeSessions = new Map<string, ChromeTranslatorSession>();
-  private preferChrome = true;
-  private currentTier: HardwareTierId = 'balanced';
-  private hasWebGPU = false;
+  private preferChrome = false;
+  private targetModelId = NLLB_DEFAULT_MODEL;
 
   async init(
-    tier: HardwareTierId,
-    hasWebGPU: boolean,
-    preferChromeTranslator: boolean,
+    modelId: string,
+    _tier: HardwareTierId,
+    _hasWebGPU: boolean,
     onProgress?: ProgressCallback
   ): Promise<void> {
     configureTransformersEnv();
-    this.currentTier = tier;
-    this.hasWebGPU = hasWebGPU;
-    const spec = getTierSpec(tier).mt;
-    this.preferChrome = spec.backend === 'chrome-or-nllb' && preferChromeTranslator;
+    this.preferChrome = modelId === 'chrome-built-in-translator';
+    this.targetModelId =
+      modelId && modelId !== 'chrome-built-in-translator'
+        ? modelId
+        : NLLB_DEFAULT_MODEL;
 
     if (this.preferChrome) {
       const supported = await checkChromeTranslatorSupport('en', 'fa');
@@ -92,14 +93,13 @@ export class LocalTranslator implements TranslatorEngine {
   }
 
   private async ensureNllb(onProgress?: ProgressCallback): Promise<void> {
-    const spec = getTierSpec(this.currentTier).mt;
-    const device = resolveEffectiveDevice(spec.preferredDevice, this.hasWebGPU);
-    const cacheKey = `${spec.modelId}:${device}:${spec.dtype}`;
+    const modelId = this.targetModelId;
+    const cacheKey = `${modelId}:wasm:q8`;
 
     if (this.nllbPipeline && this.loadedKey === cacheKey) {
       onProgress?.({
         stage: 'mt',
-        modelId: spec.modelId,
+        modelId,
         status: 'ready',
         progress: 100,
       });
@@ -108,63 +108,39 @@ export class LocalTranslator implements TranslatorEngine {
 
     onProgress?.({
       stage: 'mt',
-      modelId: spec.modelId,
+      modelId,
       status: 'downloading',
       progress: 0,
     });
 
-    const loadModel = async (targetDevice: 'webgpu' | 'wasm') => {
-      return (pipeline as unknown as (
+    const tracker = createAggregateProgressTracker('mt', modelId, onProgress);
+
+    try {
+      this.nllbPipeline = await (pipeline as unknown as (
         task: string,
         model: string,
         opts: Record<string, unknown>
-      ) => Promise<MtPipelineFn>)('translation', spec.modelId, {
-        device: targetDevice,
-        dtype: spec.dtype,
-        progress_callback: (info: {
-          status?: string;
-          progress?: number;
-          file?: string;
-        }) => {
-          const pct =
-            typeof info.progress === 'number'
-              ? Math.round(Math.max(0, Math.min(100, info.progress)))
-              : info.status === 'ready'
-                ? 100
-                : 0;
-          onProgress?.({
-            stage: 'mt',
-            modelId: spec.modelId,
-            status: info.status === 'ready' ? 'ready' : 'downloading',
-            progress: pct,
-            file: info.file,
-          });
-        },
+      ) => Promise<MtPipelineFn>)('translation', modelId, {
+        device: 'wasm',
+        dtype: 'q8',
+        progress_callback: tracker,
       });
-    };
-
-    try {
-      this.nllbPipeline = await loadModel(device);
       this.loadedKey = cacheKey;
     } catch (err) {
-      if (device === 'webgpu') {
-        this.nllbPipeline = await loadModel('wasm');
-        this.loadedKey = `${spec.modelId}:wasm:${spec.dtype}`;
-      } else {
-        onProgress?.({
-          stage: 'mt',
-          modelId: spec.modelId,
-          status: 'error',
-          progress: 0,
-          error: err instanceof Error ? err.message : String(err),
-        });
-        throw err;
-      }
+      const msg = err instanceof Error ? err.message : String(err);
+      onProgress?.({
+        stage: 'mt',
+        modelId,
+        status: 'error',
+        progress: 0,
+        error: msg,
+      });
+      throw new Error(`Translator (${modelId}): ${msg}`);
     }
 
     onProgress?.({
       stage: 'mt',
-      modelId: spec.modelId,
+      modelId,
       status: 'ready',
       progress: 100,
     });
@@ -181,7 +157,6 @@ export class LocalTranslator implements TranslatorEngine {
       return targetLang === 'fa' ? normalizePersianText(trimmed) : trimmed;
     }
 
-    // Try Chrome built-in on-device Translator API when preferred (Ultra-Light mode)
     if (this.preferChrome) {
       const api = getChromeTranslatorApi();
       if (api) {
@@ -206,7 +181,7 @@ export class LocalTranslator implements TranslatorEngine {
             return targetLang === 'fa' ? normalizePersianText(out) : out.trim();
           }
         } catch {
-          // Fall back seamlessly to local NLLB-200
+          // Fall back cleanly to local NLLB-200
         }
       }
     }

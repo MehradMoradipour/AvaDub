@@ -27,7 +27,10 @@
       <section class="card hero-card">
         <div class="status-row">
           <span id="status-dot" class="status-dot idle"></span>
-          <span id="status-text" class="status-text"></span>
+          <div class="status-col">
+            <span id="status-text" class="status-text"></span>
+            <span id="status-detail" class="status-detail hidden"></span>
+          </div>
           <div class="meter-track" aria-hidden="true">
             <div id="audio-meter" class="meter-fill"></div>
           </div>
@@ -64,13 +67,82 @@
 
       <!-- Local AI Panel -->
       <main id="panel-local" class="panel">
-        <!-- Hardware & Scalable Tier Selector -->
+        <!-- Hardware & Preset Selector -->
         <section class="card">
           <div class="section-head">
             <h2 id="lbl-tier-title"></h2>
             <span id="hardware-pill" class="hw-pill"></span>
           </div>
           <div id="tier-list" class="tier-list" role="radiogroup"></div>
+        </section>
+
+        <!-- Transparent Model Picker & Download Status -->
+        <section class="card">
+          <h2 id="lbl-models-title"></h2>
+          <p id="lbl-models-subtitle" class="sub-copy"></p>
+
+          <!-- Stage 1: ASR -->
+          <div class="model-card">
+            <div class="model-card-head">
+              <label id="lbl-stage-asr" for="select-asr-model"></label>
+              <span id="badge-asr" class="status-pill"></span>
+            </div>
+            <div class="model-picker-row">
+              <select id="select-asr-model"></select>
+              <button id="btn-del-asr" class="del-btn hidden" type="button"></button>
+            </div>
+            <div id="prog-wrap-asr" class="prog-wrap hidden">
+              <div class="bar"><div id="bar-asr" class="bar-fill"></div></div>
+              <span id="pct-asr" class="mono">0%</span>
+            </div>
+          </div>
+
+          <!-- Stage 2: MT -->
+          <div class="model-card">
+            <div class="model-card-head">
+              <label id="lbl-stage-mt" for="select-mt-model"></label>
+              <span id="badge-mt" class="status-pill"></span>
+            </div>
+            <div class="model-picker-row">
+              <select id="select-mt-model"></select>
+              <button id="btn-del-mt" class="del-btn hidden" type="button"></button>
+            </div>
+            <div id="prog-wrap-mt" class="prog-wrap hidden">
+              <div class="bar"><div id="bar-mt" class="bar-fill"></div></div>
+              <span id="pct-mt" class="mono">0%</span>
+            </div>
+          </div>
+
+          <!-- Stage 3: TTS -->
+          <div class="model-card">
+            <div class="model-card-head">
+              <label id="lbl-stage-tts" for="select-tts-model"></label>
+              <span id="badge-tts" class="status-pill"></span>
+            </div>
+            <div class="model-picker-row">
+              <select id="select-tts-model"></select>
+              <button id="btn-del-tts" class="del-btn hidden" type="button"></button>
+            </div>
+            <div id="prog-wrap-tts" class="prog-wrap hidden">
+              <div class="bar"><div id="bar-tts" class="bar-fill"></div></div>
+              <span id="pct-tts" class="mono">0%</span>
+            </div>
+          </div>
+
+          <!-- Clear Download Notice + Action -->
+          <div id="download-callout" class="callout"></div>
+          <button id="btn-preload" class="secondary-btn full-btn" type="button"></button>
+
+          <!-- Storage Location & Disk Usage -->
+          <div class="storage-box">
+            <div class="storage-head">
+              <strong id="lbl-storage-title"></strong>
+              <span id="val-storage-used" class="mono">0 B</span>
+            </div>
+            <p id="lbl-storage-path" class="storage-path"></p>
+            <button id="btn-clear-cache" class="ghost-btn full-btn" type="button"></button>
+            <p id="cache-note" class="hint hidden"></p>
+          </div>
         </section>
 
         <!-- Audio & Subtitle Controls -->
@@ -88,6 +160,10 @@
           <label class="toggle-row">
             <input id="chk-source-sub" type="checkbox" />
             <span id="lbl-show-source"></span>
+          </label>
+          <label class="toggle-row">
+            <input id="chk-yt-captions" type="checkbox" />
+            <span id="lbl-yt-captions"></span>
           </label>
 
           <div class="slider-group">
@@ -113,40 +189,6 @@
             </div>
             <input id="range-dub-rate" type="range" min="75" max="150" step="5" value="105" />
           </div>
-        </section>
-
-        <!-- Model Manager -->
-        <section class="card">
-          <h2 id="lbl-models-title"></h2>
-          <div class="model-bars">
-            <div class="model-row">
-              <div class="model-meta">
-                <span id="lbl-stage-asr"></span>
-                <span id="pct-asr" class="mono">0%</span>
-              </div>
-              <div class="bar"><div id="bar-asr" class="bar-fill"></div></div>
-            </div>
-            <div class="model-row">
-              <div class="model-meta">
-                <span id="lbl-stage-mt"></span>
-                <span id="pct-mt" class="mono">0%</span>
-              </div>
-              <div class="bar"><div id="bar-mt" class="bar-fill"></div></div>
-            </div>
-            <div class="model-row">
-              <div class="model-meta">
-                <span id="lbl-stage-tts"></span>
-                <span id="pct-tts" class="mono">0%</span>
-              </div>
-              <div class="bar"><div id="bar-tts" class="bar-fill"></div></div>
-            </div>
-          </div>
-
-          <div class="action-row">
-            <button id="btn-preload" class="secondary-btn" type="button"></button>
-            <button id="btn-clear-cache" class="ghost-btn" type="button"></button>
-          </div>
-          <p id="cache-note" class="hint hidden"></p>
         </section>
 
         <!-- Recent Transcripts -->
