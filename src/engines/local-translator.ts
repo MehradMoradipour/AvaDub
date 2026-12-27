@@ -1,5 +1,6 @@
 import { pipeline } from '@huggingface/transformers';
 import { normalizePersianText } from '../shared/persian';
+import { buildTtsTranslationSystemPrompt } from '../shared/prompts';
 import type { ProgressCallback, TranslatorEngine } from '../shared/providers';
 import { findModelOption, NLLB_LANG_CODES } from '../shared/tiers';
 import type { HardwareTierId, LanguageCode } from '../shared/types';
@@ -302,28 +303,9 @@ export class LocalTranslator implements TranslatorEngine {
       return targetLang === 'fa' ? normalizePersianText(trimmed) : trimmed;
     }
 
-    // 1. Sharded WebGPU LLM via WebLLM (Gemma 2 — TTS-ready vocalized Persian with harakat & Ezafe!)
+    // 1. Sharded WebGPU LLM via WebLLM (Gemma 2 — shared 5-rule TTS-ready vocalized Persian prompt!)
     if (this.activeMode === 'webllm' && this.webllmEngine) {
-      const ctxParts: string[] = [];
-      if (videoContext?.title) {
-        ctxParts.push(`Video topic: ${videoContext.title}.`);
-      }
-      if (videoContext?.glossary && videoContext.glossary.length > 0) {
-        ctxParts.push(
-          `Key names/terms in this video (transliterate phonetically into Persian for accurate TTS pronunciation): ${videoContext.glossary.slice(0, 10).join(', ')}.`
-        );
-      }
-      const ctxSuffix = ctxParts.length > 0 ? `\nContext: ${ctxParts.join(' ')}` : '';
-      const systemPrompt =
-        targetLang === 'fa'
-          ? `Translate the English text into natural Persian for a Text-to-Speech (TTS) voice model. Pronunciation accuracy is more important than minimalist orthography. Follow these rules:
-1. Short vowel diacritics (harakat): Add short vowel marks (َ , ِ , ُ ) where needed to prevent ambiguity in pronunciation and homographs.
-2. Long vowels & vowel letters: Keep long vowels (ا، و، ی) clear and do not omit required letters.
-3. Ezafe & connectors: Explicitly mark the ezafe (ـِ / یِ) on noun phrases and clarify vowels on conjunctions/particles (such as و، به، که) when pronunciation could be ambiguous.
-4. Ambiguous words & loanwords: Disambiguate homographs, names, acronyms, and foreign/English words (spell out or phonetically guide them in Persian script so TTS reads them accurately).
-5. TTS formatting: Use natural punctuation (commas, periods) for pauses and intonation; expand numbers, dates, and symbols into spoken Persian forms.
-Output ONLY the final Persian TTS-ready text—no quotes, no explanations, no English.${ctxSuffix}`
-          : `You are a live video subtitle translator. Translate into natural, concise English. Output ONLY the English translation.${ctxSuffix}`;
+      const systemPrompt = buildTtsTranslationSystemPrompt(targetLang, videoContext);
 
       const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
         { role: 'system', content: systemPrompt },

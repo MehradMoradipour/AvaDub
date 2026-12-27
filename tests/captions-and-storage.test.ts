@@ -15,7 +15,7 @@ describe('YouTube caption deduplicator, Persian TTS prep, and storage formatting
   it('normalizes Persian symbols, digits, ZWNJ plurals, and acronyms for TTS', () => {
     const out = preparePersianForTts('هوش مصنوعی AI بیش از ۵۰% سریع تر است و کتاب ها را می خواند.');
     expect(out).toContain('اِی آی');
-    expect(out).toContain('50 درصد');
+    expect(out).toContain('پَنجاه درصد');
     expect(out).toContain('کتاب‌ها');
     expect(out).toContain('می‌خواند');
   });

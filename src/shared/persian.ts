@@ -1,4 +1,8 @@
-import { vocalizePersianForTts } from './persian-g2p';
+import {
+  expandNumbersToPersianSpeech,
+  transliterateLatinToPersianPhonetic,
+  vocalizePersianForTts,
+} from './persian-g2p';
 
 const WHISPER_NOISE_PATTERNS: RegExp[] = [
   /^\[(?:music|applause|laughter|silence|blank_audio|inaudible|noise|sound)\]$/i,
@@ -162,10 +166,18 @@ export function preparePersianForTts(input: string): string {
     .replace(/&/g, ' و ')
     .replace(/\+/g, ' به علاوه ');
 
-  // Transliterate common English brands & tech terms so Persian TTS reads them smoothly
+  // Transliterate curated English brands & tech terms so Persian TTS reads them smoothly
   for (const [pattern, replacement] of ENGLISH_TO_PERSIAN_PHONETICS) {
     text = text.replace(pattern, replacement);
   }
+
+  // Fallback phonetic transliteration for ANY remaining unknown Latin/English loanword or acronym
+  text = text.replace(/\b[A-Za-z]{2,}\b/g, (word) =>
+    transliterateLatinToPersianPhonetic(word)
+  );
+
+  // Rule 5: Expand remaining numbers, years, and decimals into spoken Persian words
+  text = expandNumbersToPersianSpeech(text);
 
   // Convert ellipses and dashes into Persian commas for natural brief breathing pauses
   text = text
@@ -176,7 +188,7 @@ export function preparePersianForTts(input: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Apply local Persian G2P vowel & Ezafe vocalizer so Mana/Piper pronounces short vowels accurately
+  // Rules 1-3: Apply local Persian G2P vowel & Ezafe vocalizer across ALL models (NLLB, Chrome, Gemma 2, Cloud)
   return vocalizePersianForTts(text);
 }
 

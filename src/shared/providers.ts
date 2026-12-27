@@ -1,4 +1,7 @@
+import type { TranslationPromptContext } from './prompts';
 import type { HardwareTierId, LanguageCode, ModelProgress } from './types';
+export { buildTtsTranslationSystemPrompt } from './prompts';
+export type { TranslationPromptContext } from './prompts';
 
 export type ProgressCallback = (progress: ModelProgress) => void;
 
@@ -35,7 +38,8 @@ export interface TranslatorEngine {
   translate(
     text: string,
     sourceLang: Exclude<LanguageCode, 'auto'>,
-    targetLang: Exclude<LanguageCode, 'auto'>
+    targetLang: Exclude<LanguageCode, 'auto'>,
+    videoContext?: TranslationPromptContext
   ): Promise<string>;
   dispose(): Promise<void>;
 }
@@ -75,6 +79,7 @@ export interface LiveStreamEngine {
     sourceLang: LanguageCode;
     targetLang: Exclude<LanguageCode, 'auto'>;
     voiceName?: string;
+    systemPrompt?: string;
   }): Promise<void>;
   sendAudioChunk(pcm16k: Float32Array): void;
   onAudioOutput(handler: (pcmChunk: Float32Array, sampleRate: number) => void): void;

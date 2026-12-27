@@ -498,10 +498,20 @@ export function vocalizePersianForTts(input: string): string {
     const baseWord = stripPersianDiacritics(rawToken);
     const alreadyVocalized = DIACRITICS_RE.test(rawToken);
 
-    // Standalone Persian conjunction "و" -> "وَ" for cleaner separation
-    if (baseWord === 'و' && !alreadyVocalized) {
-      tokens[idx] = `و${ZEB}`;
-      continue;
+    // Standalone Persian connectors: و -> وَ، به -> بِه، که -> کِه
+    if (!alreadyVocalized) {
+      if (baseWord === 'و') {
+        tokens[idx] = `و${ZEB}`;
+        continue;
+      }
+      if (baseWord === 'به') {
+        tokens[idx] = `ب${ZIR}ه`;
+        continue;
+      }
+      if (baseWord === 'که') {
+        tokens[idx] = `ک${ZIR}ه`;
+        continue;
+      }
     }
 
     // Apply curated short-vowel lexicon (keep existing diacritics if already marked)
@@ -535,4 +545,153 @@ export function vocalizePersianForTts(input: string): string {
   }
 
   return tokens.join('').replace(new RegExp(`${PISH}${ZIR}`, 'g'), ZIR);
+}
+
+const FA_ONES = [
+  'صفر', 'یِک', 'دو', 'سِه', 'چَهار', 'پَنج', 'شِش', 'هَفت', 'هَشت', 'نُه',
+  'دَه', 'یازده', 'دَوازده', 'سیزده', 'چَهارده', 'پانزده', 'شانزده', 'هِفده', 'هِجده', 'نوزده',
+];
+const FA_TENS = [
+  '', '', 'بیست', 'سی', 'چِهِل', 'پَنجاه', 'شَصت', 'هَفتاد', 'هَشتاد', 'نَوَد',
+];
+const FA_HUNDREDS = [
+  '', 'صَد', 'دِویست', 'سیصَد', 'چَهارصَد', 'پانصَد', 'شِشصَد', 'هَفتصَد', 'هَشتصَد', 'نُهصَد',
+];
+
+function underThousandToPersian(n: number): string {
+  if (n === 0) return '';
+  const parts: string[] = [];
+  const h = Math.floor(n / 100);
+  const rem = n % 100;
+  if (h > 0) parts.push(FA_HUNDREDS[h]);
+  if (rem > 0) {
+    if (rem < 20) {
+      parts.push(FA_ONES[rem]);
+    } else {
+      const t = Math.floor(rem / 10);
+      const o = rem % 10;
+      parts.push(FA_TENS[t]);
+      if (o > 0) parts.push(FA_ONES[o]);
+    }
+  }
+  return parts.join(' وَ ');
+}
+
+/**
+ * Converts integer numbers (0..999,999, including years like 2027) into natural
+ * spoken Persian words so ALL TTS engines pronounce numbers accurately.
+ */
+export function numberToPersianWords(n: number): string {
+  if (!Number.isFinite(n) || n < 0) return String(n);
+  const intVal = Math.floor(n);
+  if (intVal === 0) return FA_ONES[0];
+  if (intVal >= 1_000_000) return String(intVal);
+
+  const thousands = Math.floor(intVal / 1000);
+  const rest = intVal % 1000;
+  const parts: string[] = [];
+  if (thousands > 0) {
+    parts.push(thousands === 1 ? 'هِزار' : `${underThousandToPersian(thousands)} هِزار`);
+  }
+  if (rest > 0) {
+    parts.push(underThousandToPersian(rest));
+  }
+  return parts.join(' وَ ');
+}
+
+/**
+ * Expands standalone integers and decimals into spoken Persian words for TTS.
+ */
+export function expandNumbersToPersianSpeech(input: string): string {
+  return input
+    // Decimals like 2.5 -> دو مُمَیِّز پَنج
+    .replace(/\b(\d{1,4})\.(\d{1,2})\b/g, (_m, a: string, b: string) => {
+      return `${numberToPersianWords(Number(a))} مُمَیِّز ${numberToPersianWords(Number(b))}`;
+    })
+    // Integers up to 6 digits (including years like 2027)
+    .replace(/\b(\d{1,6})\b/g, (_m, d: string) => numberToPersianWords(Number(d)));
+}
+
+const LATIN_LETTER_NAMES_FA: Record<string, string> = {
+  a: 'اِی', b: 'بی', c: 'سی', d: 'دی', e: 'ای', f: 'اِف', g: 'جی', h: 'اِچ',
+  i: 'آی', j: 'جِی', k: 'کِی', l: 'اِل', m: 'اِم', n: 'اِن', o: 'اُ', p: 'پی',
+  q: 'کیو', r: 'آر', s: 'اِس', t: 'تی', u: 'یو', v: 'وی', w: 'دَبلیو', x: 'ایکس',
+  y: 'وای', z: 'زِد',
+};
+
+/**
+ * Phonetic fallback transliterator for any remaining Latin/English word or acronym
+ * (not covered by the curated brand dictionary) so Persian Piper TTS never chokes
+ * on raw Latin text from NLLB-200, Chrome Translator, or any real-time model.
+ */
+export function transliterateLatinToPersianPhonetic(word: string): string {
+  const clean = word.trim();
+  if (!/^[A-Za-z]+$/.test(clean)) return word;
+
+  // Short ALL-CAPS acronyms (e.g. CRM, AWS, SDK, MCP) -> spell letter-by-letter in Persian
+  if (clean.length >= 2 && clean.length <= 4 && clean === clean.toUpperCase()) {
+    return clean
+      .toLowerCase()
+      .split('')
+      .map((ch) => LATIN_LETTER_NAMES_FA[ch] ?? ch)
+      .join(' ');
+  }
+
+  const lower = clean.toLowerCase();
+  const digraphs: Array<[string, string]> = [
+    ['tion', 'شِن'],
+    ['sion', 'ژِن'],
+    ['ch', 'چ'],
+    ['sh', 'ش'],
+    ['th', 'ت'],
+    ['ph', 'ف'],
+    ['kh', 'خ'],
+    ['gh', 'ق'],
+    ['zh', 'ژ'],
+    ['oo', 'و'],
+    ['ee', 'ی'],
+    ['ea', 'ی'],
+    ['ou', 'او'],
+    ['ai', 'اِی'],
+    ['ay', 'اِی'],
+    ['ck', 'ک'],
+    ['qu', 'کو'],
+  ];
+
+  const singles: Record<string, string> = {
+    a: 'ا', b: 'ب', c: 'ک', d: 'د', e: 'ِ', f: 'ف', g: 'گ', h: 'ه',
+    i: 'ی', j: 'ج', k: 'ک', l: 'ل', m: 'م', n: 'ن', o: 'و', p: 'پ',
+    q: 'ک', r: 'ر', s: 'س', t: 'ت', u: 'و', v: 'و', w: 'و', x: 'کس',
+    y: 'ی', z: 'ز',
+  };
+
+  let out = '';
+  let i = 0;
+  while (i < lower.length) {
+    let matched = false;
+    for (const [pat, rep] of digraphs) {
+      if (lower.startsWith(pat, i)) {
+        out += rep;
+        i += pat.length;
+        matched = true;
+        break;
+      }
+    }
+    if (matched) continue;
+
+    const ch = lower[i];
+    // Leading vowel needs Alef carrier in Persian script
+    if (i === 0 && (ch === 'a' || ch === 'e' || ch === 'i' || ch === 'o' || ch === 'u')) {
+      out += ch === 'a' ? 'آ' : ch === 'o' || ch === 'u' ? 'او' : 'ای';
+    } else if (ch === 'c' && (lower[i + 1] === 'e' || lower[i + 1] === 'i' || lower[i + 1] === 'y')) {
+      out += 'س';
+    } else if (ch === 'e' && i === lower.length - 1 && lower.length > 2) {
+      // Silent final 'e' in English (e.g. "store", "code", "stripe")
+    } else {
+      out += singles[ch] ?? '';
+    }
+    i++;
+  }
+
+  return out || word;
 }

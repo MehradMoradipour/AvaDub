@@ -7,9 +7,12 @@ import {
   preparePersianForTts,
 } from '../src/shared/persian';
 import {
+  numberToPersianWords,
   stripPersianDiacritics,
+  transliterateLatinToPersianPhonetic,
   vocalizePersianForTts,
 } from '../src/shared/persian-g2p';
+import { buildTtsTranslationSystemPrompt } from '../src/shared/prompts';
 import {
   exportSubtitlesToSrt,
   exportSubtitlesToVtt,
@@ -55,9 +58,30 @@ describe('Persian text normalization & ASR transcript cleaning', () => {
     expect(out).toContain('شاپیفای');
     expect(out).toContain('کلود');
     expect(out).toContain('یوتیوب');
-    expect(out).toContain('10 برابر');
-    expect(out).toContain('50 دلار');
-    expect(out).toContain('50 درصد');
+    expect(out).toContain('دَه برابر');
+    expect(out).toContain('پَنجاه دلار');
+    expect(out).toContain('پَنجاه درصد');
+  });
+
+  it('expands years/numbers, clarifies connectors (و، به، که), and transliterates unknown English words for ALL models', () => {
+    expect(numberToPersianWords(2027)).toBe('دو هِزار وَ بیست وَ هَفت');
+    expect(transliterateLatinToPersianPhonetic('SDK')).toBe('اِس دی کِی');
+    expect(transliterateLatinToPersianPhonetic('Cursor')).toMatch(/^[\u0600-\u06FF\u064B-\u0652]+$/);
+
+    const out = preparePersianForTts('در سال 2027 به Cursor که SDK دارد بروید');
+    expect(out).toContain('دو هِزار وَ بیست وَ هَفت');
+    expect(out).toContain('بِه');
+    expect(out).toContain('کِه');
+    expect(out).toContain('اِس دی کِی');
+    expect(out).not.toMatch(/[A-Za-z]/);
+
+    const prompt = buildTtsTranslationSystemPrompt('fa', {
+      title: 'Shopify Tutorial',
+      glossary: ['Shopify', 'Claude'],
+    });
+    expect(prompt).toContain('Short vowel diacritics');
+    expect(prompt).toContain('Ezafe');
+    expect(prompt).toContain('Shopify');
   });
 
   it('adds accurate Persian short vowels and grammatical Ezafe (-e / -ye) for Piper TTS', () => {
