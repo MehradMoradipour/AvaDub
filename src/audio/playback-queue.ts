@@ -1,0 +1,131 @@
+export interface QueuedAudioItem {
+  id: string;
+  blob?: Blob;
+  audioBuffer?: AudioBuffer;
+  rate: number;
+  volume: number;
+}
+
+export interface PlaybackQueueOptions {
+  maxQueueSize?: number;
+  onSpeakingChange?: (isSpeaking: boolean) => void;
+}
+
+/**
+ * Serializes dubbed speech playback so translated clips never overlap,
+ * applies audio ducking callbacks, and drops stale items if lagging behind.
+ */
+export class DubPlaybackQueue {
+  private queue: QueuedAudioItem[] = [];
+  private isPlaying = false;
+  private activeSource: AudioBufferSourceNode | null = null;
+  private audioCtx: AudioContext | null = null;
+  private gainNode: GainNode | null = null;
+  private maxQueueSize: number;
+  private onSpeakingChange?: (isSpeaking: boolean) => void;
+  private stopped = false;
+
+  constructor(options: PlaybackQueueOptions = {}) {
+    this.maxQueueSize = options.maxQueueSize ?? 3;
+    this.onSpeakingChange = options.onSpeakingChange;
+  }
+
+  attachAudioContext(ctx: AudioContext): void {
+    this.audioCtx = ctx;
+    this.gainNode = ctx.createGain();
+    this.gainNode.connect(ctx.destination);
+  }
+
+  setVolume(volume: number): void {
+    if (this.gainNode && this.audioCtx) {
+      this.gainNode.gain.setTargetAtTime(
+        Math.max(0, Math.min(1.5, volume)),
+        this.audioCtx.currentTime,
+        0.04
+      );
+    }
+  }
+
+  enqueue(item: QueuedAudioItem): void {
+    this.stopped = false;
+    while (this.queue.length >= this.maxQueueSize) {
+      this.queue.shift();
+    }
+    this.queue.push(item);
+    if (!this.isPlaying) {
+      void this.drain();
+    }
+  }
+
+  clear(): void {
+    this.stopped = true;
+    this.queue = [];
+    if (this.activeSource) {
+      try {
+        this.activeSource.stop();
+      } catch {
+        // Ignore already-stopped AudioBufferSourceNode
+      }
+      this.activeSource = null;
+    }
+    if (this.isPlaying) {
+      this.isPlaying = false;
+      this.onSpeakingChange?.(false);
+    }
+  }
+
+  get pendingCount(): number {
+    return this.queue.length;
+  }
+
+  private async drain(): Promise<void> {
+    if (this.isPlaying) return;
+    this.isPlaying = true;
+    this.onSpeakingChange?.(true);
+
+    try {
+      while (!this.stopped && this.queue.length > 0) {
+        const next = this.queue.shift();
+        if (!next) continue;
+        await this.playOne(next);
+      }
+    } finally {
+      this.isPlaying = false;
+      this.onSpeakingChange?.(false);
+    }
+  }
+
+  private async playOne(item: QueuedAudioItem): Promise<void> {
+    if (!this.audioCtx) {
+      this.attachAudioContext(new AudioContext());
+    }
+    const ctx = this.audioCtx!;
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+
+    let buffer = item.audioBuffer;
+    if (!buffer && item.blob) {
+      const arrayBuf = await item.blob.arrayBuffer();
+      buffer = await ctx.decodeAudioData(arrayBuf.slice(0));
+    }
+    if (!buffer || this.stopped) return;
+
+    this.setVolume(item.volume);
+
+    await new Promise<void>((resolve) => {
+      const src = ctx.createBufferSource();
+      src.buffer = buffer!;
+      src.playbackRate.value = Math.max(0.75, Math.min(1.6, item.rate));
+      src.connect(this.gainNode ?? ctx.destination);
+      this.activeSource = src;
+      src.onended = () => {
+        if (this.activeSource === src) {
+          this.activeSource = null;
+        }
+        resolve();
+      };
+      src.start();
+    });
+  }
+}

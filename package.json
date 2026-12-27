@@ -1,0 +1,29 @@
+{
+  "name": "avadub",
+  "version": "0.1.0",
+  "description": "Free, open-source, local-first real-time audio translation & dubbing Chrome extension with scalable local AI models and first-class Persian (Farsi) support.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite build --watch",
+    "build": "tsc --noEmit && vite build && vite build --config vite.content.config.ts && node scripts/verify-dist.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "package": "npm run build && node scripts/zip-dist.mjs"
+  },
+  "dependencies": {
+    "@diffusionstudio/piper-wasm": "^1.0.0",
+    "@huggingface/transformers": "^3.4.0",
+    "onnxruntime-web": "^1.21.0"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.310",
+    "@types/node": "^22.13.0",
+    "jsdom": "^26.0.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.7"
+  }
+}

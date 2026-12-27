@@ -1,0 +1,126 @@
+export type UiLanguage = 'fa' | 'en';
+
+export type LanguageCode = 'auto' | 'en' | 'fa';
+
+export type HardwareTierId =
+  | 'ultra-light'
+  | 'balanced'
+  | 'high-quality'
+  | 'max-quality';
+
+export type EngineMode = 'local' | 'byok';
+
+export type AudioSourceMode = 'tab' | 'mic';
+
+export type PipelineStage = 'asr' | 'mt' | 'tts';
+
+export type ModelStatus = 'idle' | 'downloading' | 'loading' | 'ready' | 'error';
+
+export type SessionStatus = 'idle' | 'starting' | 'listening' | 'processing' | 'speaking' | 'error';
+
+export interface HardwareCapabilities {
+  hasWebGPU: boolean;
+  deviceMemoryGB: number;
+  hardwareConcurrency: number;
+  supportsChromeTranslator: boolean;
+  recommendedTier: HardwareTierId;
+}
+
+export interface ModelProgress {
+  stage: PipelineStage;
+  modelId: string;
+  status: ModelStatus;
+  progress: number; // 0 to 100
+  file?: string;
+  error?: string;
+}
+
+export interface SubtitlePayload {
+  id: string;
+  timestamp: number;
+  sourceText: string;
+  translatedText: string;
+  sourceLang: string;
+  targetLang: string;
+  latencyMs: number;
+  tier: HardwareTierId;
+}
+
+export interface AvaDubSettings {
+  uiLanguage: UiLanguage;
+  sourceLang: LanguageCode;
+  targetLang: Exclude<LanguageCode, 'auto'>;
+  tier: HardwareTierId;
+  engineMode: EngineMode;
+  audioSource: AudioSourceMode;
+  enableDubbing: boolean;
+  enableSubtitles: boolean;
+  showSourceSubtitle: boolean;
+  originalVolume: number; // 0..1 (ducking level during dubbing)
+  dubVolume: number; // 0..1
+  dubRate: number; // 0.75..1.5
+  vadThreshold: number; // RMS speech detection threshold
+  maxChunkSeconds: number;
+  minSilenceMs: number;
+  persianVoiceId: string;
+  englishVoiceId: string;
+  preferChromeTranslator: boolean;
+}
+
+export const DEFAULT_SETTINGS: AvaDubSettings = {
+  uiLanguage: 'fa',
+  sourceLang: 'en',
+  targetLang: 'fa',
+  tier: 'balanced',
+  engineMode: 'local',
+  audioSource: 'tab',
+  enableDubbing: true,
+  enableSubtitles: true,
+  showSourceSubtitle: true,
+  originalVolume: 0.15,
+  dubVolume: 1.0,
+  dubRate: 1.05,
+  vadThreshold: 0.015,
+  maxChunkSeconds: 5.5,
+  minSilenceMs: 550,
+  persianVoiceId: 'fa_IR-amir-medium',
+  englishVoiceId: 'en_US-hfc_female-medium',
+  preferChromeTranslator: true,
+};
+
+export interface ExtensionStateSnapshot {
+  isRunning: boolean;
+  activeTabId: number | null;
+  status: SessionStatus;
+  statusDetail: string;
+  lastError: string | null;
+  hardware: HardwareCapabilities | null;
+  models: Record<PipelineStage, ModelProgress>;
+  recentSubtitles: SubtitlePayload[];
+  audioLevel: number;
+}
+
+export type RuntimeMessage =
+  | { type: 'AVADUB_GET_STATE' }
+  | { type: 'AVADUB_START_TAB'; tabId: number; settings: AvaDubSettings }
+  | { type: 'AVADUB_STOP' }
+  | { type: 'AVADUB_UPDATE_SETTINGS'; settings: Partial<AvaDubSettings> }
+  | { type: 'AVADUB_PRELOAD_TIER'; tier: HardwareTierId; settings: AvaDubSettings }
+  | { type: 'AVADUB_CLEAR_CACHE' }
+  | { type: 'AVADUB_DETECT_HARDWARE' }
+  | {
+      type: 'OFFSCREEN_START_CAPTURE';
+      streamId: string;
+      tabId: number;
+      settings: AvaDubSettings;
+    }
+  | { type: 'OFFSCREEN_STOP_CAPTURE' }
+  | { type: 'OFFSCREEN_UPDATE_SETTINGS'; settings: AvaDubSettings }
+  | { type: 'OFFSCREEN_PRELOAD_TIER'; tier: HardwareTierId; settings: AvaDubSettings }
+  | { type: 'OFFSCREEN_CLEAR_CACHE' }
+  | { type: 'OFFSCREEN_DETECT_HARDWARE' }
+  | { type: 'OFFSCREEN_STATE_EVENT'; state: Partial<ExtensionStateSnapshot> }
+  | { type: 'OFFSCREEN_SUBTITLE_EVENT'; tabId: number; subtitle: SubtitlePayload }
+  | { type: 'CONTENT_SHOW_SUBTITLE'; subtitle: SubtitlePayload; settings: AvaDubSettings }
+  | { type: 'CONTENT_UPDATE_SETTINGS'; settings: AvaDubSettings }
+  | { type: 'CONTENT_CLEAR_SUBTITLE' };

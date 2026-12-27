@@ -1,0 +1,112 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type { Plugin } from 'vite';
+import { defineConfig } from 'vite';
+
+function copyLocalWasmRuntimesPlugin(): Plugin {
+  return {
+    name: 'avadub-copy-local-wasm',
+    apply: 'build',
+    async closeBundle() {
+      const root = process.cwd();
+      const wasmOut = path.resolve(root, 'dist/wasm');
+      await fs.mkdir(path.join(wasmOut, 'transformers'), { recursive: true });
+      await fs.mkdir(path.join(wasmOut, 'ort'), { recursive: true });
+
+      const assetCopies: Array<{ from: string; to: string }> = [
+        // Transformers.js ONNX WebGPU/WASM runtime (isolated folder)
+        {
+          from: 'node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.mjs',
+          to: 'transformers/ort-wasm-simd-threaded.jsep.mjs',
+        },
+        {
+          from: 'node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.wasm',
+          to: 'transformers/ort-wasm-simd-threaded.jsep.wasm',
+        },
+        // onnxruntime-web WASM runtime for Piper TTS (isolated folder)
+        {
+          from: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs',
+          to: 'ort/ort-wasm-simd-threaded.mjs',
+        },
+        {
+          from: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm',
+          to: 'ort/ort-wasm-simd-threaded.wasm',
+        },
+        // Piper local espeak-ng phonemizer WASM + language data (includes Persian fa)
+        {
+          from: 'node_modules/@diffusionstudio/piper-wasm/build/piper_phonemize.js',
+          to: 'piper_phonemize.js',
+        },
+        {
+          from: 'node_modules/@diffusionstudio/piper-wasm/build/piper_phonemize.wasm',
+          to: 'piper_phonemize.wasm',
+        },
+        {
+          from: 'node_modules/@diffusionstudio/piper-wasm/build/piper_phonemize.data',
+          to: 'piper_phonemize.data',
+        },
+      ];
+
+      for (const item of assetCopies) {
+        const src = path.resolve(root, item.from);
+        const dst = path.join(wasmOut, item.to);
+        await fs.copyFile(src, dst);
+      }
+
+      // Remove unused hashed .wasm duplicates emitted by Vite into dist/assets/
+      const assetsDir = path.resolve(root, 'dist/assets');
+      try {
+        const entries = await fs.readdir(assetsDir);
+        for (const name of entries) {
+          if (name.endsWith('.wasm')) {
+            await fs.rm(path.join(assetsDir, name), { force: true });
+          }
+        }
+      } catch {
+        // Ignore if dist/assets does not exist
+      }
+
+      // Flatten popup.html and offscreen.html to dist root to match manifest.json paths
+      for (const entry of [
+        { src: 'dist/src/popup/popup.html', dst: 'dist/popup.html' },
+        { src: 'dist/src/offscreen/offscreen.html', dst: 'dist/offscreen.html' },
+      ]) {
+        const srcPath = path.resolve(root, entry.src);
+        const dstPath = path.resolve(root, entry.dst);
+        try {
+          let html = await fs.readFile(srcPath, 'utf8');
+          html = html.replace(/(?:\.\.\/)+/g, './');
+          await fs.writeFile(dstPath, html, 'utf8');
+        } catch {
+          // Ignore if already flattened
+        }
+      }
+
+      await fs.rm(path.resolve(root, 'dist/src'), { recursive: true, force: true });
+    },
+  };
+}
+
+export default defineConfig({
+  base: './',
+  publicDir: 'public',
+  build: {
+    outDir: 'dist',
+    emptyOutDir: true,
+    sourcemap: false,
+    target: 'es2022',
+    rollupOptions: {
+      input: {
+        popup: path.resolve(__dirname, 'src/popup/popup.html'),
+        offscreen: path.resolve(__dirname, 'src/offscreen/offscreen.html'),
+        'service-worker': path.resolve(__dirname, 'src/background/service-worker.ts'),
+      },
+      output: {
+        entryFileNames: '[name].js',
+        chunkFileNames: 'chunks/[name]-[hash].js',
+        assetFileNames: 'assets/[name]-[hash][extname]',
+      },
+    },
+  },
+  plugins: [copyLocalWasmRuntimesPlugin()],
+});

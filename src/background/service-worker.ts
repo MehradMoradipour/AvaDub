@@ -1,0 +1,280 @@
+import type {
+  AvaDubSettings,
+  ExtensionStateSnapshot,
+  RuntimeMessage,
+  SubtitlePayload,
+} from '../shared/types';
+import { DEFAULT_SETTINGS } from '../shared/types';
+
+const STORAGE_KEY = 'avadub_settings_v1';
+const OFFSCREEN_PATH = 'offscreen.html';
+
+let currentSettings: AvaDubSettings = { ...DEFAULT_SETTINGS };
+
+let state: ExtensionStateSnapshot = {
+  isRunning: false,
+  activeTabId: null,
+  status: 'idle',
+  statusDetail: '',
+  lastError: null,
+  hardware: null,
+  models: {
+    asr: { stage: 'asr', modelId: '', status: 'idle', progress: 0 },
+    mt: { stage: 'mt', modelId: '', status: 'idle', progress: 0 },
+    tts: { stage: 'tts', modelId: '', status: 'idle', progress: 0 },
+  },
+  recentSubtitles: [],
+  audioLevel: 0,
+};
+
+async function loadSettings(): Promise<AvaDubSettings> {
+  const stored = await chrome.storage.local.get(STORAGE_KEY);
+  const raw = stored[STORAGE_KEY] as Partial<AvaDubSettings> | undefined;
+  currentSettings = { ...DEFAULT_SETTINGS, ...(raw ?? {}) };
+  return currentSettings;
+}
+
+async function saveSettings(patch: Partial<AvaDubSettings>): Promise<AvaDubSettings> {
+  await loadSettings();
+  currentSettings = { ...currentSettings, ...patch };
+  await chrome.storage.local.set({ [STORAGE_KEY]: currentSettings });
+  return currentSettings;
+}
+
+async function ensureOffscreenDocument(): Promise<void> {
+  const existingContexts = await chrome.runtime.getContexts({
+    contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
+    documentUrls: [chrome.runtime.getURL(OFFSCREEN_PATH)],
+  });
+
+  if (existingContexts.length > 0) {
+    return;
+  }
+
+  await chrome.offscreen.createDocument({
+    url: OFFSCREEN_PATH,
+    reasons: [
+      chrome.offscreen.Reason.USER_MEDIA,
+      chrome.offscreen.Reason.AUDIO_PLAYBACK,
+    ],
+    justification:
+      'Capture tab audio, run local WebGPU/WASM AI speech-to-text, translation, and neural dubbing.',
+  });
+}
+
+async function notifyContentTab(tabId: number, msg: RuntimeMessage): Promise<void> {
+  try {
+    await chrome.tabs.sendMessage(tabId, msg);
+  } catch {
+    // Content script might not be injected yet on tabs open before install
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        files: ['content.js'],
+      });
+      await chrome.tabs.sendMessage(tabId, msg);
+    } catch {
+      // Ignore protected tabs
+    }
+  }
+}
+
+function updateBadge(isRunning: boolean): void {
+  void chrome.action.setBadgeText({ text: isRunning ? 'LIVE' : '' });
+  void chrome.action.setBadgeBackgroundColor({
+    color: isRunning ? '#10b981' : '#64748b',
+  });
+}
+
+async function startTabDubbing(
+  tabId: number,
+  settings: AvaDubSettings
+): Promise<void> {
+  currentSettings = await saveSettings(settings);
+  await ensureOffscreenDocument();
+
+  const streamId = await new Promise<string>((resolve, reject) => {
+    chrome.tabCapture.getMediaStreamId({ targetTabId: tabId }, (id) => {
+      if (chrome.runtime.lastError || !id) {
+        reject(new Error(chrome.runtime.lastError?.message || 'Failed to get tab stream ID'));
+      } else {
+        resolve(id);
+      }
+    });
+  });
+
+  state = {
+    ...state,
+    isRunning: true,
+    activeTabId: tabId,
+    status: 'starting',
+    lastError: null,
+  };
+  updateBadge(true);
+
+  const response = await chrome.runtime.sendMessage({
+    type: 'OFFSCREEN_START_CAPTURE',
+    streamId,
+    tabId,
+    settings: currentSettings,
+  } satisfies RuntimeMessage);
+
+  if (!response?.ok) {
+    state = {
+      ...state,
+      isRunning: false,
+      activeTabId: null,
+      status: 'error',
+      lastError: response?.error || 'Failed to start local AI pipeline',
+    };
+    updateBadge(false);
+    throw new Error(state.lastError ?? 'Start failed');
+  }
+}
+
+async function stopDubbing(): Promise<void> {
+  const prevTab = state.activeTabId;
+  state = {
+    ...state,
+    isRunning: false,
+    activeTabId: null,
+    status: 'idle',
+    statusDetail: '',
+    audioLevel: 0,
+  };
+  updateBadge(false);
+
+  try {
+    await chrome.runtime.sendMessage({
+      type: 'OFFSCREEN_STOP_CAPTURE',
+    } satisfies RuntimeMessage);
+  } catch {
+    // Offscreen might not exist
+  }
+
+  if (prevTab !== null) {
+    await notifyContentTab(prevTab, { type: 'CONTENT_CLEAR_SUBTITLE' });
+  }
+}
+
+chrome.tabs.onRemoved.addListener((closedTabId) => {
+  if (state.isRunning && state.activeTabId === closedTabId) {
+    void stopDubbing();
+  }
+});
+
+chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResponse) => {
+  switch (message.type) {
+    case 'AVADUB_GET_STATE': {
+      void loadSettings().then((settings) => {
+        sendResponse({ ok: true, state, settings });
+      });
+      return true;
+    }
+    case 'AVADUB_DETECT_HARDWARE': {
+      void (async () => {
+        await ensureOffscreenDocument();
+        const res = await chrome.runtime.sendMessage({
+          type: 'OFFSCREEN_DETECT_HARDWARE',
+        } satisfies RuntimeMessage);
+        if (res?.hardware) {
+          state = { ...state, hardware: res.hardware };
+        }
+        sendResponse({ ok: true, hardware: state.hardware });
+      })().catch((err) => sendResponse({ ok: false, error: String(err) }));
+      return true;
+    }
+    case 'AVADUB_PRELOAD_TIER': {
+      void (async () => {
+        currentSettings = await saveSettings(message.settings);
+        await ensureOffscreenDocument();
+        const res = await chrome.runtime.sendMessage({
+          type: 'OFFSCREEN_PRELOAD_TIER',
+          tier: message.tier,
+          settings: currentSettings,
+        } satisfies RuntimeMessage);
+        sendResponse(res ?? { ok: true });
+      })().catch((err) => sendResponse({ ok: false, error: String(err) }));
+      return true;
+    }
+    case 'AVADUB_START_TAB': {
+      void startTabDubbing(message.tabId, message.settings)
+        .then(() => sendResponse({ ok: true, state }))
+        .catch((err) =>
+          sendResponse({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        );
+      return true;
+    }
+    case 'AVADUB_STOP': {
+      void stopDubbing()
+        .then(() => sendResponse({ ok: true, state }))
+        .catch((err) => sendResponse({ ok: false, error: String(err) }));
+      return true;
+    }
+    case 'AVADUB_UPDATE_SETTINGS': {
+      void (async () => {
+        currentSettings = await saveSettings(message.settings);
+        try {
+          await chrome.runtime.sendMessage({
+            type: 'OFFSCREEN_UPDATE_SETTINGS',
+            settings: currentSettings,
+          } satisfies RuntimeMessage);
+        } catch {
+          // Offscreen might not be open yet
+        }
+        if (state.activeTabId !== null) {
+          await notifyContentTab(state.activeTabId, {
+            type: 'CONTENT_UPDATE_SETTINGS',
+            settings: currentSettings,
+          });
+        }
+        sendResponse({ ok: true, settings: currentSettings });
+      })();
+      return true;
+    }
+    case 'AVADUB_CLEAR_CACHE': {
+      void (async () => {
+        await ensureOffscreenDocument();
+        await chrome.runtime.sendMessage({
+          type: 'OFFSCREEN_CLEAR_CACHE',
+        } satisfies RuntimeMessage);
+        sendResponse({ ok: true });
+      })().catch((err) => sendResponse({ ok: false, error: String(err) }));
+      return true;
+    }
+    case 'OFFSCREEN_STATE_EVENT': {
+      state = {
+        ...state,
+        ...message.state,
+        models: message.state.models
+          ? { ...state.models, ...message.state.models }
+          : state.models,
+      };
+      if (typeof message.state.isRunning === 'boolean') {
+        updateBadge(message.state.isRunning);
+      }
+      return false;
+    }
+    case 'OFFSCREEN_SUBTITLE_EVENT': {
+      const nextSubtitles: SubtitlePayload[] = [
+        message.subtitle,
+        ...state.recentSubtitles,
+      ].slice(0, 8);
+      state = { ...state, recentSubtitles: nextSubtitles };
+
+      if (currentSettings.enableSubtitles) {
+        void notifyContentTab(message.tabId, {
+          type: 'CONTENT_SHOW_SUBTITLE',
+          subtitle: message.subtitle,
+          settings: currentSettings,
+        });
+      }
+      return false;
+    }
+    default:
+      return false;
+  }
+});

@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AvaDub</title>
+    <link rel="stylesheet" href="./popup.css" />
+  </head>
+  <body>
+    <div id="app" class="app">
+      <!-- Header -->
+      <header class="header">
+        <div class="brand">
+          <div class="logo-dot" aria-hidden="true">آ</div>
+          <div>
+            <h1 id="app-title" class="title">آواداب (AvaDub)</h1>
+            <p id="app-tagline" class="tagline"></p>
+          </div>
+        </div>
+        <div class="lang-switch" role="group" aria-label="Menu Language">
+          <button id="btn-ui-fa" class="lang-pill active" type="button">FA</button>
+          <button id="btn-ui-en" class="lang-pill" type="button">EN</button>
+        </div>
+      </header>
+
+      <!-- Live Status + Primary CTA -->
+      <section class="card hero-card">
+        <div class="status-row">
+          <span id="status-dot" class="status-dot idle"></span>
+          <span id="status-text" class="status-text"></span>
+          <div class="meter-track" aria-hidden="true">
+            <div id="audio-meter" class="meter-fill"></div>
+          </div>
+        </div>
+
+        <div class="lang-pair">
+          <div class="field">
+            <label id="lbl-source-lang" for="select-source-lang"></label>
+            <select id="select-source-lang">
+              <option value="en">English</option>
+              <option value="fa">Persian</option>
+              <option value="auto">Auto</option>
+            </select>
+          </div>
+          <button id="btn-swap-lang" class="icon-btn" type="button" title="Swap">⇄</button>
+          <div class="field">
+            <label id="lbl-target-lang" for="select-target-lang"></label>
+            <select id="select-target-lang">
+              <option value="fa">Persian</option>
+              <option value="en">English</option>
+            </select>
+          </div>
+        </div>
+
+        <button id="btn-toggle-dub" class="primary-btn" type="button"></button>
+        <p id="error-banner" class="error-banner hidden" role="alert"></p>
+      </section>
+
+      <!-- Engine Mode Tabs -->
+      <nav class="tabs" role="tablist">
+        <button id="tab-local" class="tab active" type="button" role="tab" aria-selected="true"></button>
+        <button id="tab-api" class="tab" type="button" role="tab" aria-selected="false"></button>
+      </nav>
+
+      <!-- Local AI Panel -->
+      <main id="panel-local" class="panel">
+        <!-- Hardware & Scalable Tier Selector -->
+        <section class="card">
+          <div class="section-head">
+            <h2 id="lbl-tier-title"></h2>
+            <span id="hardware-pill" class="hw-pill"></span>
+          </div>
+          <div id="tier-list" class="tier-list" role="radiogroup"></div>
+        </section>
+
+        <!-- Audio & Subtitle Controls -->
+        <section class="card">
+          <h2 id="lbl-audio-title"></h2>
+
+          <label class="toggle-row">
+            <input id="chk-dubbing" type="checkbox" />
+            <span id="lbl-enable-dubbing"></span>
+          </label>
+          <label class="toggle-row">
+            <input id="chk-subtitles" type="checkbox" />
+            <span id="lbl-enable-subtitles"></span>
+          </label>
+          <label class="toggle-row">
+            <input id="chk-source-sub" type="checkbox" />
+            <span id="lbl-show-source"></span>
+          </label>
+
+          <div class="slider-group">
+            <div class="slider-head">
+              <label id="lbl-orig-vol" for="range-orig-vol"></label>
+              <span id="val-orig-vol" class="mono">15%</span>
+            </div>
+            <input id="range-orig-vol" type="range" min="0" max="100" step="5" value="15" />
+          </div>
+
+          <div class="slider-group">
+            <div class="slider-head">
+              <label id="lbl-dub-vol" for="range-dub-vol"></label>
+              <span id="val-dub-vol" class="mono">100%</span>
+            </div>
+            <input id="range-dub-vol" type="range" min="0" max="150" step="5" value="100" />
+          </div>
+
+          <div class="slider-group">
+            <div class="slider-head">
+              <label id="lbl-dub-rate" for="range-dub-rate"></label>
+              <span id="val-dub-rate" class="mono">1.05x</span>
+            </div>
+            <input id="range-dub-rate" type="range" min="75" max="150" step="5" value="105" />
+          </div>
+        </section>
+
+        <!-- Model Manager -->
+        <section class="card">
+          <h2 id="lbl-models-title"></h2>
+          <div class="model-bars">
+            <div class="model-row">
+              <div class="model-meta">
+                <span id="lbl-stage-asr"></span>
+                <span id="pct-asr" class="mono">0%</span>
+              </div>
+              <div class="bar"><div id="bar-asr" class="bar-fill"></div></div>
+            </div>
+            <div class="model-row">
+              <div class="model-meta">
+                <span id="lbl-stage-mt"></span>
+                <span id="pct-mt" class="mono">0%</span>
+              </div>
+              <div class="bar"><div id="bar-mt" class="bar-fill"></div></div>
+            </div>
+            <div class="model-row">
+              <div class="model-meta">
+                <span id="lbl-stage-tts"></span>
+                <span id="pct-tts" class="mono">0%</span>
+              </div>
+              <div class="bar"><div id="bar-tts" class="bar-fill"></div></div>
+            </div>
+          </div>
+
+          <div class="action-row">
+            <button id="btn-preload" class="secondary-btn" type="button"></button>
+            <button id="btn-clear-cache" class="ghost-btn" type="button"></button>
+          </div>
+          <p id="cache-note" class="hint hidden"></p>
+        </section>
+
+        <!-- Recent Transcripts -->
+        <section class="card">
+          <h2 id="lbl-preview-title"></h2>
+          <div id="transcript-list" class="transcript-list"></div>
+        </section>
+      </main>
+
+      <!-- Online BYOK API Panel (Phase 2) -->
+      <section id="panel-api" class="panel hidden">
+        <div class="card">
+          <h2 id="lbl-api-title"></h2>
+          <p id="lbl-api-body" class="api-body"></p>
+          <ul id="api-list" class="api-list"></ul>
+        </div>
+      </section>
+
+      <footer id="footer-privacy" class="footer"></footer>
+    </div>
+
+    <script type="module" src="./popup.ts"></script>
+  </body>
+</html>
