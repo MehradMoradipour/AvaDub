@@ -512,6 +512,28 @@ let preferredSourceLang = 'en';
 let boundVideoEl: HTMLVideoElement | null = null;
 let lastVideoIdSent = '';
 let lastSyncEmitAt = 0;
+let syncPollerId: number | null = null;
+
+function safeSendMessage(msg: RuntimeMessage): void {
+  try {
+    if (typeof chrome === 'undefined' || !chrome.runtime?.id || !chrome.runtime?.sendMessage) {
+      if (syncPollerId !== null) {
+        window.clearInterval(syncPollerId);
+        syncPollerId = null;
+      }
+      isSessionActiveOnTab = false;
+      return;
+    }
+    void chrome.runtime.sendMessage(msg).catch(() => {});
+  } catch {
+    // Extension was reloaded ("Extension context invalidated") — stop stale content timers cleanly
+    if (syncPollerId !== null) {
+      window.clearInterval(syncPollerId);
+      syncPollerId = null;
+    }
+    isSessionActiveOnTab = false;
+  }
+}
 
 function getCurrentVideoId(): string {
   try {
@@ -559,7 +581,7 @@ function emitVideoSync(
   lastSyncEmitAt = now;
 
   const isAutoPaused = video.dataset.avadubPaused === '1';
-  void chrome.runtime.sendMessage({
+  safeSendMessage({
     type: 'CONTENT_VIDEO_SYNC',
     sync: {
       videoId: getCurrentVideoId(),
@@ -568,7 +590,7 @@ function emitVideoSync(
       playbackRate: video.playbackRate || 1.0,
       event,
     },
-  } satisfies RuntimeMessage);
+  });
 }
 
 function bindPrimaryVideoSync(): void {
@@ -633,18 +655,16 @@ function startYouTubeBridgeListeners(): void {
     const title = String(event.data.title || document.title).trim();
     const glossary = extractVideoGlossary(title, cues);
 
-    if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
-      void chrome.runtime.sendMessage({
-        type: 'CONTENT_VIDEO_TRANSCRIPT',
-        pack: {
-          videoId: activeVid || capturedVid,
-          title,
-          lang,
-          glossary,
-          cues,
-        },
-      } satisfies RuntimeMessage);
-    }
+    safeSendMessage({
+      type: 'CONTENT_VIDEO_TRANSCRIPT',
+      pack: {
+        videoId: activeVid || capturedVid,
+        title,
+        lang,
+        glossary,
+        cues,
+      },
+    });
   });
 
   // Handle YouTube Single-Page-App navigation to the next video cleanly
@@ -665,12 +685,26 @@ function startYouTubeBridgeListeners(): void {
 }
 
 function startVideoSyncPoller(): void {
-  window.setInterval(() => {
-    if (isSessionActiveOnTab) {
-      bindPrimaryVideoSync();
-      const v = getPrimaryVideo();
-      if (v && !v.paused) {
-        emitVideoSync(v, 'timeupdate');
+  syncPollerId = window.setInterval(() => {
+    try {
+      if (typeof chrome === 'undefined' || !chrome.runtime?.id) {
+        if (syncPollerId !== null) {
+          window.clearInterval(syncPollerId);
+          syncPollerId = null;
+        }
+        return;
+      }
+      if (isSessionActiveOnTab) {
+        bindPrimaryVideoSync();
+        const v = getPrimaryVideo();
+        if (v && !v.paused) {
+          emitVideoSync(v, 'timeupdate');
+        }
+      }
+    } catch {
+      if (syncPollerId !== null) {
+        window.clearInterval(syncPollerId);
+        syncPollerId = null;
       }
     }
   }, 300);

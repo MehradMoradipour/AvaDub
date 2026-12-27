@@ -145,6 +145,26 @@ export function mergeIntoFullSentences(
 
     const nextGap = i + 1 < rawEvents.length ? rawEvents[i + 1].startMs - bufEndMs : 9999;
 
+    // If a cue contains an internal sentence boundary (e.g. "...for you. Now, here's..."),
+    // flush up to the sentence end and carry the trailing new sentence into the next cue!
+    const internalSentenceBreak = bufText.match(/^([\s\S]+?[.!?؟]["'»)]*)\s+([A-Z\u0600-\u06FF][\s\S]+)$/);
+    if (internalSentenceBreak && internalSentenceBreak[1].split(/\s+/).length >= 4) {
+      const head = internalSentenceBreak[1].trim();
+      const tail = internalSentenceBreak[2].trim();
+      const ratio = head.length / Math.max(1, bufText.length);
+      const splitMs = Math.round(bufStartMs + spanMs * ratio);
+      sentences.push({
+        index: sentences.length,
+        startMs: bufStartMs,
+        endMs: Math.max(bufStartMs + 900, splitMs),
+        text: head,
+      });
+      bufText = tail;
+      bufStartMs = Math.max(bufStartMs + 900, splitMs);
+      bufWords = tail.split(/\s+/).filter(Boolean).length;
+      continue;
+    }
+
     if (
       (endsSentence && bufWords >= 3) ||
       (endsClause && bufWords >= 12) ||

@@ -53,6 +53,8 @@ interface WebLlmEngineLike {
         temperature?: number;
         top_p?: number;
         max_tokens?: number;
+        frequency_penalty?: number;
+        presence_penalty?: number;
       }): Promise<WebLlmChatCompletion>;
     };
   };
@@ -91,11 +93,16 @@ function cleanLlmTranslation(raw: string): string {
     raw
       .replace(/<think>[\s\S]*?<\/think>/gi, '')
       .replace(/<\/?think>/gi, '')
+      // Strip markdown bold/italic asterisks that small LLMs sometimes emit
+      .replace(/\*{1,3}|_{1,2}|`/g, '')
+      // Strip stray CJK / Cyrillic hallucinations if a quantized model glitches
+      .replace(/[\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF]+/g, ' ')
       .split('\n')
       .map((line) =>
         line
           .replace(/^(?:translation|persian|farsi|ترجمه)\s*[:：]\s*/i, '')
           .replace(/^["«']+|["»']+$/g, '')
+          .replace(/\s+/g, ' ')
           .trim()
       )
       .find((line) => line.length > 0) ?? ''
@@ -112,7 +119,6 @@ export class LocalTranslator implements TranslatorEngine {
   private chromeSessions = new Map<string, ChromeTranslatorSession>();
   private activeMode: 'nllb' | 'webllm' | 'chrome' = 'nllb';
   private targetModelId = NLLB_DEFAULT_MODEL;
-  private lastContext: { src: string; tgt: string } | null = null;
 
   async init(
     modelId: string,
@@ -227,7 +233,6 @@ export class LocalTranslator implements TranslatorEngine {
       this.webllmEngine = engine as unknown as WebLlmEngineLike;
       this.nllbPipeline = null;
       this.loadedKey = cacheKey;
-      this.lastContext = null;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       onProgress?.({
@@ -275,7 +280,6 @@ export class LocalTranslator implements TranslatorEngine {
         progress_callback: tracker,
       });
       this.loadedKey = cacheKey;
-      this.lastContext = null;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       onProgress?.({
@@ -303,33 +307,46 @@ export class LocalTranslator implements TranslatorEngine {
       return targetLang === 'fa' ? normalizePersianText(trimmed) : trimmed;
     }
 
-    // 1. Sharded WebGPU LLM via WebLLM (Gemma 2 — shared 5-rule TTS-ready vocalized Persian prompt!)
+    // 1. Sharded WebGPU LLM via WebLLM (Gemma 2 2B / 9B)
     if (this.activeMode === 'webllm' && this.webllmEngine) {
-      const systemPrompt = buildTtsTranslationSystemPrompt(targetLang, videoContext);
+      const isGemma = this.targetModelId.toLowerCase().includes('gemma');
+      const isCompactModel =
+        this.targetModelId.includes('2b') ||
+        this.targetModelId.includes('1.5B') ||
+        this.targetModelId.includes('3B');
 
-      const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
-        { role: 'system', content: systemPrompt },
-      ];
-      if (this.lastContext) {
-        messages.push({ role: 'user', content: this.lastContext.src });
-        messages.push({ role: 'assistant', content: this.lastContext.tgt });
+      let messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
+      if (isGemma) {
+        // Gemma 2 IT has no native system role; a single clean user turn prevents translating prompt metadata!
+        const targetName = targetLang === 'fa' ? 'natural, fluent Persian (Farsi)' : 'natural, concise English';
+        const promptText = isCompactModel
+          ? `Translate the English sentence below into ${targetName}. Output ONLY the translation without quotes, markdown, or extra words.\n\nEnglish: ${trimmed}\n${targetLang === 'fa' ? 'Persian' : 'English'}:`
+          : `${buildTtsTranslationSystemPrompt(targetLang, { compactModel: false })}\n\nEnglish: ${trimmed}\n${targetLang === 'fa' ? 'Persian' : 'English'}:`;
+        messages = [{ role: 'user', content: promptText }];
+      } else {
+        const systemPrompt = buildTtsTranslationSystemPrompt(targetLang, {
+          ...videoContext,
+          compactModel: isCompactModel,
+        });
+        messages = [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: trimmed },
+        ];
       }
-      messages.push({ role: 'user', content: trimmed });
 
       try {
         const completion = await this.webllmEngine.chat.completions.create({
           messages,
           temperature: 0.1,
           top_p: 0.9,
+          frequency_penalty: 0.3,
+          presence_penalty: 0.1,
           max_tokens: 96,
         });
 
         const raw = completion.choices?.[0]?.message?.content ?? '';
         const cleaned = cleanLlmTranslation(raw);
         const finalOut = targetLang === 'fa' ? normalizePersianText(cleaned) : cleaned;
-        if (finalOut) {
-          this.lastContext = { src: trimmed, tgt: finalOut };
-        }
         return finalOut;
       } catch (err) {
         // Mid-video WebGPU OOM / device-lost recovery -> seamlessly switch to NLLB-200
@@ -414,6 +431,5 @@ export class LocalTranslator implements TranslatorEngine {
     }
     this.nllbPipeline = null;
     this.loadedKey = null;
-    this.lastContext = null;
   }
 }
