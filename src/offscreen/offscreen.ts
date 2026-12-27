@@ -16,6 +16,7 @@ import type {
   HardwareCapabilities,
   HardwareTierId,
   LanguageCode,
+  LiveTelemetry,
   ModelProgress,
   PipelineStage,
   RuntimeMessage,
@@ -61,6 +62,15 @@ class OffscreenPipelineController {
   private statusDetail = '';
   private lastError: string | null = null;
   private audioLevel = 0;
+  private telemetry: LiveTelemetry = {
+    step: 'idle',
+    heardText: '',
+    translatedText: '',
+    lastAsrMs: 0,
+    lastMtMs: 0,
+    lastTtsMs: 0,
+    modelsMemoryState: 'unloaded',
+  };
 
   private models: Record<PipelineStage, ModelProgress> = {
     asr: { stage: 'asr', modelId: '', status: 'idle', progress: 0 },
@@ -90,6 +100,7 @@ class OffscreenPipelineController {
         this.applyDuckingVolume();
         if (this.isRunning && this.modelsReadyForRun) {
           this.setStatus(speaking ? 'speaking' : 'listening');
+          this.updateTelemetry({ step: speaking ? 'speaking' : 'hearing' });
           if (this.settings.smartSyncPause && this.shouldDub()) {
             if (speaking) {
               this.controlVideo('pause');
@@ -193,6 +204,11 @@ class OffscreenPipelineController {
     });
   }
 
+  private updateTelemetry(patch: Partial<LiveTelemetry>): void {
+    this.telemetry = { ...this.telemetry, ...patch };
+    this.emitState({ telemetry: { ...this.telemetry } });
+  }
+
   private handleModelProgress(p: ModelProgress): void {
     const alreadyCached = Boolean(this.storage?.models[p.modelId]?.cached);
     const effectiveStatus =
@@ -207,7 +223,7 @@ class OffscreenPipelineController {
     const shortName = p.modelId.split('/').pop() || p.modelId;
     const detail =
       effectiveStatus === 'loading'
-        ? `Loading ${shortName} into memory (${p.progress}%)...`
+        ? `Loading ${shortName} from cache (${p.progress}%)`
         : effectiveStatus === 'downloading'
           ? `Downloading ${shortName}: ${p.progress}%${bytesText}`
           : effectiveStatus === 'error'
@@ -220,10 +236,26 @@ class OffscreenPipelineController {
           ? 'starting'
           : 'downloading';
     this.statusDetail = detail;
+    this.telemetry = {
+      ...this.telemetry,
+      step:
+        effectiveStatus === 'error'
+          ? 'error'
+          : effectiveStatus === 'loading'
+            ? 'loading-cache'
+            : 'downloading',
+      modelsMemoryState:
+        effectiveStatus === 'loading'
+          ? 'loading-cache'
+          : effectiveStatus === 'downloading'
+            ? 'downloading'
+            : this.telemetry.modelsMemoryState,
+    };
     this.emitState({
       models: { ...this.models },
       status: this.status,
       statusDetail: this.statusDetail,
+      telemetry: { ...this.telemetry },
     });
   }
 
@@ -239,6 +271,7 @@ class OffscreenPipelineController {
       storage: this.storage,
       models: { ...this.models },
       logs: this.logger.getAll(),
+      telemetry: { ...this.telemetry },
       audioLevel: this.audioLevel,
     };
   }
@@ -381,6 +414,10 @@ class OffscreenPipelineController {
       this.modelsReadyForRun = true;
       this.loadedSignature = sig;
       this.lastError = null;
+      this.updateTelemetry({
+        modelsMemoryState: 'warm-ram',
+        step: this.isRunning ? 'hearing' : 'idle',
+      });
       this.log('info', 'models', 'All local models ready', {
         loadMs: Math.round(performance.now() - t0),
         cachedMB: Math.round(this.storage.totalCachedBytes / (1024 * 1024)),
@@ -602,6 +639,7 @@ class OffscreenPipelineController {
     this.audioLevel = 0;
     if (!this.isDownloading) {
       this.setStatus('idle', '');
+      this.updateTelemetry({ step: 'idle' });
     }
     this.emitState({ isRunning: false, activeTabId: null, audioLevel: 0 });
   }
@@ -612,6 +650,7 @@ class OffscreenPipelineController {
     }
     this.modelsReadyForRun = false;
     this.loadedSignature = null;
+    this.updateTelemetry({ modelsMemoryState: 'unloaded', step: 'idle' });
     this.storage = await clearAllCachedModels();
 
     this.models = {
@@ -679,6 +718,7 @@ class OffscreenPipelineController {
       this.isInferring = false;
       if (this.isRunning && this.modelsReadyForRun && !this.isSpeakingDub) {
         this.setStatus('listening');
+        this.updateTelemetry({ step: 'hearing' });
         if (this.settings.smartSyncPause && this.pausedVideoForSync) {
           this.controlVideo('play');
         }
@@ -706,6 +746,7 @@ class OffscreenPipelineController {
   private async processSegment(pcm16k: Float32Array): Promise<void> {
     const startedAt = performance.now();
     this.setStatus('processing');
+    this.updateTelemetry({ step: 'transcribing' });
 
     try {
       const asrStart = performance.now();
@@ -725,6 +766,11 @@ class OffscreenPipelineController {
         this.log('info', 'pipeline', 'Skipped duplicate phrase', { asrMs });
         return;
       }
+
+      this.updateTelemetry({
+        heardText: asrResult.text,
+        lastAsrMs: asrMs,
+      });
 
       await this.translateAndSpeak(asrResult.text, startedAt, asrMs);
     } catch (err) {
@@ -807,6 +853,7 @@ class OffscreenPipelineController {
           : this.settings.sourceLang;
 
       const mtStart = performance.now();
+      this.updateTelemetry({ step: 'translating', heardText: sourceText });
       const translatedText = await this.callWorker<string>({
         type: 'TRANSLATE',
         text: sourceText,
@@ -816,6 +863,11 @@ class OffscreenPipelineController {
       const mtMs = Math.round(performance.now() - mtStart);
 
       if (!translatedText) return null;
+
+      this.updateTelemetry({
+        translatedText,
+        lastMtMs: mtMs,
+      });
 
       const latencyMs = Math.round(performance.now() - startedAt);
       const subtitle: SubtitlePayload = {
@@ -840,6 +892,7 @@ class OffscreenPipelineController {
       let audioBytes = 0;
       let ttsMs = 0;
       if (this.shouldDub()) {
+        this.updateTelemetry({ step: 'speaking' });
         const ttsStart = performance.now();
         const ttsText =
           this.settings.targetLang === 'fa'
@@ -880,6 +933,7 @@ class OffscreenPipelineController {
         }
       }
 
+      this.updateTelemetry({ lastTtsMs: ttsMs });
       this.log('info', 'pipeline', 'Utterance completed', {
         asrMs,
         mtMs,

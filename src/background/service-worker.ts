@@ -27,6 +27,15 @@ let state: ExtensionStateSnapshot = {
   },
   recentSubtitles: [],
   logs: [],
+  telemetry: {
+    step: 'idle',
+    heardText: '',
+    translatedText: '',
+    lastAsrMs: 0,
+    lastMtMs: 0,
+    lastTtsMs: 0,
+    modelsMemoryState: 'unloaded',
+  },
   audioLevel: 0,
 };
 

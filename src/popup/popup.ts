@@ -15,6 +15,7 @@ import type {
   ExtensionStateSnapshot,
   HardwareTierId,
   LanguageCode,
+  LiveStep,
   OutputMode,
   PipelineStage,
   RuntimeMessage,
@@ -95,6 +96,11 @@ function getMissingModelStats(): { missingCount: number; missingMB: number } {
   return { missingCount, missingMB };
 }
 
+function formatMs(ms: number): string {
+  if (!ms || ms <= 0) return '';
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`;
+}
+
 function buildDiagnosticReportText(): string {
   const manifestVersion =
     typeof chrome !== 'undefined' && chrome.runtime?.getManifest
@@ -134,6 +140,83 @@ function populateModelSelects(): void {
   fill('select-asr-model', ASR_MODEL_OPTIONS, settings.asrModelId);
   fill('select-mt-model', MT_MODEL_OPTIONS, settings.mtModelId);
   fill('select-tts-model', TTS_MODEL_OPTIONS, settings.ttsModelId);
+}
+
+function renderWaveform(level: number, step: LiveStep): void {
+  const wave = byId('waveform');
+  const bars = wave.querySelectorAll<HTMLSpanElement>('.wbar');
+  const isLive = step === 'hearing' || step === 'speaking';
+  const isBusy =
+    step === 'downloading' ||
+    step === 'loading-cache' ||
+    step === 'transcribing' ||
+    step === 'translating';
+
+  wave.classList.toggle('live', isLive);
+  wave.classList.toggle('busy', isBusy);
+
+  const weights = [0.45, 0.75, 1.0, 0.85, 1.0, 0.7, 0.45];
+  const baseLevel = isBusy ? 0.35 : isLive ? Math.max(0.15, level) : 0.08;
+  bars.forEach((bar, i) => {
+    const jitter = isLive || isBusy ? 0.8 + ((Date.now() / 140 + i) % 4) * 0.1 : 1;
+    const px = Math.round(4 + Math.min(1, baseLevel * weights[i] * jitter) * 20);
+    bar.style.height = `${px}px`;
+  });
+}
+
+function renderStepper(): void {
+  const t = getTranslations(settings.uiLanguage);
+  const tel = state?.telemetry;
+  const step: LiveStep = tel?.step ?? 'idle';
+  const voiceOff = settings.outputMode === 'subtitles';
+
+  const order: Record<string, number> = {
+    idle: 0,
+    downloading: 0,
+    'loading-cache': 0,
+    error: 0,
+    hearing: 1,
+    transcribing: 2,
+    translating: 3,
+    speaking: 4,
+  };
+  const currentIdx = order[step] ?? 0;
+
+  const setNode = (id: string, idx: number, msText: string, skipped = false) => {
+    const el = byId(id);
+    el.classList.remove('active', 'done', 'skipped');
+    if (skipped) {
+      el.classList.add('skipped');
+    } else if (currentIdx === idx) {
+      el.classList.add('active');
+    } else if (currentIdx > idx) {
+      el.classList.add('done');
+    }
+    const msEl = el.querySelector('.step-ms');
+    if (msEl) msEl.textContent = skipped ? t.stepSkipped : msText;
+  };
+
+  setNode('step-hear', 1, state?.isRunning ? 'Live' : '');
+  setNode('step-text', 2, formatMs(tel?.lastAsrMs ?? 0));
+  setNode('step-translate', 3, formatMs(tel?.lastMtMs ?? 0));
+  setNode('step-voice', 4, formatMs(tel?.lastTtsMs ?? 0), voiceOff);
+
+  const heardEl = byId('live-heard');
+  const trEl = byId('live-translated');
+  if (tel?.heardText) {
+    heardEl.dir = isRtlLanguage(settings.sourceLang) ? 'rtl' : 'ltr';
+    heardEl.textContent = `${t.heardLabel}: ${tel.heardText}`;
+  } else {
+    heardEl.dir = getDirection(settings.uiLanguage);
+    heardEl.textContent = t.waitingSpeech;
+  }
+
+  if (tel?.translatedText) {
+    trEl.dir = isRtlLanguage(settings.targetLang) ? 'rtl' : 'ltr';
+    trEl.textContent = tel.translatedText;
+  } else {
+    trEl.textContent = '';
+  }
 }
 
 function renderStageRow(stage: PipelineStage, modelId: string): void {
@@ -268,8 +351,11 @@ function renderI18n(): void {
     btn.classList.toggle('active', settings.outputMode === mode);
   }
 
-  byId('lbl-source-lang').textContent = t.sourceLanguage;
-  byId('lbl-target-lang').textContent = t.targetLanguage;
+  byId('lbl-step-hear').textContent = t.stepHear;
+  byId('lbl-step-text').textContent = t.stepText;
+  byId('lbl-step-translate').textContent = t.stepTranslate;
+  byId('lbl-step-voice').textContent = t.stepVoice;
+
   byId('btn-swap-lang').title = t.swapLanguages;
   byId('btn-swap-lang').setAttribute('aria-label', t.swapLanguages);
 
@@ -341,12 +427,12 @@ function renderControls(): void {
 function renderState(): void {
   const t = getTranslations(settings.uiLanguage);
   const running = Boolean(state?.isRunning);
-  const status = state?.status ?? 'idle';
+  const tel = state?.telemetry;
+  const step: LiveStep = tel?.step ?? 'idle';
+  const memState = tel?.modelsMemoryState ?? 'unloaded';
   const { missingCount, missingMB } = getMissingModelStats();
 
-  byId('status-dot').className = `dot ${status}`;
-  byId('status-text').textContent = t.statusLabels[status];
-
+  byId('status-headline').textContent = t.stepHeadlines[step];
   const detailEl = byId('status-detail');
   if (state?.statusDetail) {
     detailEl.textContent = state.statusDetail;
@@ -356,7 +442,8 @@ function renderState(): void {
     detailEl.classList.add('hidden');
   }
 
-  byId('audio-meter').style.width = `${Math.round((state?.audioLevel ?? 0) * 100)}%`;
+  renderWaveform(state?.audioLevel ?? 0, step);
+  renderStepper();
 
   const hwPill = byId('hardware-pill');
   hwPill.textContent = state?.hardware
@@ -364,6 +451,10 @@ function renderState(): void {
       ? t.webgpuShort
       : t.cpuShort
     : '...';
+
+  const memPill = byId('memory-pill');
+  memPill.textContent = t.memoryStateLabels[memState];
+  memPill.className = `chip ${memState === 'warm-ram' ? 'warm' : 'subtle'}`;
 
   const summaryDot = byId('summary-dot');
   summaryDot.classList.toggle('ready', missingCount === 0);
@@ -432,7 +523,7 @@ function renderState(): void {
       const src = document.createElement('div');
       src.className = 'feed-source';
       src.dir = isRtlLanguage(item.sourceLang) ? 'rtl' : 'ltr';
-      src.textContent = `${item.sourceText} • ${item.latencyMs}ms`;
+      src.textContent = `${item.sourceText} • ${formatMs(item.latencyMs)}`;
       card.appendChild(src);
 
       list.appendChild(card);
@@ -690,7 +781,7 @@ async function init(): Promise<void> {
 
   window.setInterval(() => {
     void syncState();
-  }, 500);
+  }, 400);
 }
 
 void init();

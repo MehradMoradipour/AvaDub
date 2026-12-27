@@ -29,6 +29,32 @@ export type SessionStatus =
   | 'speaking'
   | 'error';
 
+export type LiveStep =
+  | 'idle'
+  | 'downloading'
+  | 'loading-cache'
+  | 'hearing'
+  | 'transcribing'
+  | 'translating'
+  | 'speaking'
+  | 'error';
+
+export type ModelsMemoryState =
+  | 'unloaded'
+  | 'downloading'
+  | 'loading-cache'
+  | 'warm-ram';
+
+export interface LiveTelemetry {
+  step: LiveStep;
+  heardText: string;
+  translatedText: string;
+  lastAsrMs: number;
+  lastMtMs: number;
+  lastTtsMs: number;
+  modelsMemoryState: ModelsMemoryState;
+}
+
 export interface HardwareCapabilities {
   hasWebGPU: boolean;
   deviceMemoryGB: number;
@@ -142,6 +168,7 @@ export interface ExtensionStateSnapshot {
   models: Record<PipelineStage, ModelProgress>;
   recentSubtitles: SubtitlePayload[];
   logs: LogEntry[];
+  telemetry: LiveTelemetry;
   audioLevel: number;
 }
 
