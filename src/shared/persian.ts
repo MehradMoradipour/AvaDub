@@ -2,7 +2,7 @@ const WHISPER_NOISE_PATTERNS: RegExp[] = [
   /^\[(?:music|applause|laughter|silence|blank_audio|inaudible|noise|sound)\]$/i,
   /^\((?:music|applause|laughter|silence|inaudible|cheering)\)$/i,
   /^♪+[\s♪]*$/,
-  /^(?:thank you for watching\.?|thanks for watching\.?|please subscribe\.?)$/i,
+  /^(?:you|thank you|thank you\.|thanks\.|bye\.|thank you for watching\.?|thanks for watching\.?|please subscribe\.?)$/i,
   /^[\s.,!?;:\-–—…]+$/,
 ];
 

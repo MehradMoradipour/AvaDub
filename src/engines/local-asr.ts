@@ -149,8 +149,8 @@ export class LocalWhisperASR implements ASREngine {
     };
 
     try {
-      const encoderDtype = targetDtypeForWhisper(device, dtype);
-      this.transcriber = await loadWithConfig(device, encoderDtype);
+      const targetDtype = targetDtypeForWhisper(resolvedId, device, dtype);
+      this.transcriber = await loadWithConfig(device, targetDtype);
       this.loadedKey = cacheKey;
     } catch (firstErr) {
       try {
@@ -195,6 +195,10 @@ export class LocalWhisperASR implements ASREngine {
       chunk_length_s: 30,
       stride_length_s: 5,
       task: 'transcribe',
+      max_new_tokens: 96,
+      repetition_penalty: 1.2,
+      no_repeat_ngram_size: 3,
+      return_timestamps: false,
     };
 
     if (sourceLang !== 'auto') {
@@ -220,21 +224,18 @@ export class LocalWhisperASR implements ASREngine {
 }
 
 function targetDtypeForWhisper(
+  modelId: string,
   device: 'webgpu' | 'wasm',
-  dtype: string
+  _dtype: string
 ): string | Record<string, string> {
-  if (dtype === 'q4') {
-    // Keep Large v3 Turbo compact so browser WebGPU/WASM memory never stalls at 99%
+  const isLarge = modelId.includes('large');
+  if (device === 'webgpu') {
+    // q8 Whisper decoders produce corrupted logits on macOS Metal WebGPU (JSEP);
+    // official Transformers.js WebGPU Whisper config uses fp32 encoder + q4 decoder.
     return {
-      encoder_model: 'q4',
+      encoder_model: isLarge ? 'q4' : 'fp32',
       decoder_model_merged: 'q4',
     };
   }
-  if (device === 'webgpu') {
-    return {
-      encoder_model: 'fp16',
-      decoder_model_merged: 'q8',
-    };
-  }
-  return 'q8';
+  return isLarge ? 'q4' : 'q8';
 }

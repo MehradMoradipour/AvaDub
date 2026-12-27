@@ -43,9 +43,10 @@ async function loadSettings(): Promise<AvaDubSettings> {
   const stored = await chrome.storage.local.get(STORAGE_KEY);
   const raw = stored[STORAGE_KEY] as Partial<AvaDubSettings> | undefined;
   currentSettings = { ...DEFAULT_SETTINGS, ...(raw ?? {}) };
-  // Migrate removed/experimental models that caused OOM or gibberish back to verified NLLB-200
+  // Migrate removed/experimental models back to verified NLLB-200
   if (
     currentSettings.mtModelId.startsWith('onnx-community/Qwen') ||
+    currentSettings.mtModelId.startsWith('onnx-community/gemma') ||
     currentSettings.mtModelId.startsWith('ollama:')
   ) {
     currentSettings.mtModelId = 'Xenova/nllb-200-distilled-600M';

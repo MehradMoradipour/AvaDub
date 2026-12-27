@@ -79,18 +79,6 @@ export const MT_MODEL_OPTIONS: SelectableModelOption[] = [
     lang: 'multi',
   },
   {
-    id: 'onnx-community/gemma-3-1b-it-ONNX',
-    nameEn: 'Gemma 3 1B (Experimental WebGPU LLM)',
-    nameFa: 'Gemma 3 1B (آزمایشی — نیازمند WebGPU قوی)',
-    approxMB: 780,
-    store: 'cache-api',
-    sourceLabel: 'Hugging Face (WebGPU ONNX)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4f16',
-    mtKind: 'llm',
-    lang: 'multi',
-  },
-  {
     id: 'chrome-built-in-translator',
     nameEn: 'Browser Built-in Translator (0 MB, NLLB fallback)',
     nameFa: 'مترجم داخلی مرورگر (۰ مگابایت، جایگزین NLLB)',
