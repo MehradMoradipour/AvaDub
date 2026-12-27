@@ -15,6 +15,7 @@ import {
 import { RingLogger } from '../shared/logger';
 import { preparePersianForTts } from '../shared/persian';
 import { buildHardwareCapabilities } from '../shared/tiers';
+import type { TimedSentenceCue, VideoContextPack } from '../shared/transcript';
 import type {
   AvaDubSettings,
   ExtensionStateSnapshot,
@@ -28,9 +29,14 @@ import type {
   SessionStatus,
   StorageInventory,
   SubtitlePayload,
+  VideoSyncPayload,
 } from '../shared/types';
 import { DEFAULT_SETTINGS } from '../shared/types';
 import type { WorkerRequest, WorkerResponse } from './ai-worker';
+import {
+  LookAheadScheduler,
+  type RenderedLookAheadCue,
+} from './lookahead-scheduler';
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 type WorkerPayload = DistributiveOmit<WorkerRequest, 'id'>;
@@ -128,6 +134,12 @@ class OffscreenPipelineController {
   private vadMode: 'silero-v5' | 'energy-rms' = 'energy-rms';
   private avgPhonemesPerSec = 13.5;
   private playbackQueue: DubPlaybackQueue;
+  private scheduler = new LookAheadScheduler({ lookAheadMs: 45000, maxCachedClips: 60 });
+  private currentVideoTimeMs = 0;
+  private currentPlaybackRate = 1.0;
+  private videoPausedByUser = false;
+  private isLookAheadBusy = false;
+  private waitingForInitialBuffer = false;
   private logger = new RingLogger();
 
   private settings: AvaDubSettings = { ...DEFAULT_SETTINGS };
@@ -508,6 +520,11 @@ class OffscreenPipelineController {
     this.isRunning = true;
     this.lastError = null;
     this.recentSpoken = [];
+    this.scheduler.clear();
+    this.currentVideoTimeMs = 0;
+    this.currentPlaybackRate = 1.0;
+    this.videoPausedByUser = false;
+    this.waitingForInitialBuffer = false;
     this.setStatus('starting', 'Connecting tab audio...');
     this.log('info', 'session', 'Starting tab capture', {
       tabId,
@@ -587,16 +604,23 @@ class OffscreenPipelineController {
       throw err;
     }
 
-    // Load models in Web Worker asynchronously, then auto-resume video!
+    // Load models in Web Worker asynchronously, then pre-buffer look-ahead (if available) or auto-resume video!
     void this.preloadTier(settings.tier, settings)
       .then(() => {
         if (this.isRunning && sessionToken === this.activeSessionToken) {
           this.modelsReadyForRun = true;
           this.chunker.reset();
-          this.setStatus('listening', '');
           this.applyDuckingVolume();
-          if (settings.autoPauseVideo) {
-            this.controlVideo('play');
+
+          if (this.scheduler.isActive) {
+            this.waitingForInitialBuffer = settings.autoPauseVideo;
+            this.setStatus('processing', 'Preparing first 30s of Persian dub...');
+            void this.lookAheadLoop(sessionToken);
+          } else {
+            this.setStatus('listening', '');
+            if (settings.autoPauseVideo) {
+              this.controlVideo('play');
+            }
           }
         }
       })
@@ -650,6 +674,9 @@ class OffscreenPipelineController {
     this.isRunning = false;
     this.pendingAudioSegments = [];
     this.pendingTranslations = [];
+    this.scheduler.clear();
+    this.waitingForInitialBuffer = false;
+    this.videoPausedByUser = false;
     this.pcmBuffer = new Float32Array(0);
     this.vadFrameQueue = [];
     this.sileroVad.resetState();
@@ -724,9 +751,12 @@ class OffscreenPipelineController {
       this.passThroughGain.gain.setTargetAtTime(1.0, this.captureCtx.currentTime, 0.08);
       return;
     }
-    const targetGain = this.isSpeakingDub
-      ? this.settings.originalVolume
-      : Math.max(this.settings.originalVolume, 0.5);
+    // Cinema-style smooth ducking: when Look-Ahead is active, restore full video volume (1.0)
+    // between dubbed lines so background music & SFX shine through naturally!
+    const idleGain = this.scheduler.isActive
+      ? 1.0
+      : Math.max(this.settings.originalVolume, 0.55);
+    const targetGain = this.isSpeakingDub ? this.settings.originalVolume : idleGain;
 
     this.passThroughGain.gain.setTargetAtTime(
       Math.max(0, Math.min(1, targetGain)),
@@ -818,12 +848,258 @@ class OffscreenPipelineController {
 
   private maybeEnqueueSegment(segment: Float32Array | null): void {
     if (!segment || !this.modelsReadyForRun) return;
+    // When Hybrid YouTube Look-Ahead is active, pre-rendered full sentences handle dubbing with 0s lag
+    if (this.scheduler.isActive) return;
     // Tab capture never hears our offscreen dub playback; only gate mic mode to prevent echo
     if (this.settings.audioSource === 'mic' && this.isSpeakingDub) return;
     const ytActive =
       this.settings.useYoutubeCaptions && Date.now() - this.lastYtCaptionAt < 6500;
     if (!ytActive) {
       this.enqueueSegment(segment);
+    }
+  }
+
+  handleVideoTranscript(pack: VideoContextPack): void {
+    if (!this.isRunning) return;
+    const prev = this.scheduler.getPack();
+    if (prev && prev.videoId === pack.videoId && prev.cues.length === pack.cues.length) {
+      return;
+    }
+
+    this.scheduler.setPack(pack);
+    this.scheduler.handleSeek(this.currentVideoTimeMs);
+    this.pendingAudioSegments = [];
+    this.pendingTranslations = [];
+    this.log('info', 'lookahead', 'YouTube full-sentence transcript loaded', {
+      cues: pack.cues.length,
+      glossary: pack.glossary.slice(0, 5).join(', '),
+    });
+    this.applyDuckingVolume();
+
+    if (this.modelsReadyForRun) {
+      if (this.settings.autoPauseVideo && !this.scheduler.hasInitialBufferReady(this.currentVideoTimeMs, 2)) {
+        this.waitingForInitialBuffer = true;
+        this.controlVideo('pause');
+        this.setStatus('processing', 'Preparing first 30s of Persian dub...');
+      }
+      void this.lookAheadLoop(this.activeSessionToken);
+    }
+  }
+
+  handleVideoSync(sync: VideoSyncPayload): void {
+    if (!this.isRunning) return;
+    const prevTime = this.currentVideoTimeMs;
+    this.currentVideoTimeMs = sync.currentTimeMs;
+    this.currentPlaybackRate = Math.max(0.5, Math.min(2.5, sync.playbackRate || 1.0));
+    this.videoPausedByUser = sync.paused;
+
+    if (sync.event === 'navigate') {
+      this.playbackQueue.clear();
+      this.scheduler.clear();
+      this.waitingForInitialBuffer = false;
+      this.log('info', 'video', 'Detected next video navigation — reset buffer');
+      return;
+    }
+
+    if (sync.event === 'pause') {
+      this.playbackQueue.clear();
+      if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
+      this.setStatus('listening', 'Paused');
+      return;
+    }
+
+    if (sync.event === 'seeked' || Math.abs(sync.currentTimeMs - prevTime) > 2500) {
+      this.playbackQueue.clear();
+      if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
+      this.scheduler.handleSeek(sync.currentTimeMs);
+      if (this.scheduler.isActive && this.modelsReadyForRun) {
+        void this.lookAheadLoop(this.activeSessionToken);
+      }
+      return;
+    }
+
+    if (!sync.paused && this.scheduler.isActive && this.modelsReadyForRun) {
+      const due = this.scheduler.popDueCue(sync.currentTimeMs);
+      if (due) {
+        this.playRenderedLookAheadCue(due);
+      }
+      if (!this.isLookAheadBusy) {
+        void this.lookAheadLoop(this.activeSessionToken);
+      }
+    }
+  }
+
+  private async lookAheadLoop(sessionToken: number): Promise<void> {
+    if (this.isLookAheadBusy) return;
+    this.isLookAheadBusy = true;
+
+    try {
+      while (
+        this.isRunning &&
+        sessionToken === this.activeSessionToken &&
+        this.modelsReadyForRun &&
+        this.scheduler.isActive
+      ) {
+        const nextCue = this.scheduler.pickNextCueToRender(this.currentVideoTimeMs);
+        if (!nextCue) break;
+        this.scheduler.markInFlight(nextCue.index);
+
+        try {
+          const rendered = await this.renderLookAheadCue(nextCue, sessionToken);
+          if (rendered && sessionToken === this.activeSessionToken) {
+            this.scheduler.storeRendered(rendered);
+            const bufSec = Math.round(
+              this.scheduler.getBufferedAheadMs(this.currentVideoTimeMs) / 1000
+            );
+            if (this.waitingForInitialBuffer) {
+              if (this.scheduler.hasInitialBufferReady(this.currentVideoTimeMs, 2)) {
+                this.waitingForInitialBuffer = false;
+                this.setStatus('listening', `Buffered +${bufSec}s ahead`);
+                this.controlVideo('play');
+              } else {
+                this.setStatus('processing', `Pre-buffering Persian dub (+${bufSec}s)...`);
+              }
+            } else if (!this.isSpeakingDub && !this.videoPausedByUser) {
+              this.setStatus('listening', bufSec > 0 ? `Buffered +${bufSec}s` : '');
+            }
+          } else {
+            this.scheduler.unmarkInFlight(nextCue.index);
+          }
+        } catch (err) {
+          this.scheduler.unmarkInFlight(nextCue.index);
+          const msg = err instanceof Error ? err.message : String(err);
+          this.log('warn', 'lookahead', `Cue #${nextCue.index} render skipped: ${msg}`);
+          break;
+        }
+      }
+    } finally {
+      this.isLookAheadBusy = false;
+      if (this.waitingForInitialBuffer && sessionToken === this.activeSessionToken) {
+        this.waitingForInitialBuffer = false;
+        this.controlVideo('play');
+      }
+    }
+  }
+
+  private async renderLookAheadCue(
+    cue: TimedSentenceCue,
+    sessionToken: number
+  ): Promise<RenderedLookAheadCue | null> {
+    const startedAt = performance.now();
+    await this.ensureWorkers();
+    const pack = this.scheduler.getPack();
+    const effectiveSource: Exclude<LanguageCode, 'auto'> =
+      this.settings.sourceLang === 'auto'
+        ? pack?.lang?.startsWith('fa')
+          ? 'fa'
+          : 'en'
+        : this.settings.sourceLang;
+
+    const mtStart = performance.now();
+    const translatedText = await this.mtWorker.call<string>({
+      type: 'TRANSLATE',
+      text: cue.text,
+      sourceLang: effectiveSource,
+      targetLang: this.settings.targetLang,
+      videoContext: pack
+        ? { title: pack.title, glossary: pack.glossary }
+        : undefined,
+    });
+    const mtMs = Math.round(performance.now() - mtStart);
+    if (!translatedText || sessionToken !== this.activeSessionToken) return null;
+
+    let wavBuffer: ArrayBuffer | null = null;
+    let effectiveRate = this.settings.dubRate;
+    let ttsMs = 0;
+
+    if (this.shouldDub() && !this.useWebSpeech) {
+      const ttsStart = performance.now();
+      const ttsText =
+        this.settings.targetLang === 'fa'
+          ? preparePersianForTts(translatedText)
+          : translatedText;
+      if (ttsText) {
+        const phonemeIds = await this.phonemizeText(ttsText);
+        if (phonemeIds.length > 0) {
+          const scaledWindowMs = Math.round(
+            (cue.endMs - cue.startMs) / this.currentPlaybackRate
+          );
+          effectiveRate = computeAutoFitRate({
+            baseRate: this.settings.dubRate * this.currentPlaybackRate,
+            sourceDurationMs: scaledWindowMs,
+            phonemeCount: phonemeIds.length,
+            avgPhonemesPerSec: this.avgPhonemesPerSec,
+            queueDepth: 0,
+            maxRate: 1.4,
+          });
+          wavBuffer = await this.mtWorker.call<ArrayBuffer>({
+            type: 'SYNTHESIZE_PHONEMES',
+            phonemeIds,
+            rate: effectiveRate,
+          });
+          ttsMs = Math.round(performance.now() - ttsStart);
+        }
+      }
+    }
+
+    this.updateTelemetry({ lastMtMs: mtMs, lastTtsMs: ttsMs });
+    return {
+      cue,
+      translatedText,
+      wavBuffer,
+      effectiveRate,
+      latencyMs: Math.round(performance.now() - startedAt),
+    };
+  }
+
+  private playRenderedLookAheadCue(item: RenderedLookAheadCue): void {
+    const pack = this.scheduler.getPack();
+    const subtitle: SubtitlePayload = {
+      id: `la-${item.cue.index}-${Date.now()}`,
+      timestamp: Date.now(),
+      sourceText: item.cue.text,
+      translatedText: item.translatedText,
+      sourceLang: pack?.lang?.startsWith('fa') ? 'fa' : 'en',
+      targetLang: this.settings.targetLang,
+      latencyMs: 0, // Pre-rendered ahead of playhead -> 0ms live lag!
+      tier: this.settings.tier,
+    };
+
+    this.updateTelemetry({
+      heardText: item.cue.text,
+      translatedText: item.translatedText,
+      step: this.shouldDub() ? 'speaking' : 'hearing',
+    });
+
+    if (this.activeTabId !== null && this.shouldShowSubtitles()) {
+      void chrome.runtime.sendMessage({
+        type: 'OFFSCREEN_SUBTITLE_EVENT',
+        tabId: this.activeTabId,
+        subtitle,
+      } satisfies RuntimeMessage);
+    }
+
+    if (this.shouldDub() && !this.videoPausedByUser) {
+      if (item.wavBuffer && item.wavBuffer.byteLength > 44) {
+        // Copy slice so the cached ArrayBuffer stays reusable on rewind!
+        const wavCopy = item.wavBuffer.slice(0);
+        this.playbackQueue.enqueue({
+          id: subtitle.id,
+          blob: new Blob([wavCopy], { type: 'audio/wav' }),
+          rate: 1.0,
+          volume: this.settings.dubVolume,
+        });
+      } else if (this.useWebSpeech && typeof speechSynthesis !== 'undefined') {
+        const ttsText =
+          this.settings.targetLang === 'fa'
+            ? preparePersianForTts(item.translatedText)
+            : item.translatedText;
+        const utt = new SpeechSynthesisUtterance(ttsText);
+        utt.lang = this.settings.targetLang === 'fa' ? 'fa-IR' : 'en-US';
+        utt.rate = item.effectiveRate;
+        utt.volume = Math.min(1, this.settings.dubVolume);
+        speechSynthesis.speak(utt);
+      }
     }
   }
 
@@ -1069,6 +1345,7 @@ class OffscreenPipelineController {
             : 'en'
           : this.settings.sourceLang;
 
+      const pack = this.scheduler.getPack();
       const mtStart = performance.now();
       this.updateTelemetry({ step: 'translating', heardText: sourceText });
       const translatedText = await this.mtWorker.call<string>({
@@ -1076,6 +1353,9 @@ class OffscreenPipelineController {
         text: sourceText,
         sourceLang: effectiveSource,
         targetLang: this.settings.targetLang,
+        videoContext: pack
+          ? { title: pack.title, glossary: pack.glossary }
+          : undefined,
       });
       const mtMs = Math.round(performance.now() - mtStart);
 
@@ -1256,6 +1536,86 @@ class OffscreenPipelineController {
     }
   }
 
+  async runBuiltInDemo(settings: AvaDubSettings): Promise<{ translatedText: string }> {
+    this.settings = { ...settings };
+    const sampleEn =
+      'Welcome to AvaDub. Today we are going to build a Shopify store using Claude AI.';
+    const sampleFa =
+      'سلام! به آواداب خوش آمدید. امروز قرار است یک فروشگاه آنلاین بسازیم.';
+    const sourceText = settings.targetLang === 'fa' ? sampleEn : sampleFa;
+    const effectiveSource: Exclude<LanguageCode, 'auto'> =
+      settings.targetLang === 'fa' ? 'en' : 'fa';
+
+    this.log('info', 'demo', 'Running built-in 3s local pipeline demo');
+    const hw = this.hardware ?? (await this.detectHardware());
+    await this.ensureWorkers();
+
+    const info = await this.mtWorker.call<{ espeakVoice: string; useWebSpeech: boolean }>({
+      type: 'PRELOAD_MT_TTS',
+      tier: settings.tier,
+      hasWebGPU: hw.hasWebGPU,
+      mtModelId: settings.mtModelId,
+      ttsModelId: settings.ttsModelId,
+      targetLang: settings.targetLang,
+      needTts: true,
+    });
+    this.espeakVoice = info.espeakVoice || (settings.targetLang === 'fa' ? 'fa' : 'en-us');
+    this.useWebSpeech = Boolean(info.useWebSpeech);
+    this.storage = await inspectModelCache();
+    this.emitState({ storage: this.storage });
+
+    const mtStart = performance.now();
+    this.updateTelemetry({ step: 'translating', heardText: sourceText });
+    const translatedText = await this.mtWorker.call<string>({
+      type: 'TRANSLATE',
+      text: sourceText,
+      sourceLang: effectiveSource,
+      targetLang: settings.targetLang,
+      videoContext: {
+        title: 'AvaDub Demo — Build a Shopify Store using Claude AI',
+        glossary: ['AvaDub', 'Shopify', 'Claude AI'],
+      },
+    });
+    const mtMs = Math.round(performance.now() - mtStart);
+    this.updateTelemetry({ translatedText, lastMtMs: mtMs, step: 'speaking' });
+
+    if (translatedText) {
+      const ttsText =
+        settings.targetLang === 'fa'
+          ? preparePersianForTts(translatedText)
+          : translatedText;
+      if (!this.useWebSpeech && ttsText) {
+        const ttsStart = performance.now();
+        const phonemeIds = await this.phonemizeText(ttsText);
+        if (phonemeIds.length > 0) {
+          const wavBuffer = await this.mtWorker.call<ArrayBuffer>({
+            type: 'SYNTHESIZE_PHONEMES',
+            phonemeIds,
+            rate: settings.dubRate,
+          });
+          this.updateTelemetry({ lastTtsMs: Math.round(performance.now() - ttsStart) });
+          if (wavBuffer.byteLength > 44) {
+            this.playbackQueue.enqueue({
+              id: `demo-${Date.now()}`,
+              blob: new Blob([wavBuffer], { type: 'audio/wav' }),
+              rate: 1.0,
+              volume: settings.dubVolume,
+            });
+          }
+        }
+      } else if (ttsText && typeof speechSynthesis !== 'undefined') {
+        const utt = new SpeechSynthesisUtterance(ttsText);
+        utt.lang = settings.targetLang === 'fa' ? 'fa-IR' : 'en-US';
+        utt.rate = settings.dubRate;
+        utt.volume = Math.min(1, settings.dubVolume);
+        speechSynthesis.speak(utt);
+      }
+    }
+
+    this.updateTelemetry({ step: 'idle' });
+    return { translatedText };
+  }
+
   private setStatus(status: SessionStatus, detail = ''): void {
     this.status = status;
     this.statusDetail = detail;
@@ -1343,6 +1703,18 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
       sendResponse({ ok: true });
       return false;
     }
+    case 'OFFSCREEN_RUN_DEMO': {
+      void controller
+        .runBuiltInDemo(message.settings)
+        .then((res) => sendResponse({ ok: true, ...res }))
+        .catch((err) =>
+          sendResponse({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        );
+      return true;
+    }
     case 'OFFSCREEN_PREVIEW_VOICE': {
       void controller
         .previewVoice(message.voiceId, message.targetLang, message.rate, message.volume)
@@ -1354,6 +1726,14 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
           })
         );
       return true;
+    }
+    case 'OFFSCREEN_VIDEO_TRANSCRIPT': {
+      controller.handleVideoTranscript(message.pack);
+      return false;
+    }
+    case 'OFFSCREEN_VIDEO_SYNC': {
+      controller.handleVideoSync(message.sync);
+      return false;
     }
     case 'OFFSCREEN_YT_CAPTION': {
       void controller.handleYoutubeCaption(message.text);

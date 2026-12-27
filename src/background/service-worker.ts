@@ -223,6 +223,9 @@ async function startTabDubbing(
     detail: '',
     isRunning: true,
   });
+  await notifyContentTab(tabId, {
+    type: 'CONTENT_REQUEST_TRANSCRIPT',
+  });
 
   // Returns immediately once capture starts; model loading streams progress via OFFSCREEN_STATE_EVENT
   const response = (await chrome.runtime.sendMessage({
@@ -360,6 +363,23 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         .catch((err) => sendResponse({ ok: false, error: String(err) }));
       return true;
     }
+    case 'AVADUB_RUN_DEMO': {
+      void (async () => {
+        currentSettings = await saveSettings(message.settings);
+        await ensureOffscreenDocument();
+        const res = await chrome.runtime.sendMessage({
+          type: 'OFFSCREEN_RUN_DEMO',
+          settings: currentSettings,
+        } satisfies RuntimeMessage);
+        sendResponse(res ?? { ok: true });
+      })().catch((err) =>
+        sendResponse({
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+      return true;
+    }
     case 'AVADUB_PREVIEW_VOICE': {
       void (async () => {
         await ensureOffscreenDocument();
@@ -476,6 +496,34 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           subtitle: message.subtitle,
           settings: currentSettings,
         });
+      }
+      return false;
+    }
+    case 'CONTENT_VIDEO_TRANSCRIPT': {
+      const senderTabId = sender.tab?.id;
+      if (
+        state.isRunning &&
+        senderTabId !== undefined &&
+        senderTabId === state.activeTabId
+      ) {
+        void chrome.runtime.sendMessage({
+          type: 'OFFSCREEN_VIDEO_TRANSCRIPT',
+          pack: message.pack,
+        } satisfies RuntimeMessage);
+      }
+      return false;
+    }
+    case 'CONTENT_VIDEO_SYNC': {
+      const senderTabId = sender.tab?.id;
+      if (
+        state.isRunning &&
+        senderTabId !== undefined &&
+        senderTabId === state.activeTabId
+      ) {
+        void chrome.runtime.sendMessage({
+          type: 'OFFSCREEN_VIDEO_SYNC',
+          sync: message.sync,
+        } satisfies RuntimeMessage);
       }
       return false;
     }

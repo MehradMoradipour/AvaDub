@@ -35,6 +35,16 @@
 
       <!-- TAB 1: LIVE -->
       <main id="panel-live" class="panel">
+        <!-- First-Time Starter Card (auto-hides once any model is cached) -->
+        <section id="onboarding-card" class="card onboarding-card hidden">
+          <div class="onb-head">
+            <span id="lbl-onb-title" class="onb-title"></span>
+            <button id="btn-onb-dismiss" class="onb-close" type="button" aria-label="Close">×</button>
+          </div>
+          <p id="lbl-onb-body" class="onb-body"></p>
+          <button id="btn-onb-download" class="onb-cta" type="button"></button>
+        </section>
+
         <!-- Mode + Language Compact Card -->
         <section class="card compact-card">
           <div class="mode-seg" role="radiogroup">
@@ -112,8 +122,11 @@
             <span id="summary-link" class="summary-link"></span>
           </button>
 
-          <!-- Primary Action CTA -->
-          <button id="btn-toggle-dub" class="cta-btn" type="button"></button>
+          <!-- Primary Action CTA + 3s Built-in Demo -->
+          <div class="cta-row">
+            <button id="btn-toggle-dub" class="cta-btn" type="button"></button>
+            <button id="btn-run-demo" class="demo-btn" type="button"></button>
+          </div>
 
           <div id="error-wrap" class="error-box hidden" role="alert">
             <p id="error-banner"></p>

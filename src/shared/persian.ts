@@ -1,3 +1,5 @@
+import { vocalizePersianForTts } from './persian-g2p';
+
 const WHISPER_NOISE_PATTERNS: RegExp[] = [
   /^\[(?:music|applause|laughter|silence|blank_audio|inaudible|noise|sound)\]$/i,
   /^\((?:music|applause|laughter|silence|inaudible|cheering)\)$/i,
@@ -174,7 +176,8 @@ export function preparePersianForTts(input: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 
-  return text;
+  // Apply local Persian G2P vowel & Ezafe vocalizer so Mana/Piper pronounces short vowels accurately
+  return vocalizePersianForTts(text);
 }
 
 /**

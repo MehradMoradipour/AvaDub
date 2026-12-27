@@ -1,4 +1,13 @@
 import type { LogEntry } from './logger';
+import type { VideoContextPack } from './transcript';
+
+export interface VideoSyncPayload {
+  videoId: string;
+  currentTimeMs: number;
+  paused: boolean;
+  playbackRate: number;
+  event: 'timeupdate' | 'pause' | 'play' | 'seeked' | 'ratechange' | 'navigate';
+}
 
 export type UiLanguage = 'fa' | 'en';
 
@@ -193,6 +202,7 @@ export type RuntimeMessage =
       volume: number;
     }
   | { type: 'AVADUB_EXPORT_SUBTITLES' }
+  | { type: 'AVADUB_RUN_DEMO'; settings: AvaDubSettings }
   | {
       type: 'OFFSCREEN_START_CAPTURE';
       streamId: string;
@@ -215,6 +225,7 @@ export type RuntimeMessage =
       rate: number;
       volume: number;
     }
+  | { type: 'OFFSCREEN_RUN_DEMO'; settings: AvaDubSettings }
   | { type: 'OFFSCREEN_STATE_EVENT'; state: Partial<ExtensionStateSnapshot> }
   | { type: 'OFFSCREEN_SUBTITLE_EVENT'; tabId: number; subtitle: SubtitlePayload }
   | { type: 'OFFSCREEN_VIDEO_CONTROL'; tabId: number; action: 'pause' | 'play' }
@@ -225,5 +236,10 @@ export type RuntimeMessage =
   | { type: 'CONTENT_CLEAR_SUBTITLE' }
   | { type: 'CONTENT_REQUEST_STOP' }
   | { type: 'CONTENT_UPDATE_SETTING_PATCH'; settings: Partial<AvaDubSettings> }
+  | { type: 'CONTENT_REQUEST_TRANSCRIPT' }
+  | { type: 'CONTENT_VIDEO_TRANSCRIPT'; pack: VideoContextPack }
+  | { type: 'CONTENT_VIDEO_SYNC'; sync: VideoSyncPayload }
+  | { type: 'OFFSCREEN_VIDEO_TRANSCRIPT'; pack: VideoContextPack }
+  | { type: 'OFFSCREEN_VIDEO_SYNC'; sync: VideoSyncPayload }
   | { type: 'CONTENT_YT_CAPTION'; text: string }
   | { type: 'OFFSCREEN_YT_CAPTION'; text: string };

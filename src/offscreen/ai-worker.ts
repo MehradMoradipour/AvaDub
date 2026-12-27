@@ -41,6 +41,7 @@ export type WorkerRequest =
       text: string;
       sourceLang: Exclude<LanguageCode, 'auto'>;
       targetLang: Exclude<LanguageCode, 'auto'>;
+      videoContext?: { title?: string; glossary?: string[] };
     }
   | {
       id: number;
@@ -110,7 +111,8 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         const translated = await translator.translate(
           req.text,
           req.sourceLang,
-          req.targetLang
+          req.targetLang,
+          req.videoContext
         );
         self.postMessage({
           id: req.id,

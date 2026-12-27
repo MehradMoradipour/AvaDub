@@ -9,6 +9,20 @@ import {
 } from './local-asr';
 
 const NLLB_DEFAULT_MODEL = 'Xenova/nllb-200-distilled-600M';
+const WEBLLM_SAFE_FALLBACK_MODEL = 'gemma-2-2b-it-q4f16_1-MLC-1k';
+
+function isGpuMemoryOrDeviceError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    msg.includes('out of memory') ||
+    msg.includes('oom') ||
+    msg.includes('device') ||
+    msg.includes('allocate') ||
+    msg.includes('buffer') ||
+    msg.includes('webgpu') ||
+    msg.includes('gpu')
+  );
+}
 
 interface ChromeTranslatorSession {
   translate(input: string): Promise<string>;
@@ -138,7 +152,27 @@ export class LocalTranslator implements TranslatorEngine {
       }
       this.activeMode = 'webllm';
       this.targetModelId = modelId;
-      await this.ensureWebLlm(modelId, onProgress);
+      try {
+        await this.ensureWebLlm(modelId, onProgress);
+      } catch (err) {
+        // GPU/VRAM OOM safety net: 9B -> 2B -> NLLB-200 WASM so low-VRAM laptops never get stuck
+        if (isGpuMemoryOrDeviceError(err)) {
+          if (modelId !== WEBLLM_SAFE_FALLBACK_MODEL) {
+            try {
+              this.targetModelId = WEBLLM_SAFE_FALLBACK_MODEL;
+              await this.ensureWebLlm(WEBLLM_SAFE_FALLBACK_MODEL, onProgress);
+              return;
+            } catch {
+              // Fall through to NLLB-200 WASM
+            }
+          }
+          this.activeMode = 'nllb';
+          this.targetModelId = NLLB_DEFAULT_MODEL;
+          await this.ensureNllb(onProgress);
+          return;
+        }
+        throw err;
+      }
       return;
     }
 
@@ -259,7 +293,8 @@ export class LocalTranslator implements TranslatorEngine {
   async translate(
     text: string,
     sourceLang: Exclude<LanguageCode, 'auto'>,
-    targetLang: Exclude<LanguageCode, 'auto'>
+    targetLang: Exclude<LanguageCode, 'auto'>,
+    videoContext?: { title?: string; glossary?: string[] }
   ): Promise<string> {
     const trimmed = text.trim();
     if (!trimmed) return '';
@@ -267,12 +302,22 @@ export class LocalTranslator implements TranslatorEngine {
       return targetLang === 'fa' ? normalizePersianText(trimmed) : trimmed;
     }
 
-    // 1. Sharded WebGPU LLM via WebLLM (Gemma 2 2B — ~400ms fluent spoken Persian!)
+    // 1. Sharded WebGPU LLM via WebLLM (Gemma 2 — fluent spoken Persian with whole-video context!)
     if (this.activeMode === 'webllm' && this.webllmEngine) {
+      const ctxParts: string[] = [];
+      if (videoContext?.title) {
+        ctxParts.push(`Video topic: ${videoContext.title}.`);
+      }
+      if (videoContext?.glossary && videoContext.glossary.length > 0) {
+        ctxParts.push(
+          `Keep these exact product/brand names accurate (do not mistranslate them): ${videoContext.glossary.slice(0, 10).join(', ')}.`
+        );
+      }
+      const ctxSuffix = ctxParts.length > 0 ? ` ${ctxParts.join(' ')}` : '';
       const systemPrompt =
         targetLang === 'fa'
-          ? 'You are a professional live video dubbing translator. Translate English speech into natural, fluent spoken Persian (Farsi) with clean Persian grammar. Keep product/brand names intact, never mix English conjunctions like "and" into Persian words, and output ONLY the Persian translation without quotes or notes.'
-          : 'You are a live video subtitle translator. Translate into natural, concise English. Output ONLY the English translation.';
+          ? `You are a professional live video dubbing translator. Translate English speech into natural, fluent spoken Persian (Farsi) with clean Persian grammar. Never mix English conjunctions like "and" into Persian words, and output ONLY the Persian translation without quotes or notes.${ctxSuffix}`
+          : `You are a live video subtitle translator. Translate into natural, concise English. Output ONLY the English translation.${ctxSuffix}`;
 
       const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
         { role: 'system', content: systemPrompt },
@@ -283,20 +328,37 @@ export class LocalTranslator implements TranslatorEngine {
       }
       messages.push({ role: 'user', content: trimmed });
 
-      const completion = await this.webllmEngine.chat.completions.create({
-        messages,
-        temperature: 0.1,
-        top_p: 0.9,
-        max_tokens: 160,
-      });
+      try {
+        const completion = await this.webllmEngine.chat.completions.create({
+          messages,
+          temperature: 0.1,
+          top_p: 0.9,
+          max_tokens: 160,
+        });
 
-      const raw = completion.choices?.[0]?.message?.content ?? '';
-      const cleaned = cleanLlmTranslation(raw);
-      const finalOut = targetLang === 'fa' ? normalizePersianText(cleaned) : cleaned;
-      if (finalOut) {
-        this.lastContext = { src: trimmed, tgt: finalOut };
+        const raw = completion.choices?.[0]?.message?.content ?? '';
+        const cleaned = cleanLlmTranslation(raw);
+        const finalOut = targetLang === 'fa' ? normalizePersianText(cleaned) : cleaned;
+        if (finalOut) {
+          this.lastContext = { src: trimmed, tgt: finalOut };
+        }
+        return finalOut;
+      } catch (err) {
+        // Mid-video WebGPU OOM / device-lost recovery -> seamlessly switch to NLLB-200
+        if (isGpuMemoryOrDeviceError(err)) {
+          try {
+            await this.webllmEngine.unload();
+          } catch {
+            // Ignore
+          }
+          this.webllmEngine = null;
+          this.activeMode = 'nllb';
+          this.targetModelId = NLLB_DEFAULT_MODEL;
+          this.loadedKey = null;
+        } else {
+          throw err;
+        }
       }
-      return finalOut;
     }
 
     // 2. Chrome Built-in Translator API

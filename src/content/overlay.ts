@@ -1,10 +1,16 @@
 import { detectTextDirection, isRtlLanguage } from '../shared/persian';
 import { exportSubtitlesToSrt } from '../shared/subtitles-export';
+import {
+  extractVideoGlossary,
+  mergeIntoFullSentences,
+  parseYoutubeJson3,
+} from '../shared/transcript';
 import type {
   AvaDubSettings,
   RuntimeMessage,
   SessionStatus,
   SubtitlePayload,
+  VideoSyncPayload,
 } from '../shared/types';
 import { YouTubeCaptionDeduplicator } from './yt-captions';
 
@@ -501,11 +507,163 @@ class SubtitleOverlay {
 
 const overlay = new SubtitleOverlay();
 const ytDedup = new YouTubeCaptionDeduplicator();
+const YT_HIDE_NATIVE_CC_STYLE_ID = 'avadub-hide-yt-cc';
+
+let isSessionActiveOnTab = false;
+let boundVideoEl: HTMLVideoElement | null = null;
+let lastVideoIdSent = '';
+let lastSyncEmitAt = 0;
+
+function getCurrentVideoId(): string {
+  try {
+    const v = new URLSearchParams(location.search).get('v');
+    if (v) return v;
+  } catch {
+    // Ignore
+  }
+  return location.pathname + location.search;
+}
+
+function getPrimaryVideo(): HTMLVideoElement | null {
+  const videos = Array.from(document.querySelectorAll('video'));
+  if (!videos.length) return null;
+  return (
+    videos.sort(
+      (a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight
+    )[0] ?? null
+  );
+}
+
+function setNativeYouTubeCaptionsHidden(hidden: boolean): void {
+  if (!location.hostname.includes('youtube.com')) return;
+  let styleEl = document.getElementById(YT_HIDE_NATIVE_CC_STYLE_ID);
+  if (hidden) {
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = YT_HIDE_NATIVE_CC_STYLE_ID;
+      styleEl.textContent = '.ytp-caption-window-container { opacity: 0 !important; pointer-events: none !important; }';
+      document.head?.appendChild(styleEl);
+    }
+  } else {
+    styleEl?.remove();
+  }
+}
+
+function emitVideoSync(
+  video: HTMLVideoElement,
+  event: VideoSyncPayload['event']
+): void {
+  if (!isSessionActiveOnTab) return;
+  if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;
+  const now = Date.now();
+  if (event === 'timeupdate' && now - lastSyncEmitAt < 200) return;
+  lastSyncEmitAt = now;
+
+  const isAutoPaused = video.dataset.avadubPaused === '1';
+  void chrome.runtime.sendMessage({
+    type: 'CONTENT_VIDEO_SYNC',
+    sync: {
+      videoId: getCurrentVideoId(),
+      currentTimeMs: Math.round((video.currentTime || 0) * 1000),
+      paused: video.paused && !isAutoPaused,
+      playbackRate: video.playbackRate || 1.0,
+      event,
+    },
+  } satisfies RuntimeMessage);
+}
+
+function bindPrimaryVideoSync(): void {
+  const video = getPrimaryVideo();
+  if (!video || video === boundVideoEl) return;
+  boundVideoEl = video;
+
+  video.addEventListener('timeupdate', () => emitVideoSync(video, 'timeupdate'));
+  video.addEventListener('pause', () => {
+    if (video.dataset.avadubPaused !== '1') {
+      emitVideoSync(video, 'pause');
+    }
+  });
+  video.addEventListener('play', () => {
+    delete video.dataset.avadubPaused;
+    emitVideoSync(video, 'play');
+  });
+  video.addEventListener('seeked', () => emitVideoSync(video, 'seeked'));
+  video.addEventListener('ratechange', () => emitVideoSync(video, 'ratechange'));
+}
+
+function requestYouTubeTranscript(): void {
+  if (!location.hostname.includes('youtube.com')) return;
+  setNativeYouTubeCaptionsHidden(true);
+  window.postMessage(
+    { source: 'avadub-content', type: 'REQUEST_TRANSCRIPT' },
+    '*'
+  );
+}
+
+function startYouTubeBridgeListeners(): void {
+  if (!location.hostname.includes('youtube.com')) return;
+
+  window.addEventListener('message', (event: MessageEvent) => {
+    if (
+      event.source !== window ||
+      !event.data ||
+      event.data.source !== 'avadub-yt-bridge' ||
+      event.data.type !== 'TIMEDTEXT_CAPTURED'
+    ) {
+      return;
+    }
+
+    const activeVid = getCurrentVideoId();
+    const capturedVid = String(event.data.videoId || '');
+    // Ignore pre-roll ad captions whose videoId doesn't match the current watch URL!
+    if (activeVid && capturedVid && capturedVid !== activeVid) return;
+
+    const rawEvents = parseYoutubeJson3(String(event.data.rawJson || ''));
+    const cues = mergeIntoFullSentences(rawEvents);
+    if (cues.length === 0) return;
+
+    const title = String(event.data.title || document.title).trim();
+    const glossary = extractVideoGlossary(title, cues);
+    const lang = String(event.data.lang || 'en');
+
+    if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+      void chrome.runtime.sendMessage({
+        type: 'CONTENT_VIDEO_TRANSCRIPT',
+        pack: {
+          videoId: activeVid || capturedVid,
+          title,
+          lang,
+          glossary,
+          cues,
+        },
+      } satisfies RuntimeMessage);
+    }
+  });
+
+  // Handle YouTube Single-Page-App navigation to the next video cleanly
+  window.addEventListener('yt-navigate-finish', () => {
+    const nextVid = getCurrentVideoId();
+    if (nextVid && nextVid !== lastVideoIdSent) {
+      lastVideoIdSent = nextVid;
+      if (isSessionActiveOnTab) {
+        const video = getPrimaryVideo();
+        if (video) emitVideoSync(video, 'navigate');
+        window.setTimeout(() => {
+          bindPrimaryVideoSync();
+          requestYouTubeTranscript();
+        }, 700);
+      }
+    }
+  });
+}
 
 function startYouTubeCaptionWatcher(): void {
   if (!location.hostname.includes('youtube.com')) return;
 
   window.setInterval(() => {
+    if (isSessionActiveOnTab) {
+      bindPrimaryVideoSync();
+    }
     const segments = document.querySelectorAll('.ytp-caption-segment');
     if (!segments.length) return;
     const combined = Array.from(segments)
@@ -522,12 +680,7 @@ function startYouTubeCaptionWatcher(): void {
 }
 
 function controlActiveVideo(action: 'pause' | 'play'): void {
-  const videos = Array.from(document.querySelectorAll('video'));
-  if (!videos.length) return;
-  // Pick the largest visible video player on the page
-  const primary = videos.sort(
-    (a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight
-  )[0];
+  const primary = getPrimaryVideo();
   if (!primary) return;
 
   if (action === 'pause') {
@@ -548,17 +701,33 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
     if (message.type === 'CONTENT_SHOW_SUBTITLE') {
       overlay.show(message.subtitle, message.settings);
     } else if (message.type === 'CONTENT_SHOW_STATUS') {
+      isSessionActiveOnTab = message.isRunning;
+      if (message.isRunning) {
+        bindPrimaryVideoSync();
+      } else {
+        setNativeYouTubeCaptionsHidden(false);
+      }
       overlay.showStatus(message.status, message.detail, message.isRunning);
+    } else if (message.type === 'CONTENT_REQUEST_TRANSCRIPT') {
+      isSessionActiveOnTab = true;
+      lastVideoIdSent = getCurrentVideoId();
+      bindPrimaryVideoSync();
+      const v = getPrimaryVideo();
+      if (v) emitVideoSync(v, 'timeupdate');
+      requestYouTubeTranscript();
     } else if (message.type === 'CONTENT_VIDEO_CONTROL') {
       controlActiveVideo(message.action);
     } else if (message.type === 'CONTENT_UPDATE_SETTINGS') {
       overlay.updateSettings(message.settings);
     } else if (message.type === 'CONTENT_CLEAR_SUBTITLE') {
+      isSessionActiveOnTab = false;
+      setNativeYouTubeCaptionsHidden(false);
       controlActiveVideo('play');
       overlay.clear();
       ytDedup.reset();
     }
   });
+  startYouTubeBridgeListeners();
   startYouTubeCaptionWatcher();
 }
 

@@ -80,9 +80,21 @@ export const MT_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'gemma-2-2b-it-q4f16_1-MLC-1k',
-    nameEn: 'Gemma 2 2B WebLLM (Fluent Persian ~400ms / Sharded GPU)',
-    nameFa: 'Gemma 2 2B WebLLM (ترجمه روان و طبیعی فارسی / GPU)',
+    nameEn: 'Gemma 2 2B WebLLM (Fluent Persian ~400ms / 8 GB+ GPU)',
+    nameFa: 'Gemma 2 2B WebLLM (ترجمه روان فارسی ~۴۰۰ms / رم ۸+)',
     approxMB: 1350,
+    store: 'cache-api',
+    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
+    preferredDevice: 'webgpu',
+    dtype: 'q4f16',
+    mtKind: 'webllm',
+    lang: 'multi',
+  },
+  {
+    id: 'gemma-2-9b-it-q4f16_1-MLC',
+    nameEn: 'Gemma 2 9B WebLLM (Studio Persian / 16 GB+ RAM GPU)',
+    nameFa: 'Gemma 2 9B WebLLM (بهترین ترجمه محلی فارسی / رم ۱۶+)',
+    approxMB: 5200,
     store: 'cache-api',
     sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
     preferredDevice: 'webgpu',
@@ -311,7 +323,7 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
   'max-quality': {
     id: 'max-quality',
     order: 4,
-    approxDownloadMB: 2363,
+    approxDownloadMB: 6213,
     recommendedMinRamGB: 16,
     requiresWebGPU: true,
     asr: {
@@ -322,10 +334,10 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
     },
     mt: {
       backend: 'webgpu-llm',
-      modelId: 'gemma-2-2b-it-q4f16_1-MLC-1k',
+      modelId: 'gemma-2-9b-it-q4f16_1-MLC',
       preferredDevice: 'webgpu',
       dtype: 'q4f16',
-      label: 'Gemma 2 2B WebLLM (Sharded GPU)',
+      label: 'Gemma 2 9B WebLLM (16 GB+ RAM GPU)',
     },
     tts: {
       backend: 'piper-onnx',

@@ -7,6 +7,10 @@ import {
   preparePersianForTts,
 } from '../src/shared/persian';
 import {
+  stripPersianDiacritics,
+  vocalizePersianForTts,
+} from '../src/shared/persian-g2p';
+import {
   exportSubtitlesToSrt,
   exportSubtitlesToVtt,
 } from '../src/shared/subtitles-export';
@@ -54,6 +58,21 @@ describe('Persian text normalization & ASR transcript cleaning', () => {
     expect(out).toContain('10 برابر');
     expect(out).toContain('50 دلار');
     expect(out).toContain('50 درصد');
+  });
+
+  it('adds accurate Persian short vowels and grammatical Ezafe (-e / -ye) for Piper TTS', () => {
+    const v1 = vocalizePersianForTts('ساخت فروشگاه آنلاین برای حل مشکل واقعی');
+    expect(v1).toContain('فُروشگاهِ');
+    expect(v1).toContain('بَرایِ');
+    expect(v1).toContain('مُشکِلِ');
+    expect(v1).toContain('واقِعی');
+
+    const v2 = vocalizePersianForTts('صفحه اصلی و دکمه زیر را بزنید');
+    expect(v2).toContain('صَفحه\u200Cیِ');
+    expect(v2).toContain('دُکمه\u200Cیِ');
+
+    // Visual subtitles can cleanly strip diacritics back out
+    expect(stripPersianDiacritics(v1)).toBe('ساخت فروشگاه آنلاین برای حل مشکل واقعی');
   });
 
   it('exports chronological session subtitles to SRT and WebVTT', () => {

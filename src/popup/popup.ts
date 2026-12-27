@@ -35,6 +35,7 @@ type PopupTab = 'live' | 'models' | 'logs';
 let settings: AvaDubSettings = { ...DEFAULT_SETTINGS };
 let state: ExtensionStateSnapshot | null = null;
 let activeTab: PopupTab = 'live';
+let onboardingDismissed = false;
 
 function showError(message: string | null): void {
   const wrap = byId('error-wrap');
@@ -397,6 +398,11 @@ function renderI18n(): void {
   byId('btn-report-github').textContent = t.reportGitHub;
   byId('btn-error-report').textContent = t.reportGitHub;
   byId('btn-clear-logs').textContent = t.clearLogs;
+  byId('lbl-onb-title').textContent = t.onboardingTitle;
+  byId('lbl-onb-body').textContent = t.onboardingBody;
+  byId('btn-onb-download').textContent = t.onboardingCta;
+  const demoBtn = byId<HTMLButtonElement>('btn-run-demo');
+  if (!demoBtn.disabled) demoBtn.textContent = t.demoBtn;
   byId('footer-privacy').textContent = t.footerPrivacy;
 
   byId('btn-ui-fa').classList.toggle('active', settings.uiLanguage === 'fa');
@@ -499,6 +505,15 @@ function renderState(): void {
   byId('val-storage-used').textContent = formatBytes(
     state?.storage?.totalCachedBytes ?? 0
   );
+
+  // Show 2-click first-time starter card only when zero models are cached and not downloading
+  const showOnboarding =
+    !onboardingDismissed &&
+    Boolean(state?.storage) &&
+    (state?.storage?.totalCachedBytes ?? 0) === 0 &&
+    !state?.isDownloading &&
+    !running;
+  byId('onboarding-card').classList.toggle('hidden', !showOnboarding);
 
   if (state?.lastError) {
     showError(state.lastError);
@@ -663,6 +678,47 @@ function bindEvents(): void {
 
   byId('btn-toggle-dub').addEventListener('click', () => {
     void handleToggleDubbing();
+  });
+
+  byId('btn-onb-dismiss').addEventListener('click', () => {
+    onboardingDismissed = true;
+    byId('onboarding-card').classList.add('hidden');
+  });
+
+  byId('btn-onb-download').addEventListener('click', () => {
+    const recTier: HardwareTierId = state?.hardware?.hasWebGPU ? 'high-quality' : 'balanced';
+    const preset = getPresetModelsForTier(recTier, settings.targetLang);
+    const nextSettings: AvaDubSettings = { ...settings, tier: recTier, ...preset };
+    onboardingDismissed = true;
+    switchTab('models');
+    void updateSettings({ tier: recTier, ...preset }).then(() => {
+      void chrome.runtime.sendMessage({
+        type: 'AVADUB_PRELOAD_TIER',
+        tier: recTier,
+        settings: nextSettings,
+      } satisfies RuntimeMessage);
+    });
+  });
+
+  byId('btn-run-demo').addEventListener('click', () => {
+    const btn = byId<HTMLButtonElement>('btn-run-demo');
+    const t = getTranslations(settings.uiLanguage);
+    btn.disabled = true;
+    btn.textContent = t.demoRunningBtn;
+    showError(null);
+    void chrome.runtime
+      .sendMessage({
+        type: 'AVADUB_RUN_DEMO',
+        settings,
+      } satisfies RuntimeMessage)
+      .then(async (res: { ok?: boolean; error?: string }) => {
+        if (res && !res.ok) showError(res.error || 'Demo failed');
+        await syncState();
+      })
+      .finally(() => {
+        btn.disabled = false;
+        btn.textContent = getTranslations(settings.uiLanguage).demoBtn;
+      });
   });
 
   byId<HTMLInputElement>('chk-auto-pause').addEventListener('change', (e) => {

@@ -83,6 +83,11 @@ export interface Translations {
   clearLogs: string;
   errorNoActiveTab: string;
   errorProtectedTab: string;
+  onboardingTitle: string;
+  onboardingBody: string;
+  onboardingCta: string;
+  demoBtn: string;
+  demoRunningBtn: string;
   footerPrivacy: string;
 }
 
@@ -164,8 +169,8 @@ export const I18N: Record<UiLanguage, Translations> = {
         subtitle: 'Whisper Small + Gemma 2 2B WebLLM + صدای مانا',
       },
       'max-quality': {
-        name: 'حداکثر کیفیت (GPU قوی)',
-        subtitle: 'Whisper Large v3 Turbo + Gemma 2 2B WebLLM + صدای مانا',
+        name: 'حداکثر کیفیت (رم ۱۶+ / GPU قوی)',
+        subtitle: 'Whisper Large v3 Turbo + Gemma 2 9B WebLLM + صدای مانا',
       },
     },
     modelsHint:
@@ -213,6 +218,11 @@ export const I18N: Record<UiLanguage, Translations> = {
     clearLogs: 'پاک کردن',
     errorNoActiveTab: 'تب ویدیوی فعالی پیدا نشد.',
     errorProtectedTab: 'صفحات سیستمی مرورگر قابل ضبط نیستند.',
+    onboardingTitle: 'اولین اجرا؟ شروع سریع در ۲ کلیک',
+    onboardingBody: 'مدل‌ها فقط یک‌بار روی مرورگر ذخیره می‌شوند و برای همیشه محلی اجرا می‌شوند.',
+    onboardingCta: 'دانلود بسته پیشنهادی',
+    demoBtn: '▶ تست ۳ ثانیه‌ای',
+    demoRunningBtn: 'در حال تست...',
     footerPrivacy: '۱۰۰٪ محلی داخل مرورگر — بدون ارسال صدا به سرور',
   },
   en: {
@@ -292,8 +302,8 @@ export const I18N: Record<UiLanguage, Translations> = {
         subtitle: 'Whisper Small + Gemma 2 2B WebLLM + Mana Voice',
       },
       'max-quality': {
-        name: 'Max (High-End GPU)',
-        subtitle: 'Whisper Large v3 Turbo + Gemma 2 2B WebLLM + Mana Voice',
+        name: 'Max (16 GB+ RAM / Strong GPU)',
+        subtitle: 'Whisper Large v3 Turbo + Gemma 2 9B WebLLM + Mana Voice',
       },
     },
     modelsHint:
@@ -341,6 +351,11 @@ export const I18N: Record<UiLanguage, Translations> = {
     clearLogs: 'Clear',
     errorNoActiveTab: 'No active video tab found.',
     errorProtectedTab: 'Cannot capture protected browser pages.',
+    onboardingTitle: 'First time? 2-Click Starter Setup',
+    onboardingBody: 'Models download once into browser storage and run 100% locally after that.',
+    onboardingCta: 'Download Recommended',
+    demoBtn: '▶ 3s Demo',
+    demoRunningBtn: 'Testing...',
     footerPrivacy: '100% Local in Browser — Audio never leaves your device',
   },
 };

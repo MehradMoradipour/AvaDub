@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'vitest';
+import { LookAheadScheduler } from '../src/offscreen/lookahead-scheduler';
+import {
+  extractVideoGlossary,
+  mergeIntoFullSentences,
+  parseYoutubeJson3,
+} from '../src/shared/transcript';
+
+describe('YouTube transcript parser, sentence merger, glossary & look-ahead scheduler', () => {
+  it('parses YouTube json3 and strips music/noise events', () => {
+    const sampleJson = JSON.stringify({
+      events: [
+        { tStartMs: 0, dDurationMs: 1200, segs: [{ utf8: '[Music]' }] },
+        { tStartMs: 1500, dDurationMs: 1800, segs: [{ utf8: 'Welcome to ' }, { utf8: 'AvaDub.' }] },
+        { tStartMs: 3500, dDurationMs: 1900, segs: [{ utf8: 'Today we build a Shopify store.' }] },
+      ],
+    });
+    const raw = parseYoutubeJson3(sampleJson);
+    expect(raw.length).toBe(2);
+    expect(raw[0].text).toBe('Welcome to AvaDub.');
+    expect(raw[1].startMs).toBe(3500);
+  });
+
+  it('merges punctuation-less auto-captions using timing pauses and clause limits', () => {
+    const raw = [
+      { startMs: 0, endMs: 1100, text: 'today we are going' },
+      { startMs: 1150, endMs: 2400, text: 'to build a shopify store' },
+      // 900ms silence gap -> should split cleanly into sentence #2!
+      { startMs: 3300, endMs: 4500, text: 'first click the button below' },
+      { startMs: 4550, endMs: 5600, text: 'and sign in with claude' },
+    ];
+    const merged = mergeIntoFullSentences(raw);
+    expect(merged.length).toBe(2);
+    expect(merged[0].text).toBe('today we are going to build a shopify store');
+    expect(merged[1].text).toBe('first click the button below and sign in with claude');
+    expect(merged[0].endMs).toBeLessThan(merged[1].startMs);
+  });
+
+  it('extracts proper brand & tech glossary terms from title and cues', () => {
+    const cues = [
+      { index: 0, startMs: 0, endMs: 2500, text: 'Welcome back, today we use Shopify and Claude AI.' },
+      { index: 1, startMs: 2600, endMs: 5000, text: 'Open Shopify dashboard and connect Stripe.' },
+    ];
+    const glossary = extractVideoGlossary(
+      'How to Build a Shopify Store in 2027 (using Claude AI)',
+      cues
+    );
+    expect(glossary).toContain('Shopify');
+    expect(glossary.some((t) => t.includes('Claude'))).toBe(true);
+    expect(glossary).not.toContain('How');
+    expect(glossary).not.toContain('Build');
+  });
+
+  it('pre-buffers 45s ahead, pops exact-timestamp cues, and preserves RAM cache on rewind', () => {
+    const scheduler = new LookAheadScheduler({ lookAheadMs: 45000, maxCachedClips: 10 });
+    const cues = [
+      { index: 0, startMs: 0, endMs: 3000, text: 'Sentence one.' },
+      { index: 1, startMs: 3200, endMs: 6000, text: 'Sentence two.' },
+      { index: 2, startMs: 6200, endMs: 9000, text: 'Sentence three.' },
+      { index: 3, startMs: 90000, endMs: 93000, text: 'Far future sentence.' },
+    ];
+    scheduler.setPack({ videoId: 'abc', title: 'Test', lang: 'en', glossary: [], cues });
+
+    expect(scheduler.hasInitialBufferReady(0, 2)).toBe(false);
+    expect(scheduler.pickNextCueToRender(0)?.index).toBe(0);
+
+    scheduler.storeRendered({
+      cue: cues[0],
+      translatedText: 'جمله اول.',
+      wavBuffer: new ArrayBuffer(100),
+      effectiveRate: 1.0,
+      latencyMs: 500,
+    });
+    scheduler.storeRendered({
+      cue: cues[1],
+      translatedText: 'جمله دوم.',
+      wavBuffer: new ArrayBuffer(100),
+      effectiveRate: 1.0,
+      latencyMs: 500,
+    });
+
+    expect(scheduler.hasInitialBufferReady(0, 2)).toBe(true);
+    expect(scheduler.getBufferedAheadMs(0)).toBe(6000);
+    // Cue #3 (at 90s) is outside the 45s window from t=0
+    expect(scheduler.pickNextCueToRender(0)?.index).toBe(2);
+
+    // Due at t=0 -> pops cue 0
+    const due0 = scheduler.popDueCue(100);
+    expect(due0?.cue.index).toBe(0);
+
+    // Rewind back to t=0 -> cue 0 is still cached in RAM and replays instantly!
+    scheduler.handleSeek(0);
+    expect(scheduler.popDueCue(0)?.cue.index).toBe(0);
+  });
+});

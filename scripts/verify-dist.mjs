@@ -30,6 +30,7 @@ async function main() {
     'ai-worker.js',
     'service-worker.js',
     'content.js',
+    'yt-bridge.js',
     'audio-processor.js',
     'icons/icon-16.png',
     'icons/icon-48.png',
