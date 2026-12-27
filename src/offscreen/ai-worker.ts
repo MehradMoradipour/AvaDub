@@ -14,10 +14,16 @@ export type WorkerRequest =
   | { id: number; type: 'INIT_ENV'; wasmBaseUrl: string }
   | {
       id: number;
-      type: 'PRELOAD';
+      type: 'PRELOAD_ASR';
       tier: HardwareTierId;
       hasWebGPU: boolean;
       asrModelId: string;
+    }
+  | {
+      id: number;
+      type: 'PRELOAD_MT_TTS';
+      tier: HardwareTierId;
+      hasWebGPU: boolean;
       mtModelId: string;
       ttsModelId: string;
       targetLang: Exclude<LanguageCode, 'auto'>;
@@ -67,8 +73,12 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         self.postMessage({ id: req.id, type: 'RESULT', ok: true, data: true } satisfies WorkerResponse);
         break;
       }
-      case 'PRELOAD': {
+      case 'PRELOAD_ASR': {
         await asr.init(req.asrModelId, req.tier, req.hasWebGPU, emitProgress);
+        self.postMessage({ id: req.id, type: 'RESULT', ok: true, data: true } satisfies WorkerResponse);
+        break;
+      }
+      case 'PRELOAD_MT_TTS': {
         await translator.init(req.mtModelId, req.tier, req.hasWebGPU, emitProgress);
         let espeakVoice = 'fa';
         let useWebSpeech = true;

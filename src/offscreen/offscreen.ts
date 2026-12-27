@@ -36,14 +36,84 @@ type CreatePiperPhonemizeFn = (moduleArg: {
   locateFile: (file: string) => string;
 }) => Promise<{ callMain: (args: string[]) => void }>;
 
-class OffscreenPipelineController {
+class WorkerChannel {
   private worker: Worker | null = null;
-  private workerReady = false;
+  private ready = false;
   private nextReqId = 1;
-  private pendingRpc = new Map<
+  private pending = new Map<
     number,
     { resolve: (data: unknown) => void; reject: (err: Error) => void }
   >();
+
+  constructor(
+    private name: string,
+    private onProgress: (p: ModelProgress) => void,
+    private onLog: (level: 'info' | 'warn' | 'error', scope: string, msg: string) => void
+  ) {}
+
+  async ensure(): Promise<void> {
+    if (this.worker && this.ready) return;
+
+    if (!this.worker) {
+      this.worker = new Worker(chrome.runtime.getURL('ai-worker.js'), {
+        type: 'module',
+      });
+      this.worker.onmessage = (evt: MessageEvent<WorkerResponse>) => {
+        const msg = evt.data;
+        if (msg.type === 'PROGRESS') {
+          this.onProgress(msg.progress);
+          return;
+        }
+        const p = this.pending.get(msg.id);
+        if (!p) return;
+        this.pending.delete(msg.id);
+        if (msg.ok) p.resolve(msg.data);
+        else p.reject(new Error(msg.error));
+      };
+      this.worker.onerror = (err) => {
+        const text = err.message || `${this.name} crashed`;
+        this.onLog('error', this.name, text);
+        for (const p of this.pending.values()) {
+          p.reject(new Error(text));
+        }
+        this.pending.clear();
+      };
+    }
+
+    if (!this.ready) {
+      await this.call({
+        type: 'INIT_ENV',
+        wasmBaseUrl: chrome.runtime.getURL('wasm/'),
+      });
+      this.ready = true;
+      this.onLog('info', this.name, `${this.name} initialized (isolated heap)`);
+    }
+  }
+
+  get isReady(): boolean {
+    return Boolean(this.worker && this.ready);
+  }
+
+  call<T>(payload: WorkerPayload, transfer?: Transferable[]): Promise<T> {
+    const id = this.nextReqId++;
+    return new Promise<T>((resolve, reject) => {
+      this.pending.set(id, {
+        resolve: resolve as (data: unknown) => void,
+        reject,
+      });
+      const req = { ...payload, id } as WorkerRequest;
+      if (transfer && transfer.length > 0) {
+        this.worker!.postMessage(req, transfer);
+      } else {
+        this.worker!.postMessage(req);
+      }
+    });
+  }
+}
+
+class OffscreenPipelineController {
+  private asrWorker: WorkerChannel;
+  private mtWorker: WorkerChannel;
 
   private chunker = new VadSpeechChunker();
   private playbackQueue: DubPlaybackQueue;
@@ -93,6 +163,16 @@ class OffscreenPipelineController {
   private recentSpoken: Array<{ text: string; ts: number }> = [];
 
   constructor() {
+    this.asrWorker = new WorkerChannel(
+      'asr-worker',
+      (p) => this.handleModelProgress(p),
+      (l, s, m) => this.log(l, s, m)
+    );
+    this.mtWorker = new WorkerChannel(
+      'mt-worker',
+      (p) => this.handleModelProgress(p),
+      (l, s, m) => this.log(l, s, m)
+    );
     this.playbackQueue = new DubPlaybackQueue({
       maxQueueSize: 2,
       onSpeakingChange: (speaking) => {
@@ -144,64 +224,8 @@ class OffscreenPipelineController {
     } satisfies RuntimeMessage);
   }
 
-  private async ensureWorker(): Promise<Worker> {
-    if (this.worker && this.workerReady) return this.worker;
-
-    if (!this.worker) {
-      this.worker = new Worker(chrome.runtime.getURL('ai-worker.js'), {
-        type: 'module',
-      });
-      this.worker.onmessage = (evt: MessageEvent<WorkerResponse>) => {
-        const msg = evt.data;
-        if (msg.type === 'PROGRESS') {
-          this.handleModelProgress(msg.progress);
-          return;
-        }
-        const pending = this.pendingRpc.get(msg.id);
-        if (!pending) return;
-        this.pendingRpc.delete(msg.id);
-        if (msg.ok) pending.resolve(msg.data);
-        else pending.reject(new Error(msg.error));
-      };
-      this.worker.onerror = (err) => {
-        const text = err.message || 'AI Worker crashed';
-        this.log('error', 'worker', text);
-        for (const p of this.pendingRpc.values()) {
-          p.reject(new Error(text));
-        }
-        this.pendingRpc.clear();
-      };
-    }
-
-    if (!this.workerReady) {
-      await this.callWorker({
-        type: 'INIT_ENV',
-        wasmBaseUrl: chrome.runtime.getURL('wasm/'),
-      });
-      this.workerReady = true;
-      this.log('info', 'worker', 'AI Web Worker initialized');
-    }
-
-    return this.worker;
-  }
-
-  private callWorker<T>(
-    payload: WorkerPayload,
-    transfer?: Transferable[]
-  ): Promise<T> {
-    const id = this.nextReqId++;
-    return new Promise<T>((resolve, reject) => {
-      this.pendingRpc.set(id, {
-        resolve: resolve as (data: unknown) => void,
-        reject,
-      });
-      const req = { ...payload, id } as WorkerRequest;
-      if (transfer && transfer.length > 0) {
-        this.worker!.postMessage(req, transfer);
-      } else {
-        this.worker!.postMessage(req);
-      }
-    });
+  private async ensureWorkers(): Promise<void> {
+    await Promise.all([this.asrWorker.ensure(), this.mtWorker.ensure()]);
   }
 
   private updateTelemetry(patch: Partial<LiveTelemetry>): void {
@@ -323,25 +347,23 @@ class OffscreenPipelineController {
   }
 
   async deleteModel(modelId: string): Promise<StorageInventory> {
-    if (this.worker && this.workerReady) {
-      if (this.models.asr.modelId === modelId) {
-        await this.callWorker({ type: 'DISPOSE_STAGE', stage: 'asr' });
-        this.models.asr = { stage: 'asr', modelId: '', status: 'idle', progress: 0 };
-        this.modelsReadyForRun = false;
-        this.loadedSignature = null;
-      }
-      if (this.models.mt.modelId === modelId) {
-        await this.callWorker({ type: 'DISPOSE_STAGE', stage: 'mt' });
-        this.models.mt = { stage: 'mt', modelId: '', status: 'idle', progress: 0 };
-        this.modelsReadyForRun = false;
-        this.loadedSignature = null;
-      }
-      if (this.models.tts.modelId === modelId) {
-        await this.callWorker({ type: 'DISPOSE_STAGE', stage: 'tts' });
-        this.models.tts = { stage: 'tts', modelId: '', status: 'idle', progress: 0 };
-        this.modelsReadyForRun = false;
-        this.loadedSignature = null;
-      }
+    if (this.asrWorker.isReady && this.models.asr.modelId === modelId) {
+      await this.asrWorker.call({ type: 'DISPOSE_STAGE', stage: 'asr' });
+      this.models.asr = { stage: 'asr', modelId: '', status: 'idle', progress: 0 };
+      this.modelsReadyForRun = false;
+      this.loadedSignature = null;
+    }
+    if (this.mtWorker.isReady && this.models.mt.modelId === modelId) {
+      await this.mtWorker.call({ type: 'DISPOSE_STAGE', stage: 'mt' });
+      this.models.mt = { stage: 'mt', modelId: '', status: 'idle', progress: 0 };
+      this.modelsReadyForRun = false;
+      this.loadedSignature = null;
+    }
+    if (this.mtWorker.isReady && this.models.tts.modelId === modelId) {
+      await this.mtWorker.call({ type: 'DISPOSE_STAGE', stage: 'tts' });
+      this.models.tts = { stage: 'tts', modelId: '', status: 'idle', progress: 0 };
+      this.modelsReadyForRun = false;
+      this.loadedSignature = null;
     }
 
     this.storage = await deleteSingleCachedModel(modelId);
@@ -376,7 +398,7 @@ class OffscreenPipelineController {
     this.lastError = null;
 
     const hw = this.hardware ?? (await this.detectHardware());
-    await this.ensureWorker();
+    await this.ensureWorkers();
 
     const anyUncached = [
       settings.asrModelId,
@@ -397,11 +419,17 @@ class OffscreenPipelineController {
     });
 
     try {
-      const info = await this.callWorker<{ espeakVoice: string; useWebSpeech: boolean }>({
-        type: 'PRELOAD',
+      await this.asrWorker.call({
+        type: 'PRELOAD_ASR',
         tier,
         hasWebGPU: hw.hasWebGPU,
         asrModelId: settings.asrModelId,
+      });
+
+      const info = await this.mtWorker.call<{ espeakVoice: string; useWebSpeech: boolean }>({
+        type: 'PRELOAD_MT_TTS',
+        tier,
+        hasWebGPU: hw.hasWebGPU,
         mtModelId: settings.mtModelId,
         ttsModelId: settings.ttsModelId,
         targetLang: settings.targetLang,
@@ -645,8 +673,11 @@ class OffscreenPipelineController {
   }
 
   async clearModelCache(): Promise<StorageInventory> {
-    if (this.worker && this.workerReady) {
-      await this.callWorker({ type: 'DISPOSE_STAGE', stage: 'all' });
+    if (this.asrWorker.isReady) {
+      await this.asrWorker.call({ type: 'DISPOSE_STAGE', stage: 'all' });
+    }
+    if (this.mtWorker.isReady) {
+      await this.mtWorker.call({ type: 'DISPOSE_STAGE', stage: 'all' });
     }
     this.modelsReadyForRun = false;
     this.loadedSignature = null;
@@ -751,7 +782,7 @@ class OffscreenPipelineController {
     try {
       const asrStart = performance.now();
       const copy = new Float32Array(pcm16k);
-      const asrResult = await this.callWorker<{ text: string }>(
+      const asrResult = await this.asrWorker.call<{ text: string }>(
         {
           type: 'TRANSCRIBE',
           pcm16k: copy,
@@ -844,7 +875,7 @@ class OffscreenPipelineController {
     this.setStatus('processing');
 
     try {
-      await this.ensureWorker();
+      await this.ensureWorkers();
       const effectiveSource: Exclude<LanguageCode, 'auto'> =
         this.settings.sourceLang === 'auto'
           ? /[\u0600-\u06FF]/.test(sourceText)
@@ -854,7 +885,7 @@ class OffscreenPipelineController {
 
       const mtStart = performance.now();
       this.updateTelemetry({ step: 'translating', heardText: sourceText });
-      const translatedText = await this.callWorker<string>({
+      const translatedText = await this.mtWorker.call<string>({
         type: 'TRANSLATE',
         text: sourceText,
         sourceLang: effectiveSource,
@@ -902,7 +933,7 @@ class OffscreenPipelineController {
         if (!this.useWebSpeech && ttsText) {
           const phonemeIds = await this.phonemizeText(ttsText);
           if (phonemeIds.length > 0) {
-            const wavBuffer = await this.callWorker<ArrayBuffer>({
+            const wavBuffer = await this.mtWorker.call<ArrayBuffer>({
               type: 'SYNTHESIZE_PHONEMES',
               phonemeIds,
               rate: this.settings.dubRate,

@@ -43,6 +43,13 @@ async function loadSettings(): Promise<AvaDubSettings> {
   const stored = await chrome.storage.local.get(STORAGE_KEY);
   const raw = stored[STORAGE_KEY] as Partial<AvaDubSettings> | undefined;
   currentSettings = { ...DEFAULT_SETTINGS, ...(raw ?? {}) };
+  // Migrate monolithic >1.7 GB models that exceed Chrome's single-buffer allocation limit
+  if (
+    currentSettings.mtModelId === 'onnx-community/Qwen2.5-1.5B-Instruct' ||
+    currentSettings.mtModelId === 'onnx-community/Qwen2.5-3B-Instruct'
+  ) {
+    currentSettings.mtModelId = 'onnx-community/gemma-3-1b-it-ONNX';
+  }
   return currentSettings;
 }
 

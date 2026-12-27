@@ -149,19 +149,19 @@ export const I18N: Record<UiLanguage, Translations> = {
     tiers: {
       'ultra-light': {
         name: 'سبک (CPU)',
-        subtitle: 'Whisper Tiny + NLLB-200 + صدای سیستم',
+        subtitle: 'Whisper Tiny + Qwen 2.5 0.5B + صدای سیستم',
       },
       balanced: {
         name: 'متعادل (پیشنهادی)',
-        subtitle: 'Whisper Base + Gemma 3 1B + صدای مانا',
+        subtitle: 'Whisper Base + Qwen 3 0.6B + صدای مانا',
       },
       'high-quality': {
         name: 'دقیق (GPU / مک)',
-        subtitle: 'Whisper Small + Qwen 2.5 1.5B + صدای مانا',
+        subtitle: 'Whisper Small + Gemma 3 1B + صدای مانا',
       },
       'max-quality': {
         name: 'حداکثر کیفیت (GPU قوی)',
-        subtitle: 'Whisper Large v3 Turbo + Qwen 2.5 3B + صدای مانا',
+        subtitle: 'Whisper Large v3 Turbo + Gemma 3 1B + صدای مانا',
       },
     },
     modelsHint:
@@ -273,26 +273,26 @@ export const I18N: Record<UiLanguage, Translations> = {
     tiers: {
       'ultra-light': {
         name: 'Light (CPU)',
-        subtitle: 'Whisper Tiny + NLLB-200 + OS Voice',
+        subtitle: 'Whisper Tiny + Qwen 2.5 0.5B + OS Voice',
       },
       balanced: {
         name: 'Balanced (Recommended)',
-        subtitle: 'Whisper Base + Gemma 3 1B + Mana Voice',
+        subtitle: 'Whisper Base + Qwen 3 0.6B + Mana Voice',
       },
       'high-quality': {
         name: 'High (GPU / Mac)',
-        subtitle: 'Whisper Small + Qwen 2.5 1.5B + Mana Voice',
+        subtitle: 'Whisper Small + Gemma 3 1B + Mana Voice',
       },
       'max-quality': {
         name: 'Max (High-End GPU)',
-        subtitle: 'Whisper Large v3 Turbo + Qwen 2.5 3B + Mana Voice',
+        subtitle: 'Whisper Large v3 Turbo + Gemma 3 1B + Mana Voice',
       },
     },
     modelsHint:
       '100% browser-native. Selecting a model never downloads automatically—click Download when ready.',
-    stageAsr: 'Speech-to-Text (ASR)',
-    stageMt: 'Local Translator (MT)',
-    stageTts: 'Persian Voice (TTS)',
+    stageAsr: 'Speech (ASR)',
+    stageMt: 'Translator (MT)',
+    stageTts: 'Voice (TTS)',
     modelCached: 'Saved on disk',
     modelBuiltIn: 'Built-in (0 MB)',
     modelNeedsDownload: 'Not downloaded',
