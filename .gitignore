@@ -15,3 +15,6 @@ secrets.*
 # Downloaded by scripts/fetch-translation-model.mjs
 public/models/
 native/**/target/
+
+# Test copy of the extension, downloaded models and results of the end-to-end tests
+.e2e/

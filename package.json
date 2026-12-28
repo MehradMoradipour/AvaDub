@@ -12,6 +12,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:e2e": "npm run build && playwright test",
+    "test:e2e:models": "npm run build && playwright test --config playwright.models.config.ts",
     "package": "npm run build && node scripts/zip-dist.mjs",
     "version:bump": "node scripts/bump-version.mjs"
   },
@@ -22,6 +24,7 @@
     "onnxruntime-web": "^1.21.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.63.0",
     "@types/chrome": "^0.0.310",
     "@types/node": "^22.13.0",
     "@webgpu/types": "^0.1.74",

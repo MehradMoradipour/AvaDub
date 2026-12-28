@@ -24,11 +24,14 @@ npm ci
 ### Everyday Commands
 ```bash
 npm run typecheck             # TypeScript strict check (tsc --noEmit)
-npm test                      # Run Vitest unit & DOM suite
+npm test                      # Unit and integration tests (Vitest)
+npm run test:e2e              # Built extension in a real Chromium, with real models
 npm run build                 # Production MV3 build + dist/ & version verification
 npm run package               # Build + generate release/avadub-chrome-v*.zip
 npm run version:bump -- 0.3.0 # Single-source version bump (syncs package.json + public/manifest.json)
 ```
+
+What each type of test covers, and what no test covers: [docs/TESTING.md](docs/TESTING.md).
 
 ### Loading Unpacked in Chrome or Brave
 1. Run `npm run build`.
