@@ -127,10 +127,12 @@ class WorkerChannel {
     if (this.worker && this.ready) return;
 
     if (!this.worker) {
-      this.worker = new Worker(chrome.runtime.getURL('ai-worker.js'), {
+      const worker = new Worker(chrome.runtime.getURL('ai-worker.js'), {
         type: 'module',
       });
-      this.worker.onmessage = (evt: MessageEvent<WorkerResponse>) => {
+      this.worker = worker;
+      worker.onmessage = (evt: MessageEvent<WorkerResponse>) => {
+        if (worker !== this.worker) return;
         const msg = evt.data;
         if (msg.type === 'PROGRESS') {
           this.onProgress(msg.progress);
@@ -142,7 +144,8 @@ class WorkerChannel {
         if (msg.ok) p.resolve(msg.data);
         else p.reject(new Error(msg.error));
       };
-      this.worker.onerror = (err) => {
+      worker.onerror = (err) => {
+        if (worker !== this.worker) return;
         const text = err.message || `${this.name} crashed`;
         this.onLog('error', this.name, text);
         for (const p of this.pending.values()) {
@@ -153,10 +156,12 @@ class WorkerChannel {
     }
 
     if (!this.ready) {
+      const worker = this.worker;
       await this.call({
         type: 'INIT_ENV',
         wasmBaseUrl: chrome.runtime.getURL('wasm/'),
       });
+      if (worker !== this.worker) throw new Error(`${this.name} reset`);
       this.ready = true;
       this.onLog('info', this.name, `${this.name} initialized (isolated heap)`);
     }
@@ -164,6 +169,10 @@ class WorkerChannel {
 
   get isReady(): boolean {
     return Boolean(this.worker && this.ready);
+  }
+
+  get hasPending(): boolean {
+    return this.pending.size > 0;
   }
 
   /**
@@ -588,7 +597,7 @@ class OffscreenPipelineController {
     this.emitState({ logs: [] });
   }
 
-  async detectHardware(): Promise<HardwareCapabilities> {
+  async detectHardware(downloadToken = this.downloadToken): Promise<HardwareCapabilities> {
     let hasWebGPU = false;
     try {
       const nav = navigator as Navigator & {
@@ -609,14 +618,17 @@ class OffscreenPipelineController {
     const navMem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
     const supportsChromeTranslator = await checkChromeTranslatorSupport('en', 'fa');
 
-    this.hardware = buildHardwareCapabilities({
+    const hardware = buildHardwareCapabilities({
       hasWebGPU,
       deviceMemoryGB: navMem,
       hardwareConcurrency: navigator.hardwareConcurrency,
       supportsChromeTranslator,
     });
 
-    this.storage = await inspectModelCache();
+    const storage = await inspectModelCache();
+    if (downloadToken !== this.downloadToken) return hardware;
+    this.hardware = hardware;
+    this.storage = storage;
     this.log('info', 'system', 'Hardware & cache scanned', {
       webgpu: hasWebGPU,
       cores: this.hardware.hardwareConcurrency,
@@ -663,27 +675,53 @@ class OffscreenPipelineController {
   private lastLoadedMtId = '';
   private downloadToken = 0;
   private activePreloadPromise: Promise<void> | null = null;
+  private preloadForCapture = false;
+  private preloadCancellation = 0;
 
-  async cancelDownload(): Promise<void> {
-    this.downloadToken += 1;
+  private resetWorkers(mode: 'stop-capture' | 'cancel-download'): void {
+    // Keep idle models warm and leave independent popup downloads alone.
+    const cancelAll = mode === 'cancel-download';
+    if (!cancelAll && this.activePreloadPromise && !this.preloadForCapture) return;
+    const resetAsr = cancelAll || this.asrWorker.hasPending;
+    const resetMt = cancelAll || this.mtWorker.hasPending;
+    if (!resetAsr && !resetMt && !this.activePreloadPromise) return;
+
+    this.downloadToken++;
+    this.preloadCancellation++;
     this.isDownloading = false;
     this.activePreloadPromise = null;
     this.modelsReadyForRun = false;
     this.loadedSignature = null;
-    this.lastLoadedAsrId = '';
-    this.lastLoadedMtId = '';
-    this.activeLocalVoiceId = '';
-
-    // Terminating active workers immediately aborts all in-flight HF / WebLLM / Piper HTTP fetches
-    this.asrWorker.reset();
-    this.mtWorker.reset();
-
+    if (resetAsr) {
+      this.asrWorker.reset();
+      this.lastLoadedAsrId = '';
+    }
+    if (resetMt) {
+      this.mtWorker.reset();
+      this.lastLoadedMtId = '';
+      this.activeLocalVoiceId = '';
+    }
     for (const stage of ['asr', 'mt', 'tts'] as const) {
-      if (this.models[stage].status === 'downloading' || this.models[stage].status === 'loading') {
-        this.models[stage] = { stage, modelId: this.models[stage].modelId, status: 'idle', progress: 0 };
+      const { modelId } = this.models[stage];
+      if ((stage === 'asr' ? resetAsr : resetMt) && !modelId.endsWith('-api')) {
+        this.models[stage] = { stage, modelId, status: 'idle', progress: 0 };
       }
     }
-    this.storage = await inspectModelCache();
+    this.updateTelemetry({ modelsMemoryState: 'unloaded' });
+    this.emitState({ isDownloading: false, models: { ...this.models } });
+  }
+
+  async cancelDownload(): Promise<void> {
+    const stopCapture = this.isRunning && this.activePreloadPromise !== null && this.preloadForCapture;
+    this.resetWorkers('cancel-download');
+    const token = this.downloadToken;
+    if (stopCapture) {
+      const stopped = await this.stopCapture();
+      if (stopped !== this.activeSessionToken) return;
+    }
+    const storage = await inspectModelCache();
+    if (token !== this.downloadToken) return;
+    this.storage = storage;
     this.lastError = null;
     this.log('info', 'models', 'Model download cancelled by user');
     this.updateTelemetry({
@@ -716,9 +754,22 @@ class OffscreenPipelineController {
     ].join('|');
   }
 
-  async preloadTier(tier: HardwareTierId, settings: AvaDubSettings): Promise<void> {
-    if (this.activePreloadPromise) {
-      await this.activePreloadPromise;
+  async preloadTier(
+    tier: HardwareTierId,
+    settings: AvaDubSettings,
+    forCapture = false
+  ): Promise<void> {
+    const sessionToken = this.activeSessionToken;
+    // A newer queued settings change must wait its turn. Only cancellation invalidates it.
+    const cancellation = this.preloadCancellation;
+    while (this.activePreloadPromise) {
+      const independent = forCapture && !this.preloadForCapture;
+      try {
+        await this.activePreloadPromise;
+      } catch (err) {
+        if (!independent) throw err;
+      }
+      if (sessionToken !== this.activeSessionToken || cancellation !== this.preloadCancellation) return;
     }
     this.settings = { ...settings, tier };
     // Captions need no speech recognition, so don't load it while they are used or expected
@@ -734,9 +785,16 @@ class OffscreenPipelineController {
       return;
     }
 
-    this.activePreloadPromise = this.runPreloadTier(tier, settings, sig, skipLocalAsr).finally(() => {
-      this.activePreloadPromise = null;
-    });
+    this.preloadForCapture = forCapture;
+    this.modelsReadyForRun = false;
+    const token = ++this.downloadToken;
+    this.activePreloadPromise = this.runPreloadTier(tier, settings, sig, skipLocalAsr, token)
+      .finally(() => {
+        if (token !== this.downloadToken) return;
+        this.activePreloadPromise = null;
+        this.isDownloading = false;
+        this.emitState({ isDownloading: false });
+      });
     return this.activePreloadPromise;
   }
 
@@ -744,13 +802,14 @@ class OffscreenPipelineController {
     tier: HardwareTierId,
     settings: AvaDubSettings,
     sig: string,
-    skipLocalAsr = false
+    skipLocalAsr: boolean,
+    myDownloadToken: number
   ): Promise<void> {
     this.isDownloading = true;
     this.lastError = null;
-    const myDownloadToken = ++this.downloadToken;
 
-    const hw = this.hardware ?? (await this.detectHardware());
+    const hw = this.hardware ?? (await this.detectHardware(myDownloadToken));
+    if (myDownloadToken !== this.downloadToken) return;
     const needLocalAsr = !skipLocalAsr && settings.asrProvider === 'local';
     const needLocalMt = settings.mtProvider === 'local';
     const needLocalTts = this.shouldDub() && settings.ttsProvider === 'local';
@@ -781,7 +840,9 @@ class OffscreenPipelineController {
     }
 
     if (needLocalAsr) await this.asrWorker.ensure();
+    if (myDownloadToken !== this.downloadToken) return;
     if (needLocalMt || needLocalTts) await this.mtWorker.ensure();
+    if (myDownloadToken !== this.downloadToken) return;
 
     const localIdsToCheck = [
       ...(needLocalAsr ? [settings.asrModelId] : []),
@@ -814,6 +875,7 @@ class OffscreenPipelineController {
           hasWebGPU: hw.hasWebGPU,
           asrModelId: settings.asrModelId,
         });
+        if (myDownloadToken !== this.downloadToken) return;
         this.lastLoadedAsrId = settings.asrModelId;
       } else {
         this.models.asr = {
@@ -839,6 +901,7 @@ class OffscreenPipelineController {
           needMt: needLocalMt,
           needTts: needLocalTts,
         });
+        if (myDownloadToken !== this.downloadToken) return;
         if (needLocalMt) {
           this.lastLoadedMtId = settings.mtModelId;
         }
@@ -867,10 +930,9 @@ class OffscreenPipelineController {
           progress: 100,
         };
       }
-      if (myDownloadToken !== this.downloadToken) {
-        return;
-      }
-      this.storage = await inspectModelCache();
+      const storage = await inspectModelCache();
+      if (myDownloadToken !== this.downloadToken) return;
+      this.storage = storage;
       this.modelsReadyForRun = true;
       this.loadedSignature = sig;
       this.lastError = null;
@@ -894,7 +956,9 @@ class OffscreenPipelineController {
       const msg = err instanceof Error ? err.message : String(err);
       this.lastError = msg;
       this.modelsReadyForRun = false;
-      this.storage = await inspectModelCache();
+      const storage = await inspectModelCache();
+      if (myDownloadToken !== this.downloadToken) return;
+      this.storage = storage;
       this.log('error', 'models', msg);
       this.status = 'error';
       this.statusDetail = msg;
@@ -905,9 +969,6 @@ class OffscreenPipelineController {
         statusDetail: msg,
       });
       throw err;
-    } finally {
-      this.isDownloading = false;
-      this.emitState({ isDownloading: false });
     }
   }
 
@@ -917,8 +978,8 @@ class OffscreenPipelineController {
     settings: AvaDubSettings,
     captionsPossible = true
   ): Promise<void> {
-    await this.stopCapture();
-    const sessionToken = ++this.activeSessionToken;
+    const sessionToken = await this.stopCapture();
+    if (sessionToken !== this.activeSessionToken) return;
 
     const apiKeyOrModelChanged =
       this.settings.geminiApiKey !== settings.geminiApiKey ||
@@ -943,6 +1004,11 @@ class OffscreenPipelineController {
     this.isRunning = true;
     this.lastError = null;
     this.recentSpoken = [];
+    this.detectedGender = 'unknown';
+    this.updateTelemetry({
+      heardText: '', translatedText: '', detectedGender: 'unknown',
+      lastAsrMs: 0, lastMtMs: 0, lastTtsMs: 0,
+    });
     this.scheduler.clear();
     this.currentVideoTimeMs = 0;
     this.currentPlaybackRate = 1.0;
@@ -980,7 +1046,7 @@ class OffscreenPipelineController {
         }
       })
       .catch(() => {
-        this.vadMode = 'energy-rms';
+        if (sessionToken === this.activeSessionToken) this.vadMode = 'energy-rms';
       });
 
     try {
@@ -993,11 +1059,17 @@ class OffscreenPipelineController {
         } as unknown as MediaTrackConstraints,
         video: false,
       };
-      this.mediaStream = await navigator.mediaDevices.getUserMedia(constraints);
+      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      if (sessionToken !== this.activeSessionToken) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
+      this.mediaStream = stream;
 
       this.captureCtx = new AudioContext();
       if (this.captureCtx.state === 'suspended') {
         await this.captureCtx.resume();
+        if (sessionToken !== this.activeSessionToken) return;
       }
       this.playbackQueue.attachAudioContext(this.captureCtx);
 
@@ -1009,6 +1081,7 @@ class OffscreenPipelineController {
 
       const processorUrl = chrome.runtime.getURL('audio-processor.js');
       await this.captureCtx.audioWorklet.addModule(processorUrl);
+      if (sessionToken !== this.activeSessionToken) return;
       this.workletNode = new AudioWorkletNode(
         this.captureCtx,
         'avadub-audio-processor'
@@ -1023,21 +1096,26 @@ class OffscreenPipelineController {
 
       source.connect(this.workletNode);
     } catch (err) {
+      if (sessionToken !== this.activeSessionToken) return;
       const msg = err instanceof Error ? err.message : String(err);
       this.lastError = msg;
       this.log('error', 'capture', msg);
       this.setStatus('error', msg);
-      await this.stopCapture();
+      const stopped = await this.stopCapture();
+      if (stopped !== this.activeSessionToken) return;
       throw err;
     }
 
     this.captionsPending =
       captionsPossible && settings.translationSourceMode !== 'live-audio';
+    // The preceding stop published a null owner. Restore it before the first caption request.
+    this.emitState({ isRunning: true, activeTabId: tabId, lastError: null });
     void this.prepareSource(sessionToken).catch(async (err) => {
       if (sessionToken === this.activeSessionToken) {
         const msg = err instanceof Error ? err.message : String(err);
         this.lastError = msg;
-        await this.stopCapture();
+        const stopped = await this.stopCapture();
+        if (stopped !== this.activeSessionToken) return;
         this.setStatus('error', msg);
         this.emitState({ lastError: msg, isRunning: false });
       }
@@ -1057,7 +1135,7 @@ class OffscreenPipelineController {
     const captionDeadline = Date.now() + CAPTION_WAIT_MS;
 
     if (!modelsLoaded) {
-      await this.preloadTier(this.settings.tier, this.settings);
+      await this.preloadTier(this.settings.tier, this.settings, true);
       if (!isCurrent()) return;
       if (!this.modelsReadyForRun) {
         // The download was cancelled, so there is nothing to run
@@ -1080,7 +1158,7 @@ class OffscreenPipelineController {
       this.captionsPending = false;
       this.log('info', 'session', 'No captions on this video, listening to the audio instead');
       this.setStatus('processing', STATUS_DETAIL.noCaptions);
-      await this.preloadTier(this.settings.tier, this.settings);
+      await this.preloadTier(this.settings.tier, this.settings, true);
       if (!isCurrent()) return;
     }
     this.captionsPending = false;
@@ -1221,9 +1299,9 @@ class OffscreenPipelineController {
     } else if (this.isRunning && modelsChanged) {
       this.modelsReadyForRun = false;
       const sessionToken = this.activeSessionToken;
-      void this.preloadTier(settings.tier, settings)
+      void this.preloadTier(settings.tier, settings, true)
         .then(() => {
-          if (this.isRunning && sessionToken === this.activeSessionToken) {
+          if (this.modelsReadyForRun && sessionToken === this.activeSessionToken) {
             this.setStatus('listening');
           }
         })
@@ -1233,8 +1311,9 @@ class OffscreenPipelineController {
     }
   }
 
-  async stopCapture(): Promise<void> {
-    this.activeSessionToken++;
+  // Reserve the next generation before close() can yield to another start or stop.
+  async stopCapture(): Promise<number> {
+    const sessionToken = ++this.activeSessionToken;
     this.sourceToken++;
     this.captionsPending = false;
     if (this.pausedVideoForSync) {
@@ -1242,7 +1321,12 @@ class OffscreenPipelineController {
     }
     this.finishSessionRecord();
 
+    if (this.isRunning) this.resetWorkers('stop-capture');
     this.isRunning = false;
+    this.isAsrBusy = false;
+    this.isMtBusy = false;
+    this.isLookAheadBusy = false;
+    this.batchTranslations.clear();
     this.pendingAudioSegments = [];
     this.pendingTranslations = [];
     this.scheduler.clear();
@@ -1275,15 +1359,8 @@ class OffscreenPipelineController {
       this.mediaStream = null;
     }
 
-    if (this.captureCtx) {
-      try {
-        await this.captureCtx.close();
-      } catch {
-        // Ignore close errors
-      }
-      this.captureCtx = null;
-    }
-
+    const ctx = this.captureCtx;
+    this.captureCtx = null;
     this.activeTabId = null;
     this.isSpeakingDub = false;
     this.audioLevel = 0;
@@ -1292,6 +1369,14 @@ class OffscreenPipelineController {
       this.updateTelemetry({ step: 'idle' });
     }
     this.emitState({ isRunning: false, activeTabId: null, audioLevel: 0 });
+    if (ctx) {
+      try {
+        await ctx.close();
+      } catch {
+        // Ignore close errors
+      }
+    }
+    return sessionToken;
   }
 
   async clearModelCache(): Promise<StorageInventory> {
@@ -1420,12 +1505,20 @@ class OffscreenPipelineController {
             speechProb = undefined;
           }
         }
+        if (sessionToken !== this.activeSessionToken) {
+          // Silero updates its recurrent state asynchronously. Never overlap two runs.
+          this.sileroVad.resetState();
+          break;
+        }
         const { rms, segment } = this.chunker.push(frame, speechProb);
         this.emitAudioLevel(rms);
         this.maybeEnqueueSegment(segment);
       }
     } finally {
       this.isRunningVad = false;
+      if (this.isRunning && this.vadFrameQueue.length) {
+        void this.drainVadQueue(this.activeSessionToken);
+      }
     }
   }
 
@@ -1475,6 +1568,7 @@ class OffscreenPipelineController {
 
     this.recorder?.addLate(this.scheduler.takeMissedCount());
     this.scheduler.setPack(pack);
+    this.isLookAheadBusy = false;
     this.scheduler.handleSeek(this.currentVideoTimeMs);
     this.batchTranslations.clear();
     this.pendingAudioSegments = [];
@@ -1500,6 +1594,8 @@ class OffscreenPipelineController {
     if (sync.event === 'navigate') {
       this.playbackQueue.clear();
       this.scheduler.clear();
+      this.batchTranslations.clear();
+      this.isLookAheadBusy = false;
       this.waitingForInitialBuffer = false;
       this.log('info', 'video', 'Detected next video navigation — reset buffer');
       if (this.settings.translationSourceMode !== 'live-audio') {
@@ -1540,13 +1636,16 @@ class OffscreenPipelineController {
   }
 
   private async lookAheadLoop(sessionToken: number): Promise<void> {
-    if (this.isLookAheadBusy) return;
+    const activePack = this.scheduler.getPack();
+    const isCurrent = () =>
+      sessionToken === this.activeSessionToken && activePack === this.scheduler.getPack();
+    if (!activePack || !isCurrent() || this.isLookAheadBusy) return;
     this.isLookAheadBusy = true;
 
     try {
       while (
         this.isRunning &&
-        sessionToken === this.activeSessionToken &&
+        isCurrent() &&
         this.modelsReadyForRun &&
         this.scheduler.isActive
       ) {
@@ -1600,6 +1699,7 @@ class OffscreenPipelineController {
                   },
                   this.settings.geminiModelId
                 );
+                if (!isCurrent()) return;
                 this.batchShareMs = (performance.now() - batchStart) / batchCues.length;
                 batchCues.forEach((c, idx) => {
                   if (translatedLines[idx]) {
@@ -1607,6 +1707,7 @@ class OffscreenPipelineController {
                   }
                 });
               } catch (batchErr) {
+                if (!isCurrent()) return;
                 const bMsg = batchErr instanceof Error ? batchErr.message : String(batchErr);
                 if (this.handleGeminiFailure('mt', bMsg)) {
                   continue;
@@ -1618,13 +1719,11 @@ class OffscreenPipelineController {
         }
 
         this.scheduler.markInFlight(nextCue.index);
-        const renderedPack = this.scheduler.getPack();
 
         try {
           const rendered = await this.renderLookAheadCue(nextCue, sessionToken);
-          // The next video started meanwhile: this line belongs to the old one
-          if (renderedPack !== this.scheduler.getPack()) continue;
-          if (rendered && sessionToken === this.activeSessionToken) {
+          if (!isCurrent()) return;
+          if (rendered) {
             this.scheduler.storeRendered(rendered);
             const bufSec = Math.round(
               this.scheduler.getBufferedAheadMs(this.currentVideoTimeMs) / 1000
@@ -1650,17 +1749,14 @@ class OffscreenPipelineController {
                 this.setStatus('listening', bufSec > 0 ? `Buffered +${bufSec}s` : '');
               }
             }
-          } else if (
-            sessionToken !== this.activeSessionToken ||
-            Date.now() < this.geminiTextCooldownUntil
-          ) {
-            // Stopped, or waiting for a rate limit: this line is not at fault
+          } else if (Date.now() < this.geminiTextCooldownUntil) {
+            // A line waiting for a rate limit is not at fault.
             this.scheduler.unmarkInFlight(nextCue.index);
           } else {
             this.noteFailedCue(nextCue.index, 'empty translation');
           }
         } catch (err) {
-          if (renderedPack !== this.scheduler.getPack()) continue;
+          if (!isCurrent()) return;
           const msg = err instanceof Error ? err.message : String(err);
           const isWasmCrash =
             msg.includes('Aborted') ||
@@ -1685,10 +1781,12 @@ class OffscreenPipelineController {
         }
       }
     } finally {
-      this.isLookAheadBusy = false;
-      if (this.waitingForInitialBuffer && sessionToken === this.activeSessionToken) {
-        this.waitingForInitialBuffer = false;
-        this.controlVideo('play');
+      if (isCurrent()) {
+        this.isLookAheadBusy = false;
+        if (this.waitingForInitialBuffer) {
+          this.waitingForInitialBuffer = false;
+          this.controlVideo('play');
+        }
       }
     }
   }
@@ -1709,6 +1807,7 @@ class OffscreenPipelineController {
     targetLang: TargetLanguageCode,
     videoContext?: { title?: string; glossary?: string[] }
   ): Promise<string> {
+    const sessionToken = this.activeSessionToken;
     const mergedGlossary = mergeGlossaryTerms(
       this.settings.customGlossaryText,
       videoContext?.glossary
@@ -1734,6 +1833,7 @@ class OffscreenPipelineController {
           model
         );
       } catch (err) {
+        if (sessionToken !== this.activeSessionToken) throw err;
         const msg = err instanceof Error ? err.message : String(err);
         if (this.handleGeminiFailure('mt', msg)) return '';
         throw err;
@@ -1750,6 +1850,7 @@ class OffscreenPipelineController {
       );
     }
     await this.mtWorker.ensure();
+    if (sessionToken !== this.activeSessionToken) return '';
     return this.mtWorker.call<string>({
       type: 'TRANSLATE',
       text,
@@ -1767,6 +1868,8 @@ class OffscreenPipelineController {
     queueDepth = 0,
     maxRate = 1.35
   ): Promise<{ wavBuffer: ArrayBuffer | null; effectiveRate: number }> {
+    const sessionToken = this.activeSessionToken;
+    const cancelled = { wavBuffer: null, effectiveRate: baseRate };
     const isPersian = isPersianLanguage(targetLang);
     const persianDialect = targetLang === 'prs' ? 'prs' : 'fa';
     const textWithGlossary = applyGlossaryPronunciation(
@@ -1791,6 +1894,7 @@ class OffscreenPipelineController {
         );
         return { wavBuffer: wav, effectiveRate: 1.0 };
       } catch (err) {
+        if (sessionToken !== this.activeSessionToken) return cancelled;
         const msg = err instanceof Error ? err.message : String(err);
         if (this.handleGeminiFailure('tts', msg)) {
           // Daily limit hit -> fall through immediately to Local Piper Mana voice below!
@@ -1842,6 +1946,7 @@ class OffscreenPipelineController {
     }
 
     await this.mtWorker.ensure();
+    if (sessionToken !== this.activeSessionToken) return cancelled;
     // Auto-switch local Piper voice when autoGenderVoice is active OR when falling back from capped Gemini TTS
     const desiredLocalVoice = this.geminiTtsDailyBlocked
       ? isPersian
@@ -1859,6 +1964,7 @@ class OffscreenPipelineController {
         ttsModelId: desiredLocalVoice,
         targetLang,
       });
+      if (sessionToken !== this.activeSessionToken) return cancelled;
       this.activeLocalVoiceId = desiredLocalVoice;
       this.espeakVoice = info.espeakVoice || (isPersian ? 'fa' : 'en-us');
       this.useWebSpeech = Boolean(info.useWebSpeech);
@@ -1872,11 +1978,13 @@ class OffscreenPipelineController {
         text: textWithGlossary,
       });
       // Layer 2: Dialect-aware Iranian/Dari phonology, colloquialization & spoken numbers
+      if (sessionToken !== this.activeSessionToken) return cancelled;
       prepared = preparePersianForTts(withNeuralEzafe, persianDialect);
     }
 
     if (!prepared) return { wavBuffer: null, effectiveRate: baseRate };
     const phonemeIds = await this.phonemizeText(prepared);
+    if (sessionToken !== this.activeSessionToken) return cancelled;
     if (phonemeIds.length === 0) return { wavBuffer: null, effectiveRate: baseRate };
 
     const effectiveRate =
@@ -1897,6 +2005,7 @@ class OffscreenPipelineController {
       rate: effectiveRate,
     });
 
+    if (sessionToken !== this.activeSessionToken) return cancelled;
     if (wavBuffer.byteLength > 44) {
       const view = new DataView(wavBuffer);
       const wavSampleRate = view.getUint32(24, true) || 22050;
@@ -1940,7 +2049,9 @@ class OffscreenPipelineController {
       );
     }
     const mtMs = Math.round(performance.now() - mtStart + batchShareMs);
-    if (!translatedText || sessionToken !== this.activeSessionToken) return null;
+    if (!translatedText || sessionToken !== this.activeSessionToken || pack !== this.scheduler.getPack()) {
+      return null;
+    }
 
     let wavBuffer: ArrayBuffer | null = null;
     let effectiveRate = this.settings.dubRate;
@@ -1964,6 +2075,7 @@ class OffscreenPipelineController {
       ttsMs = Math.round(performance.now() - ttsStart);
     }
 
+    if (sessionToken !== this.activeSessionToken || pack !== this.scheduler.getPack()) return null;
     this.updateTelemetry({ lastMtMs: mtMs, lastTtsMs: ttsMs });
     this.recorder?.addLine({
       translationMs: mtMs,
@@ -2063,11 +2175,13 @@ class OffscreenPipelineController {
    */
   private async asrLoop(): Promise<void> {
     if (this.isAsrBusy) return;
+    const sessionToken = this.activeSessionToken;
     this.isAsrBusy = true;
 
     try {
       while (
         this.isRunning &&
+        sessionToken === this.activeSessionToken &&
         this.modelsReadyForRun &&
         this.pendingAudioSegments.length > 0
       ) {
@@ -2076,8 +2190,10 @@ class OffscreenPipelineController {
         await this.transcribeSegment(next.pcm16k, next.durationMs);
       }
     } finally {
-      this.isAsrBusy = false;
-      this.syncIdleState();
+      if (sessionToken === this.activeSessionToken) {
+        this.isAsrBusy = false;
+        this.syncIdleState();
+      }
     }
   }
 
@@ -2085,6 +2201,7 @@ class OffscreenPipelineController {
     pcm16k: Float32Array,
     sourceDurationMs: number
   ): Promise<void> {
+    const sessionToken = this.activeSessionToken;
     const startedAt = performance.now();
     if (!this.isSpeakingDub) {
       this.setStatus('processing');
@@ -2108,6 +2225,7 @@ class OffscreenPipelineController {
             model
           );
         } catch (asrErr) {
+          if (sessionToken !== this.activeSessionToken) return;
           const asrMsg = asrErr instanceof Error ? asrErr.message : String(asrErr);
           if (this.handleGeminiFailure('asr', asrMsg)) return;
           throw asrErr;
@@ -2133,7 +2251,7 @@ class OffscreenPipelineController {
       }
       const asrMs = Math.round(performance.now() - asrStart);
 
-      if (!heard || !this.isRunning) return;
+      if (!heard || !this.isRunning || sessionToken !== this.activeSessionToken) return;
       if (this.isDuplicateRecentPhrase(heard)) {
         this.log('info', 'pipeline', 'Skipped duplicate phrase', { asrMs });
         return;
@@ -2151,6 +2269,7 @@ class OffscreenPipelineController {
         asrMs,
       });
     } catch (err) {
+      if (sessionToken !== this.activeSessionToken) return;
       const msg = err instanceof Error ? err.message : String(err);
       this.lastError = msg;
       this.log('error', 'asr', msg);
@@ -2187,11 +2306,13 @@ class OffscreenPipelineController {
    */
   private async mtLoop(): Promise<void> {
     if (this.isMtBusy) return;
+    const sessionToken = this.activeSessionToken;
     this.isMtBusy = true;
 
     try {
       while (
         this.isRunning &&
+        sessionToken === this.activeSessionToken &&
         this.modelsReadyForRun &&
         this.pendingTranslations.length > 0
       ) {
@@ -2205,8 +2326,10 @@ class OffscreenPipelineController {
         );
       }
     } finally {
-      this.isMtBusy = false;
-      this.syncIdleState();
+      if (sessionToken === this.activeSessionToken) {
+        this.isMtBusy = false;
+        this.syncIdleState();
+      }
     }
   }
 
@@ -2337,6 +2460,7 @@ class OffscreenPipelineController {
     asrMs = 0,
     sourceDurationMs = 0
   ): Promise<{ translatedText: string; audioBytes: number; effectiveRate: number } | null> {
+    const sessionToken = this.activeSessionToken;
     if (!this.isSpeakingDub) {
       this.setStatus('processing');
     }
@@ -2344,6 +2468,7 @@ class OffscreenPipelineController {
     try {
       if (this.settings.mtProvider === 'local' || this.settings.ttsProvider === 'local') {
         await this.mtWorker.ensure();
+        if (sessionToken !== this.activeSessionToken) return null;
       }
       const effectiveSource: Exclude<LanguageCode, 'auto'> =
         this.settings.sourceLang === 'auto'
@@ -2361,7 +2486,7 @@ class OffscreenPipelineController {
       );
       const mtMs = Math.round(performance.now() - mtStart);
 
-      if (!translatedText) return null;
+      if (!translatedText || sessionToken !== this.activeSessionToken) return null;
 
       const displayText = isPersianLanguage(this.settings.targetLang)
         ? stripPersianDiacritics(translatedText)
@@ -2407,6 +2532,7 @@ class OffscreenPipelineController {
             this.pendingTranslations.length +
             (this.isSpeakingDub ? 1 : 0)
         );
+        if (sessionToken !== this.activeSessionToken) return null;
         effectiveRate = synth.effectiveRate;
 
         if (synth.wavBuffer && synth.wavBuffer.byteLength > 44) {
@@ -2450,6 +2576,7 @@ class OffscreenPipelineController {
         }
       }
 
+      if (sessionToken !== this.activeSessionToken) return null;
       this.updateTelemetry({ lastTtsMs: ttsMs });
       this.recorder?.addLine({
         hearingMs: asrMs,
@@ -2471,6 +2598,7 @@ class OffscreenPipelineController {
 
       return { translatedText, audioBytes, effectiveRate };
     } catch (err) {
+      if (sessionToken !== this.activeSessionToken) return null;
       const msg = err instanceof Error ? err.message : String(err);
       this.lastError = msg;
       this.log('error', 'pipeline', msg);
