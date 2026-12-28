@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AvaDub — Free Local Real-Time Video Dubbing & Persian Subtitles</title>
+    <meta
+      name="description"
+      content="Free, open-source, 100% browser-native Chrome & Brave extension for real-time video translation, Iranian Persian & Dari subtitles, and local AI voice dubbing."
+    />
+    <meta property="og:title" content="AvaDub (آواداب) — Local Real-Time Video Dubbing" />
+    <meta
+      property="og:description"
+      content="Watch any video in natural Iranian Persian — 100% free & local in your browser with WebGPU/WASM AI and optional BYOK Cloud APIs."
+    />
+    <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="nav">
+      <div class="container nav-inner">
+        <a class="brand" href="#top">
+          <img src="./assets/icon.svg" alt="AvaDub logo" />
+          <span>AvaDub · آواداب</span>
+        </a>
+        <nav class="nav-links" aria-label="Primary">
+          <a href="#features" data-i18n="navFeatures">Features</a>
+          <a href="#presets" data-i18n="navPresets">Presets</a>
+          <a href="#install" data-i18n="navInstall">Install</a>
+          <a href="#roadmap" data-i18n="navRoadmap">Roadmap</a>
+        </nav>
+        <div class="nav-actions">
+          <div class="lang-switch" role="group" aria-label="Language">
+            <button id="btn-lang-en" class="lang-btn active" type="button">EN</button>
+            <button id="btn-lang-fa" class="lang-btn" type="button">فارسی</button>
+          </div>
+          <a
+            class="btn btn-secondary btn-sm"
+            href="https://github.com/MehradMoradipour/AvaDub"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-i18n="navGithub"
+            >GitHub</a
+          >
+        </div>
+      </div>
+    </header>
+
+    <main id="top">
+      <section class="hero">
+        <div class="container">
+          <div class="hero-badge">
+            <span class="dot" aria-hidden="true"></span>
+            <span id="hero-badge-text">Open Source · Chrome & Brave · v0.3.0</span>
+          </div>
+          <h1 data-i18n="heroTitle">
+            Watch Any Video in Natural Iranian Persian — 100% Free & Local in Your Browser
+          </h1>
+          <p class="lead" data-i18n="heroLead"></p>
+          <div class="hero-ctas">
+            <a
+              id="btn-download-zip"
+              class="btn btn-primary"
+              href="https://github.com/MehradMoradipour/AvaDub/releases/latest"
+              target="_blank"
+              rel="noopener noreferrer"
+              >Download Latest ZIP (v0.3.0)</a
+            >
+            <a
+              class="btn btn-secondary"
+              href="https://github.com/MehradMoradipour/AvaDub"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-i18n="ctaGithub"
+              >Star on GitHub</a
+            >
+          </div>
+
+          <div class="pipeline-card">
+            <div class="pipeline-steps">
+              <div class="p-step">
+                <span class="p-num">1</span>
+                <h3 data-i18n="p1Title">1. Hear</h3>
+                <p data-i18n="p1Body"></p>
+              </div>
+              <div class="p-step">
+                <span class="p-num">2</span>
+                <h3 data-i18n="p2Title">2. Transcribe</h3>
+                <p data-i18n="p2Body"></p>
+              </div>
+              <div class="p-step">
+                <span class="p-num">3</span>
+                <h3 data-i18n="p3Title">3. Translate</h3>
+                <p data-i18n="p3Body"></p>
+              </div>
+              <div class="p-step">
+                <span class="p-num">4</span>
+                <h3 data-i18n="p4Title">4. Speak</h3>
+                <p data-i18n="p4Body"></p>
+              </div>
+            </div>
+            <div class="metrics-row">
+              <div class="metric">
+                <strong data-i18n="m1Val">100%</strong>
+                <span data-i18n="m1Lbl"></span>
+              </div>
+              <div class="metric">
+                <strong data-i18n="m2Val">16 → 3</strong>
+                <span data-i18n="m2Lbl"></span>
+              </div>
+              <div class="metric">
+                <strong data-i18n="m3Val">40+</strong>
+                <span data-i18n="m3Lbl"></span>
+              </div>
+              <div class="metric">
+                <strong data-i18n="m4Val">$0</strong>
+                <span data-i18n="m4Lbl"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="features" class="section">
+        <div class="container">
+          <div class="section-head">
+            <h2 data-i18n="featTitle"></h2>
+            <p data-i18n="featSub"></p>
+          </div>
+          <div class="grid-3">
+            <article class="card">
+              <div class="card-icon" aria-hidden="true">🗣️</div>
+              <h3 data-i18n="f1Title"></h3>
+              <p data-i18n="f1Body"></p>
+            </article>
+            <article class="card">
+              <div class="card-icon" aria-hidden="true">⚡</div>
+              <h3 data-i18n="f2Title"></h3>
+              <p data-i18n="f2Body"></p>
+            </article>
+            <article class="card">
+              <div class="card-icon" aria-hidden="true">🔌</div>
+              <h3 data-i18n="f3Title"></h3>
+              <p data-i18n="f3Body"></p>
+            </article>
+            <article class="card">
+              <div class="card-icon" aria-hidden="true">📖</div>
+              <h3 data-i18n="f4Title"></h3>
+              <p data-i18n="f4Body"></p>
+            </article>
+            <article class="card">
+              <div class="card-icon" aria-hidden="true">🎛️</div>
+              <h3 data-i18n="f5Title"></h3>
+              <p data-i18n="f5Body"></p>
+            </article>
+            <article class="card">
+              <div class="card-icon" aria-hidden="true">🛡️</div>
+              <h3 data-i18n="f6Title"></h3>
+              <p data-i18n="f6Body"></p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section id="presets" class="section">
+        <div class="container">
+          <div class="section-head">
+            <h2 data-i18n="presetsTitle"></h2>
+            <p data-i18n="presetsSub"></p>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th data-i18n="thPreset">Preset</th>
+                  <th data-i18n="thEngines">Engines</th>
+                  <th data-i18n="thBestFor">Best For</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong data-i18n="pr1Name"></strong></td>
+                  <td data-i18n="pr1Eng"></td>
+                  <td data-i18n="pr1Best"></td>
+                </tr>
+                <tr>
+                  <td><strong data-i18n="pr2Name"></strong></td>
+                  <td data-i18n="pr2Eng"></td>
+                  <td data-i18n="pr2Best"></td>
+                </tr>
+                <tr>
+                  <td><strong data-i18n="pr3Name"></strong></td>
+                  <td data-i18n="pr3Eng"></td>
+                  <td data-i18n="pr3Best"></td>
+                </tr>
+                <tr>
+                  <td><strong data-i18n="pr4Name"></strong></td>
+                  <td data-i18n="pr4Eng"></td>
+                  <td data-i18n="pr4Best"></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="install" class="section">
+        <div class="container">
+          <div class="section-head">
+            <h2 data-i18n="installTitle"></h2>
+            <p data-i18n="installSub"></p>
+          </div>
+          <div class="steps-3">
+            <article class="card">
+              <h3 data-i18n="s1Title"></h3>
+              <p data-i18n="s1Body"></p>
+            </article>
+            <article class="card">
+              <h3 data-i18n="s2Title"></h3>
+              <p data-i18n="s2Body"></p>
+            </article>
+            <article class="card">
+              <h3 data-i18n="s3Title"></h3>
+              <p data-i18n="s3Body"></p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section id="roadmap" class="section">
+        <div class="container">
+          <div class="section-head">
+            <h2 data-i18n="roadTitle"></h2>
+            <p data-i18n="roadSub"></p>
+          </div>
+          <div class="roadmap-list">
+            <article class="road-item current">
+              <div class="road-top">
+                <span class="road-ver">v0.3.0</span>
+                <span class="tag" data-i18n="r1Badge"></span>
+              </div>
+              <p data-i18n="r1Body"></p>
+            </article>
+            <article class="road-item">
+              <div class="road-top">
+                <span class="road-ver">v0.3.1</span>
+                <span class="tag tag-blue" data-i18n="r2Badge"></span>
+              </div>
+              <p data-i18n="r2Body"></p>
+            </article>
+            <article class="road-item">
+              <div class="road-top">
+                <span class="road-ver">v0.4.0</span>
+                <span class="tag tag-blue" data-i18n="r3Badge"></span>
+              </div>
+              <p data-i18n="r3Body"></p>
+            </article>
+            <article class="road-item">
+              <div class="road-top">
+                <span class="road-ver">v0.5.0</span>
+                <span class="tag tag-blue" data-i18n="r4Badge"></span>
+              </div>
+              <p data-i18n="r4Body"></p>
+            </article>
+            <article class="road-item">
+              <div class="road-top">
+                <span class="road-ver">v0.6.0</span>
+                <span class="tag tag-blue" data-i18n="r5Badge"></span>
+              </div>
+              <p data-i18n="r5Body"></p>
+            </article>
+            <article class="road-item">
+              <div class="road-top">
+                <span class="road-ver">v1.0.0</span>
+                <span class="tag tag-blue" data-i18n="r6Badge"></span>
+              </div>
+              <p data-i18n="r6Body"></p>
+            </article>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="container footer-inner">
+        <p data-i18n="footerLeft"></p>
+        <div class="footer-links">
+          <a
+            href="https://github.com/MehradMoradipour/AvaDub/blob/main/README.md"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-i18n="footerReadmeEn"
+          ></a>
+          <a
+            href="https://github.com/MehradMoradipour/AvaDub/blob/main/README.fa.md"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-i18n="footerReadmeFa"
+          ></a>
+          <a
+            href="https://github.com/MehradMoradipour/AvaDub/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-i18n="footerReleases"
+          ></a>
+          <a
+            href="https://github.com/MehradMoradipour/AvaDub/blob/main/THIRD_PARTY_LICENSES.md"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-i18n="footerLicenses"
+          ></a>
+        </div>
+      </div>
+    </footer>
+
+    <script src="./app.js" defer></script>
+  </body>
+</html>
