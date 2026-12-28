@@ -1,0 +1,256 @@
+:root {
+  --ink: #0f172a;
+  --muted: #526077;
+  --line: #d5dde8;
+  --field: #ffffff;
+  --page: #f4f7fb;
+  --accent: #0f766e;
+  --accent-soft: #dff5f1;
+  --stop: #c81e1e;
+  --problem-bg: #fdecec;
+  --problem-ink: #8f1616;
+  --ui-font: 'Vazirmatn', -apple-system, BlinkMacSystemFont, 'Segoe UI', Tahoma, sans-serif;
+  font-size: 14px;
+}
+
+:root.ui-size-compact {
+  font-size: 13px;
+}
+
+:root.ui-size-large {
+  font-size: 16px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  width: 368px;
+  padding: 14px 16px 12px;
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--ui-font);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+button,
+select,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button,
+select,
+input[type='range'],
+.modes label {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.logo {
+  color: var(--accent);
+}
+
+.top h1 {
+  flex: 1;
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.top-btn {
+  min-height: 34px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+}
+
+.top-btn:hover {
+  border-color: var(--accent);
+}
+
+main {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.languages {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.field span {
+  color: var(--muted);
+}
+
+.field select {
+  width: 100%;
+  height: 40px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+}
+
+.modes {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr 1.1fr;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+  overflow: hidden;
+}
+
+.modes label + label {
+  border-inline-start: 1px solid var(--line);
+}
+
+.modes input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.modes span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  padding: 0 4px;
+  text-align: center;
+  line-height: 1.2;
+}
+
+.modes input:checked + span {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.modes input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.toggle {
+  width: 100%;
+  min-height: 54px;
+  border: none;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.toggle:hover {
+  filter: brightness(1.08);
+}
+
+.toggle.running {
+  background: var(--stop);
+}
+
+.toggle:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* Two lines are always reserved, so the popup does not jump when the text changes */
+.status {
+  min-height: calc(2 * 1.5rem);
+  text-align: center;
+  text-wrap: balance;
+}
+
+.status progress {
+  width: 100%;
+  height: 6px;
+  margin-top: 6px;
+  accent-color: var(--accent);
+}
+
+.problem {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--problem-bg);
+  color: var(--problem-ink);
+  overflow-wrap: anywhere;
+}
+
+.problem p:first-child {
+  font-weight: 700;
+}
+
+#problem-detail {
+  max-height: 4.5rem;
+  overflow-y: auto;
+}
+
+.sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.slider {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  row-gap: 4px;
+}
+
+.slider output {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.slider input {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.update {
+  width: 100%;
+  min-height: 36px;
+  margin-top: 14px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+}

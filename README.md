@@ -55,7 +55,9 @@ Independently combine **Local** and **Cloud API** engines for Speech (ASR), Tran
 | **ElevenLabs Studio** | Smart MT (Gemini/OpenAI/Local) + ElevenLabs Voice | Studio-grade dubbing with custom Iranian voices |
 
 ### Performance, UX & Cross-OS Polish
-- **Full-Tab Settings Dashboard:** Click **⚙️** in the popup (or Chrome Extension Options) to open the 2-column Studio Settings tab alongside the compact responsive popup (`FA` RTL & `EN` LTR).
+- **Simple Toolbar Popup:** One screen with languages, output mode, a large Start/Stop button and two volume sliders (`FA` RTL & `EN` LTR).
+- **Full-Tab Settings Dashboard:** Click **Settings** in the popup (or Chrome Extension Options) to open models, presets, API keys and logs in their own tab.
+- **Local Session Report:** Each session records timings, model names and errors on your computer only. Save them as a JSON file in the `Logs` tab.
 - **Fast & Lightweight Architecture:** Dual isolated Web Workers (`asr-worker` + `mt-worker` with clean heap reset on LLM switch), cached `18.3 MB` Piper phonemizer WASM/data (`~7 ms` warm per sentence), **0 background timers on idle browser tabs**, **0 idle popup polling** (push-driven state), and **VAD bypass during SRT dubbing**.
 - **Cross-OS & Mobile Ready:** Tested automatically via GitHub Actions on **macOS, Windows, and Linux**, with mobile YouTube (`m.youtube.com`) and touch Pointer Events support.
 

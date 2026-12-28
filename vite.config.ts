@@ -84,8 +84,9 @@ function copyLocalWasmRuntimesPlugin(): Plugin {
         // Ignore if dist/assets does not exist
       }
 
-      // Flatten popup.html and offscreen.html to dist root to match manifest.json paths
+      // Flatten the HTML pages to dist root to match manifest.json paths
       for (const entry of [
+        { src: 'dist/src/popup/quick.html', dst: 'dist/quick.html' },
         { src: 'dist/src/popup/popup.html', dst: 'dist/popup.html' },
         { src: 'dist/src/offscreen/offscreen.html', dst: 'dist/offscreen.html' },
       ]) {
@@ -118,6 +119,7 @@ export default defineConfig({
     target: 'es2022',
     rollupOptions: {
       input: {
+        quick: path.resolve(__dirname, 'src/popup/quick.html'),
         popup: path.resolve(__dirname, 'src/popup/popup.html'),
         offscreen: path.resolve(__dirname, 'src/offscreen/offscreen.html'),
         'ai-worker': path.resolve(__dirname, 'src/offscreen/ai-worker.ts'),

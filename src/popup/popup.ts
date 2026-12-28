@@ -9,7 +9,9 @@ import { formatBytes } from '../shared/format';
 import { parseCustomGlossary } from '../shared/glossary';
 import { getDirection, getTranslations } from '../shared/i18n';
 import { buildGitHubIssueUrl, formatLogsAsReport } from '../shared/logger';
+import { getMissingModels } from '../shared/model-needs';
 import { isRtlLanguage } from '../shared/persian';
+import { SESSION_LOG_STORAGE_KEY, type SessionRecord } from '../shared/session-log';
 import { exportSubtitlesToSrt } from '../shared/subtitles-export';
 import {
   ASR_MODEL_OPTIONS,
@@ -50,6 +52,7 @@ import {
   type ReleaseUpdateInfo,
 } from '../shared/update-checker';
 import { getAppVersion } from '../shared/version';
+import { applyTypographySettings } from './typography';
 
 function byId<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -70,26 +73,6 @@ let updateDismissed = false;
 let updateInstallGuideVisible = false;
 let latestReleaseInfo: ReleaseUpdateInfo | null = null;
 let justUpdatedInfo: JustUpdatedInfo | null = null;
-
-const UI_FONT_STACKS: Record<UiFontFamily, string> = {
-  system:
-    "'Vazirmatn', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Tahoma, sans-serif",
-  vazirmatn: "'Vazirmatn', 'Vazir', Tahoma, system-ui, sans-serif",
-  tahoma: "Tahoma, 'Segoe UI', Arial, sans-serif",
-  inter: "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
-  mono: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
-};
-
-function applyTypographySettings(): void {
-  const family: UiFontFamily = settings.uiFontFamily || 'system';
-  const size: UiFontSize = settings.uiFontSize || 'normal';
-  document.documentElement.style.setProperty(
-    '--ui-font',
-    UI_FONT_STACKS[family] || UI_FONT_STACKS.system
-  );
-  document.documentElement.classList.toggle('ui-size-compact', size === 'compact');
-  document.documentElement.classList.toggle('ui-size-large', size === 'large');
-}
 
 function renderHardwareAndApiMonitor(): void {
   const t = getTranslations(settings.uiLanguage);
@@ -232,27 +215,6 @@ function isModelCached(modelId: string): { cached: boolean; bytes: number; built
     bytes: info?.bytes ?? 0,
     builtIn: false,
   };
-}
-
-function getMissingModelStats(): { missingCount: number; missingMB: number } {
-  const needTts = settings.outputMode !== 'subtitles' && settings.ttsProvider === 'local';
-  const needAsr = settings.asrProvider === 'local';
-  const needMt = settings.mtProvider === 'local';
-  const selectedIds = [
-    ...(needAsr ? [settings.asrModelId] : []),
-    ...(needMt ? [settings.mtModelId] : []),
-    ...(needTts ? [settings.ttsModelId] : []),
-  ];
-  let missingCount = 0;
-  let missingMB = 0;
-  for (const id of selectedIds) {
-    const info = isModelCached(id);
-    if (!info.cached && !info.builtIn) {
-      missingCount += 1;
-      missingMB += findModelOption(id)?.approxMB ?? 0;
-    }
-  }
-  return { missingCount, missingMB };
 }
 
 function formatMs(ms: number): string {
@@ -863,11 +825,13 @@ function renderI18n(): void {
   } else {
     gBadge.className = 'pill-badge subtle hidden';
   }
-  applyTypographySettings();
+  applyTypographySettings(settings);
   byId('btn-copy-logs').textContent = t.copyLogs;
   byId('btn-report-github').textContent = t.reportGitHub;
   byId('btn-error-report').textContent = t.reportGitHub;
   byId('btn-clear-logs').textContent = t.clearLogs;
+  byId('btn-save-sessions').textContent = t.quick.saveSessions;
+  byId('sessions-hint').textContent = t.quick.sessionsHint;
   byId('lbl-onb-title').textContent = t.onboardingTitle;
   byId('lbl-onb-body').textContent = t.onboardingBody;
   byId('btn-onb-download').textContent = t.onboardingCta;
@@ -911,7 +875,7 @@ function renderState(): void {
   const tel = state?.telemetry;
   const step: LiveStep = tel?.step ?? 'idle';
   const memState = tel?.modelsMemoryState ?? 'unloaded';
-  const { missingCount, missingMB } = getMissingModelStats();
+  const { missingCount, missingMB } = getMissingModels(settings, state?.storage);
 
   byId('status-headline').textContent = t.stepHeadlines[step];
   const detailEl = byId('status-detail');
@@ -1021,6 +985,12 @@ function renderState(): void {
       missingCount > 0 ? `${t.startWithDownload} (~${missingMB} MB)` : t.startDubbing;
     cta.classList.remove('running');
   }
+  // This page is its own tab, so there is no video here to start with
+  const cannotStartHere = isFullSettingsPage && !running;
+  cta.classList.toggle('hidden', cannotStartHere);
+  const startHint = byId('start-hint');
+  startHint.textContent = t.quick.startFromToolbar;
+  startHint.classList.toggle('hidden', !cannotStartHere);
 
   renderStageRow('asr', settings.asrModelId);
   renderStageRow('mt', settings.mtModelId);
@@ -1199,6 +1169,23 @@ async function handleToggleDubbing(): Promise<void> {
     showError(res?.error || 'Failed to start dubbing');
   }
   await syncState();
+}
+
+async function saveSessionReport(): Promise<void> {
+  const stored = await chrome.storage.local.get(SESSION_LOG_STORAGE_KEY);
+  const sessions = (stored[SESSION_LOG_STORAGE_KEY] as SessionRecord[] | undefined) ?? [];
+  if (sessions.length === 0) {
+    showNote('logs-note', getTranslations(settings.uiLanguage).quick.noSessions);
+    return;
+  }
+  const url = URL.createObjectURL(
+    new Blob([JSON.stringify(sessions, null, 2)], { type: 'application/json' })
+  );
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `avadub-sessions-${new Date().toISOString().slice(0, 10)}.json`;
+  link.click();
+  URL.revokeObjectURL(url);
 }
 
 function openGitHubBugReport(): void {
@@ -1711,6 +1698,7 @@ function bindEvents(): void {
       showNote('logs-note', getTranslations(settings.uiLanguage).logsCopied);
     });
   });
+  byId('btn-save-sessions').addEventListener('click', () => void saveSessionReport());
   byId('btn-report-github').addEventListener('click', () => openGitHubBugReport());
   byId('btn-error-report').addEventListener('click', () => openGitHubBugReport());
   byId('btn-clear-logs').addEventListener('click', () => {

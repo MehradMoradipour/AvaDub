@@ -36,6 +36,7 @@ async function main() {
     'manifest.json',
     'LICENSE',
     'THIRD_PARTY_LICENSES.md',
+    'quick.html',
     'popup.html',
     'offscreen.html',
     'ai-worker.js',
@@ -66,7 +67,7 @@ async function main() {
   }
 
   // Ensure no hardcoded external CDN script URLs snuck into extension HTML pages
-  for (const htmlFile of ['popup.html', 'offscreen.html']) {
+  for (const htmlFile of ['quick.html', 'popup.html', 'offscreen.html']) {
     const html = await fs.readFile(path.join(distDir, htmlFile), 'utf8');
     if (/https?:\/\/(cdn\.|cdnjs\.|unpkg\.)/i.test(html)) {
       throw new Error(`${htmlFile} references external CDN URLs (blocked by MV3 CSP)`);

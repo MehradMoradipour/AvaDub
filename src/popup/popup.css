@@ -824,6 +824,17 @@ html.ui-size-large .cta-btn {
   transition: transform 0.08s ease, opacity 0.15s ease;
 }
 
+.start-hint {
+  flex: 1;
+  min-width: 0;
+  align-self: center;
+}
+
+.sessions-hint {
+  margin-top: 6px;
+  color: var(--muted);
+}
+
 .cta-btn:hover {
   opacity: 0.94;
 }
