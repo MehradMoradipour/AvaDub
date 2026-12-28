@@ -147,6 +147,26 @@ class WorkerChannel {
     return Boolean(this.worker && this.ready);
   }
 
+  /**
+   * Terminates the worker completely so the browser OS immediately frees all
+   * fragmented WASM/WebGPU buffers (critical when switching 2B-4B LLMs or recovering from Aborted()).
+   */
+  reset(): void {
+    if (this.worker) {
+      try {
+        this.worker.terminate();
+      } catch {
+        // Ignore terminate errors
+      }
+      this.worker = null;
+    }
+    this.ready = false;
+    for (const p of this.pending.values()) {
+      p.reject(new Error(`${this.name} reset`));
+    }
+    this.pending.clear();
+  }
+
   call<T>(payload: WorkerPayload, transfer?: Transferable[]): Promise<T> {
     const id = this.nextReqId++;
     return new Promise<T>((resolve, reject) => {
@@ -561,11 +581,17 @@ class OffscreenPipelineController {
   }
 
   private loadedSignature: string | null = null;
+  private lastLoadedAsrId = '';
+  private lastLoadedMtId = '';
   private activePreloadPromise: Promise<void> | null = null;
 
-  private getModelSignature(settings: AvaDubSettings): string {
+  private getModelSignature(settings: AvaDubSettings, skipLocalAsr = false): string {
     return [
-      settings.asrProvider === 'local' ? settings.asrModelId : `api-asr:${settings.asrProvider}`,
+      skipLocalAsr
+        ? 'srt-no-asr'
+        : settings.asrProvider === 'local'
+          ? settings.asrModelId
+          : `api-asr:${settings.asrProvider}`,
       settings.mtProvider === 'local' ? settings.mtModelId : `api-mt:${settings.mtProvider}`,
       this.shouldDub()
         ? settings.ttsProvider === 'local'
@@ -581,7 +607,11 @@ class OffscreenPipelineController {
       await this.activePreloadPromise;
     }
     this.settings = { ...settings, tier };
-    const sig = this.getModelSignature(settings);
+    const skipLocalAsr =
+      this.isRunning &&
+      settings.translationSourceMode !== 'live-audio' &&
+      this.scheduler.isActive;
+    const sig = this.getModelSignature(settings, skipLocalAsr);
 
     // Instant return if these exact models are already warm in ai-worker RAM!
     if (this.modelsReadyForRun && this.loadedSignature === sig) {
@@ -589,7 +619,7 @@ class OffscreenPipelineController {
       return;
     }
 
-    this.activePreloadPromise = this.runPreloadTier(tier, settings, sig).finally(() => {
+    this.activePreloadPromise = this.runPreloadTier(tier, settings, sig, skipLocalAsr).finally(() => {
       this.activePreloadPromise = null;
     });
     return this.activePreloadPromise;
@@ -598,19 +628,44 @@ class OffscreenPipelineController {
   private async runPreloadTier(
     tier: HardwareTierId,
     settings: AvaDubSettings,
-    sig: string
+    sig: string,
+    skipLocalAsr = false
   ): Promise<void> {
     this.isDownloading = true;
     this.lastError = null;
 
     const hw = this.hardware ?? (await this.detectHardware());
-    const needLocalAsr = settings.asrProvider === 'local';
+    const needLocalAsr = !skipLocalAsr && settings.asrProvider === 'local';
     const needLocalMt = settings.mtProvider === 'local';
     const needLocalTts = this.shouldDub() && settings.ttsProvider === 'local';
 
-    if (needLocalAsr || needLocalMt || needLocalTts) {
-      await this.ensureWorkers();
+    // Free old worker heaps cleanly when switching models or when SRT mode doesn't need Whisper!
+    if (skipLocalAsr && this.asrWorker.isReady) {
+      this.asrWorker.reset();
+      this.lastLoadedAsrId = '';
+      this.log('info', 'models', 'Freed ASR worker RAM (YouTube SRT mode active)');
+    } else if (
+      needLocalAsr &&
+      this.lastLoadedAsrId &&
+      this.lastLoadedAsrId !== settings.asrModelId
+    ) {
+      this.asrWorker.reset();
+      this.lastLoadedAsrId = '';
     }
+
+    if (
+      needLocalMt &&
+      this.lastLoadedMtId &&
+      this.lastLoadedMtId !== settings.mtModelId
+    ) {
+      this.mtWorker.reset();
+      this.lastLoadedMtId = '';
+      this.activeLocalVoiceId = '';
+      this.log('info', 'models', 'Respawned fresh translator worker to free previous LLM memory');
+    }
+
+    if (needLocalAsr) await this.asrWorker.ensure();
+    if (needLocalMt || needLocalTts) await this.mtWorker.ensure();
 
     const localIdsToCheck = [
       ...(needLocalAsr ? [settings.asrModelId] : []),
@@ -643,10 +698,11 @@ class OffscreenPipelineController {
           hasWebGPU: hw.hasWebGPU,
           asrModelId: settings.asrModelId,
         });
+        this.lastLoadedAsrId = settings.asrModelId;
       } else {
         this.models.asr = {
           stage: 'asr',
-          modelId: `${settings.asrProvider}-api`,
+          modelId: skipLocalAsr ? 'youtube-srt' : `${settings.asrProvider}-api`,
           status: 'ready',
           progress: 100,
         };
@@ -667,6 +723,9 @@ class OffscreenPipelineController {
           needMt: needLocalMt,
           needTts: needLocalTts,
         });
+        if (needLocalMt) {
+          this.lastLoadedMtId = settings.mtModelId;
+        }
         if (needLocalTts) {
           this.activeLocalVoiceId = settings.ttsModelId;
           this.espeakVoice = info.espeakVoice || 'fa';
@@ -1329,6 +1388,23 @@ class OffscreenPipelineController {
         } catch (err) {
           this.scheduler.unmarkInFlight(nextCue.index);
           const msg = err instanceof Error ? err.message : String(err);
+          const isWasmCrash =
+            msg.includes('Aborted') ||
+            msg.includes('failed to allocate') ||
+            msg.includes('out of memory') ||
+            msg.includes('memory access out of bounds');
+          if (isWasmCrash) {
+            this.mtWorker.reset();
+            this.loadedSignature = null;
+            this.lastLoadedMtId = '';
+            this.activeLocalVoiceId = '';
+            this.modelsReadyForRun = false;
+            const friendly = `Memory limit hit while running ${this.settings.mtModelId} — worker reset. Try a lighter model (e.g. Gemma 2 2B or Qwen 3.5 2B) or reload.`;
+            this.lastError = friendly;
+            this.log('error', 'lookahead', friendly);
+            this.emitState({ lastError: friendly });
+            break;
+          }
           this.log('warn', 'lookahead', `Cue #${nextCue.index} render skipped: ${msg}`);
           break;
         }

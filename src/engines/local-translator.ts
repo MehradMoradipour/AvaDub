@@ -168,21 +168,15 @@ export class LocalTranslator implements TranslatorEngine {
       try {
         await this.ensureWebLlm(modelId, onProgress);
       } catch (err) {
-        // GPU/VRAM OOM safety net: 9B -> 2B -> NLLB-200 WASM so low-VRAM laptops never get stuck
-        if (isGpuMemoryOrDeviceError(err)) {
-          if (modelId !== WEBLLM_SAFE_FALLBACK_MODEL) {
-            try {
-              this.targetModelId = WEBLLM_SAFE_FALLBACK_MODEL;
-              await this.ensureWebLlm(WEBLLM_SAFE_FALLBACK_MODEL, onProgress);
-              return;
-            } catch {
-              // Fall through to NLLB-200 WASM
-            }
+        // GPU/VRAM OOM safety net: fall back to lightweight Gemma 2 2B WebLLM (never silently poison WASM heap with 475MB NLLB!)
+        if (isGpuMemoryOrDeviceError(err) && modelId !== WEBLLM_SAFE_FALLBACK_MODEL) {
+          try {
+            this.targetModelId = WEBLLM_SAFE_FALLBACK_MODEL;
+            await this.ensureWebLlm(WEBLLM_SAFE_FALLBACK_MODEL, onProgress);
+            return;
+          } catch {
+            // Surface original model error clearly instead of crashing WASM with NLLB OOM
           }
-          this.activeMode = 'nllb';
-          this.targetModelId = NLLB_DEFAULT_MODEL;
-          await this.ensureNllb(onProgress);
-          return;
         }
         throw err;
       }
@@ -380,7 +374,7 @@ export class LocalTranslator implements TranslatorEngine {
         const cleaned = cleanLlmTranslation(raw);
         return postProcess(cleaned);
       } catch (err) {
-        // Mid-video WebGPU OOM / device-lost recovery -> seamlessly switch to NLLB-200
+        // Cleanly release GPU buffers and surface the error so offscreen.ts can reset the worker cleanly
         if (isGpuMemoryOrDeviceError(err)) {
           try {
             await this.webllmEngine.unload();
@@ -388,12 +382,9 @@ export class LocalTranslator implements TranslatorEngine {
             // Ignore
           }
           this.webllmEngine = null;
-          this.activeMode = 'nllb';
-          this.targetModelId = NLLB_DEFAULT_MODEL;
           this.loadedKey = null;
-        } else {
-          throw err;
         }
+        throw err;
       }
     }
 
