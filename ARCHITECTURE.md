@@ -1,30 +1,37 @@
 # AvaDub Architecture
 
-AvaDub is a **Chrome/Brave Manifest V3** extension designed to keep audio I/O smooth by isolating all heavy local AI compute inside a dedicated Web Worker.
+AvaDub is a **Chrome/Brave Manifest V3** extension designed to keep audio I/O smooth by isolating all heavy local AI compute across **two dedicated Web Workers** (`asrWorker` and `mtWorker`) while supporting optional per-stage BYOK cloud APIs.
 
 ```mermaid
 flowchart LR
-  Popup["popup.html / popup.ts\n(FA/EN UI, Live, Models, Logs)"] <--> SW["service-worker.ts\n(Tab Capture & State Sync)"]
-  SW <--> Offscreen["offscreen.html / offscreen.ts\n(AudioContext, AudioWorklet, VAD,\nPlayback Queue, Piper Phonemizer)"]
-  Offscreen <--> Worker["ai-worker.ts (Web Worker)\n(Whisper ASR, Gemma/Qwen/NLLB MT,\nPiper ONNX Synthesis)"]
-  SW <--> Content["content.js (overlay.ts)\n(Shadow DOM RTL Subtitles,\nStatus Pill, Video Auto-Pause)"]
+  Popup["popup.html / popup.ts\n(Responsive FA/EN UI, Presets,\nLive Telemetry, Quota Meter, Logs)"] <--> SW["service-worker.ts\n(Tab Capture, State Sync,\nSettings Persistence)"]
+  SW <--> Offscreen["offscreen.html / offscreen.ts\n(AudioContext, Silero VAD v5, F0 Gender,\n45s Look-Ahead Scheduler, 429 Breaker,\nPlayback Queue, Piper Phonemizer)"]
+  Offscreen <--> AsrW["asrWorker (ai-worker.ts)\n(Whisper WebGPU/WASM)"]
+  Offscreen <--> MtW["mtWorker (ai-worker.ts)\n(WebLLM Gemma 2 / NLLB-200,\nEzafe ALBERT ONNX, Piper VITS)"]
+  Offscreen <--> Cloud["BYOK Cloud Adapters\n(Gemini 2.5 Batch/TTS,\nOpenAI, ElevenLabs)"]
+  SW <--> Content["content.js (overlay.ts)\n(Shadow DOM RTL Subtitles,\nOn-Video Controls, Video Sync)"]
+  YtBridge["yt-bridge.js (MAIN world)\n(Passive /api/timedtext Capture)"] --> Content
 ```
 
 ## Module Ownership Map
 
 | Directory / File | Responsibility |
 | :--- | :--- |
-| `src/popup/` | 3-tab UI (`Live`, `Models`, `Logs`), FA/EN RTL switching, model downloads/deletion, GitHub bug reporting |
-| `src/background/service-worker.ts` | MV3 lifecycle, `tabCapture` stream acquisition/recovery, storage persistence, message routing |
-| `src/offscreen/offscreen.ts` | Persistent `AudioContext`, `AudioWorklet` capture, VAD speech chunking, audio ducking, dub playback queue, video auto-pause sync |
-| `src/offscreen/ai-worker.ts` | Off-thread AI inference via `@huggingface/transformers` (WebGPU/WASM) and `onnxruntime-web/wasm` |
-| `src/engines/` | Pluggable local engine modules: `local-asr.ts`, `local-translator.ts`, `local-tts.ts`, `model-cache.ts` |
-| `src/audio/` | Pure audio processing: `vad-chunker.ts` (16 kHz resampler + pre-roll VAD), `playback-queue.ts` |
-| `src/content/` | Isolated Shadow DOM RTL/LTR floating subtitle overlay, live status pill, `<video>` auto-pause control, optional YouTube CC helper |
-| `src/shared/` | Shared types, scalable tiers/model catalogs (`tiers.ts`), Persian normalizer (`persian.ts`), FA/EN i18n (`i18n.ts`), provider interfaces (`providers.ts`), diagnostic ring logger (`logger.ts`) |
+| `src/popup/` | Responsive FA/EN 3-tab UI (`Live`, `Models`, `Logs`), smart setup presets, per-stage Local/Cloud pickers, live API usage meter, cache manager, GitHub bug reporter |
+| `src/background/service-worker.ts` | MV3 lifecycle, `tabCapture` stream acquisition/recovery, MAIN-world `yt-bridge.js` injection on open tabs, state & settings persistence |
+| `src/offscreen/offscreen.ts` | Persistent `AudioContext`, `AudioWorklet`, Silero VAD v5, 45s YouTube SRT look-ahead + 5× batch Gemini MT, 429 circuit breaker + local fallback, auto speaker gender voice switching, cinema audio ducking |
+| `src/offscreen/lookahead-scheduler.ts` | Pre-render buffer, playhead sync, rewind RAM cache, seek/pause/rate handling |
+| `src/offscreen/ai-worker.ts` | Isolated off-thread inference for Whisper, WebLLM Gemma 2, NLLB-200, Neural Ezafe ALBERT ONNX, and Piper VITS ONNX |
+| `src/engines/` | Pluggable engines: `local-asr.ts`, `local-translator.ts`, `local-tts.ts`, `local-ezafe.ts`, `gemini-engine.ts`, `cloud-providers.ts`, `model-cache.ts` |
+| `src/audio/` | Pure audio DSP: `silero-vad.ts`, `vad-chunker.ts` (16 kHz resampler + hysteresis + auto-fit rate), `voice-gender.ts` (autocorrelation F0 Male/Female detector), `playback-queue.ts` |
+| `src/content/` & `public/yt-bridge.js` | Isolated Shadow DOM RTL/LTR floating subtitle overlay, on-video mini bar, `<video>` sync, passive YouTube `/api/timedtext` `json3` bridge |
+| `src/shared/` | Shared types & 16 languages (`types.ts`), tiers & Gemini catalogs (`tiers.ts`), Iranian vs Dari G2P/colloquializer (`persian.ts`, `persian-g2p.ts`), dialect-locked prompts (`prompts.ts`), FA/EN i18n (`i18n.ts`), SRT/VTT exporter, transcript parser, diagnostic ring logger |
 | `scripts/` | MV3 bundle & CSP verifier (`verify-dist.mjs`), `.zip` packager (`zip-dist.mjs`), PNG icon generator |
 
 ## Local Storage Layout (Inside Browser Sandbox)
-- **ASR & Translation weights (ONNX):** Browser Cache API (`transformers-cache`)
-- **Piper Persian/English Voices (ONNX + JSON):** Browser OPFS (`avadub-piper/`)
-- **Runtime WASM Binaries (bundled in extension):** `dist/wasm/transformers/`, `dist/wasm/ort/`, `dist/wasm/piper_phonemize.*`
+- **Whisper & NLLB-200 weights (ONNX):** Browser Cache API (`transformers-cache`)
+- **WebLLM Gemma 2 sharded WebGPU weights:** Browser Cache API (`webllm/model`, `webllm/config`, `webllm/wasm`)
+- **Piper Voices (ONNX + JSON):** Browser OPFS (`avadub-piper/`)
+- **Silero VAD v5 & Persian Ezafe ALBERT ONNX:** Browser OPFS (`avadub-vad/`, `avadub-g2p/`)
+- **API Keys (BYOK):** `chrome.storage.local` (never transmitted except directly to the selected provider API)
+- **Bundled WASM Binaries (zero CDN):** `dist/wasm/transformers/`, `dist/wasm/ort/`, `dist/wasm/piper_phonemize.*`
