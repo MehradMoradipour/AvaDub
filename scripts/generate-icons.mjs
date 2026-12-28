@@ -2,7 +2,21 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
 
-// Minimal zero-dependency PNG generator for clean AvaDub extension icons.
+// Writes the PNG icons that the manifest needs, without any dependency.
+// The pages use public/icons/logo.svg: keep the shape and the colors the same in both.
+const TOP = [31, 202, 185];
+const BOTTOM = [10, 99, 230];
+
+// The sound bars, in whole pixels so that they stay sharp in every size.
+// 128 has a clear border because the extension store asks for one.
+const ICONS = [
+  { size: 16, border: 0, barWidth: 2, barRadius: 0.5, barHeights: [10, 6, 2], step: 3, left: 4 },
+  { size: 32, border: 0, barWidth: 4, barRadius: 2, barHeights: [20, 14, 8, 4], step: 6, left: 6 },
+  { size: 48, border: 0, barWidth: 6, barRadius: 3, barHeights: [28, 20, 14, 6], step: 8, left: 10 },
+  { size: 128, border: 16, barWidth: 12, barRadius: 6, barHeights: [54, 40, 26, 12], step: 15, left: 37 },
+];
+const SAMPLES = 8;
+
 function crc32(buf) {
   let c = 0xffffffff;
   for (let i = 0; i < buf.length; i++) {
@@ -23,49 +37,50 @@ function pngChunk(type, data) {
   return Buffer.concat([len, typeBuf, data, crcBuf]);
 }
 
-function makeIconPng(size) {
-  const raw = Buffer.alloc((size * 4 + 1) * size);
-  const cx = size / 2;
-  const cy = size / 2;
-  const radius = size * 0.44;
+function isInTile(x, y, size, border) {
+  const side = size - 2 * border;
+  const corner = side * 0.344;
+  const fromEdge = (v) => Math.min(v - border, border + side - v);
+  const dx = Math.max(0, corner - fromEdge(x)) / corner;
+  const dy = Math.max(0, corner - fromEdge(y)) / corner;
+  return dx ** 3.26 + dy ** 3.26 <= 1;
+}
+
+function isInBar(x, y, icon) {
+  const { barWidth, barRadius } = icon;
+  return icon.barHeights.some((height, i) => {
+    const middle = icon.left + i * icon.step + barWidth / 2;
+    const dx = Math.max(0, Math.abs(x - middle) - (barWidth / 2 - barRadius));
+    const dy = Math.max(0, Math.abs(y - icon.size / 2) - (height / 2 - barRadius));
+    return Math.hypot(dx, dy) <= barRadius;
+  });
+}
+
+// Share of the pixel (0 to 1) for which the test is true. This gives smooth edges.
+function getCoverage(px, py, test) {
+  let hits = 0;
+  for (let i = 0; i < SAMPLES; i++) {
+    for (let j = 0; j < SAMPLES; j++) {
+      if (test(px + (i + 0.5) / SAMPLES, py + (j + 0.5) / SAMPLES)) hits++;
+    }
+  }
+  return hits / SAMPLES ** 2;
+}
+
+function makeIconPng(icon) {
+  const { size, border } = icon;
+  const raw = Buffer.alloc((size * 4 + 1) * size); // each row starts with filter type 0 (None)
 
   for (let y = 0; y < size; y++) {
-    const rowStart = y * (size * 4 + 1);
-    raw[rowStart] = 0; // filter type None
+    const t = Math.min(1, Math.max(0, (y + 0.5 - border) / (size - 2 * border)));
     for (let x = 0; x < size; x++) {
-      const px = rowStart + 1 + x * 4;
-      const dx = x + 0.5 - cx;
-      const dy = y + 0.5 - cy;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-
-      if (dist <= radius) {
-        // Emerald-to-sky gradient circle with soundwave bars in the center
-        const t = (x + y) / (2 * size);
-        let r = Math.round(16 * (1 - t) + 14 * t);
-        let g = Math.round(185 * (1 - t) + 165 * t);
-        let b = Math.round(129 * (1 - t) + 233 * t);
-
-        const nx = dx / radius;
-        const ny = Math.abs(dy) / radius;
-        const inBar1 = Math.abs(nx + 0.36) < 0.09 && ny < 0.28;
-        const inBar2 = Math.abs(nx) < 0.1 && ny < 0.52;
-        const inBar3 = Math.abs(nx - 0.36) < 0.09 && ny < 0.34;
-        if (inBar1 || inBar2 || inBar3) {
-          r = 2;
-          g = 44;
-          b = 34;
-        }
-
-        raw[px] = r;
-        raw[px + 1] = g;
-        raw[px + 2] = b;
-        raw[px + 3] = 255;
-      } else {
-        raw[px] = 0;
-        raw[px + 1] = 0;
-        raw[px + 2] = 0;
-        raw[px + 3] = 0;
+      const px = y * (size * 4 + 1) + 1 + x * 4;
+      const white = getCoverage(x, y, (sx, sy) => isInBar(sx, sy, icon));
+      for (let c = 0; c < 3; c++) {
+        const background = TOP[c] * (1 - t) + BOTTOM[c] * t;
+        raw[px + c] = Math.round(background * (1 - white) + 255 * white);
       }
+      raw[px + 3] = Math.round(255 * getCoverage(x, y, (sx, sy) => isInTile(sx, sy, size, border)));
     }
   }
 
@@ -89,10 +104,10 @@ function makeIconPng(size) {
 async function main() {
   const iconsDir = path.resolve(process.cwd(), 'public/icons');
   await fs.mkdir(iconsDir, { recursive: true });
-  for (const size of [16, 48, 128]) {
-    await fs.writeFile(path.join(iconsDir, `icon-${size}.png`), makeIconPng(size));
+  for (const icon of ICONS) {
+    await fs.writeFile(path.join(iconsDir, `icon-${icon.size}.png`), makeIconPng(icon));
   }
-  console.log('Generated AvaDub PNG icons (16, 48, 128).');
+  console.log(`Generated AvaDub PNG icons (${ICONS.map((icon) => icon.size).join(', ')}).`);
 }
 
 main();
