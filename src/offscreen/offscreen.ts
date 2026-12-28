@@ -21,13 +21,12 @@ import {
   geminiTranslateText,
   parseGeminiRateLimit,
 } from '../engines/gemini-engine';
-import { DEFAULT_PIPER_VOICES, PIPER_VOICE_URLS } from '../engines/local-tts';
+import { resolveVoiceId } from '../engines/local-tts';
 import {
   clearAllCachedModels,
   deleteSingleCachedModel,
   inspectModelCache,
 } from '../engines/model-cache';
-import { checkChromeTranslatorSupport } from '../shared/chrome-translator';
 import { formatBytes } from '../shared/format';
 import {
   applyGlossaryPronunciation,
@@ -39,14 +38,28 @@ import { stripPersianDiacritics } from '../shared/persian-g2p';
 import { describeBrowser, SessionRecorder } from '../shared/session-log';
 import { getVoicePool, pickSubstitute } from '../shared/speaker-voices';
 import { STATUS_DETAIL } from '../shared/status-text';
-import { buildHardwareCapabilities } from '../shared/tiers';
+import {
+  FIREFOX_MODEL_ID,
+  setCustomModels,
+} from '../shared/tiers';
 import type { TimedSentenceCue, VideoContextPack } from '../shared/transcript';
+import {
+  addTranslation,
+  type ComparisonState,
+  NO_COMPARISON,
+  pickLinesToCompare,
+  type TranslationLog,
+} from '../shared/translation-log';
 import type {
   ApiUsageStats,
+  AutoPhase,
+  AutoResult,
+  AutoState,
   AvaDubSettings,
+  CustomModel,
+  DeviceMemory,
   ExtensionStateSnapshot,
   HardwareCapabilities,
-  HardwareTierId,
   LanguageCode,
   LiveTelemetry,
   ModelProgress,
@@ -65,6 +78,27 @@ import { getAppVersion } from '../shared/version';
 
 /** How long YouTube gets to deliver its captions before the listening model is loaded. */
 const CAPTION_WAIT_MS = 6000;
+/** Unused models leave the memory after this time. */
+const RELEASE_AFTER_MS = 5 * 60000;
+/** Average speed of a speaker, to turn the test lines into seconds. */
+const SPOKEN_WORDS_PER_SECOND = 2.5;
+/** Lines for the speed test of Auto. The first one only warms the models up. */
+const TEST_LINES = {
+  en: [
+    'Hello everyone, and welcome back to the channel.',
+    'Today I want to show you how a small team can build something great.',
+    'We started with a simple idea, and after three months it was ready.',
+    "If you have any questions, write them in the comments and I'll answer.",
+    'The most important part is that you never stop learning.',
+  ],
+  fa: [
+    'سلام به همه، به کانال ما خوش آمدید.',
+    'امروز می‌خواهم نشان بدهم که یک تیم کوچک چطور می‌تواند کار بزرگی بکند.',
+    'ما با یک ایده ساده شروع کردیم و بعد از سه ماه آماده شد.',
+    'اگر سؤالی دارید، در نظرها بنویسید تا جواب بدهم.',
+    'مهم‌ترین نکته این است که هیچ وقت یادگیری را متوقف نکنید.',
+  ],
+};
 /** Saves the running session now and then, so a crash does not lose its numbers. */
 const SESSION_CHECKPOINT_MS = 60000;
 
@@ -91,6 +125,8 @@ function guessScriptLang(text: string): Exclude<LanguageCode, 'auto'> {
   return 'en';
 }
 import type { WorkerRequest, WorkerResponse } from './ai-worker';
+import { chooseSetup, hasRoomForModel } from './auto-setup';
+import { measureGraphicsSpeed } from './graphics-speed';
 import {
   type DubClip,
   LookAheadScheduler,
@@ -140,6 +176,7 @@ class WorkerChannel {
   private worker: Worker | null = null;
   private ready = false;
   private nextReqId = 1;
+  private customModels: CustomModel[] = [];
   private pending = new Map<
     number,
     { resolve: (data: unknown) => void; reject: (err: Error) => void }
@@ -187,8 +224,14 @@ class WorkerChannel {
         wasmBaseUrl: chrome.runtime.getURL('wasm/'),
       });
       this.ready = true;
+      if (this.customModels.length > 0) this.setCustomModels(this.customModels);
       this.onLog('info', this.name, `${this.name} initialized (isolated heap)`);
     }
+  }
+
+  setCustomModels(models: CustomModel[]): void {
+    this.customModels = models;
+    if (this.isReady) void this.call({ type: 'SET_CUSTOM_MODELS', models });
   }
 
   get isReady(): boolean {
@@ -275,10 +318,14 @@ class OffscreenPipelineController {
   private recorder: SessionRecorder | null = null;
   private checkpointTimer: ReturnType<typeof setInterval> | null = null;
   private batchShareMs = 0;
-  private hasShaderF16 = false;
+  private memory: DeviceMemory | null = null;
+  private auto: AutoState | null = null;
+  private comparison: ComparisonState = NO_COMPARISON;
+  private translationLog: TranslationLog | null = null;
+  private releaseTimer: ReturnType<typeof setTimeout> | null = null;
   private logger = new RingLogger();
 
-  private settings: AvaDubSettings = { ...DEFAULT_SETTINGS };
+  private currentSettings: AvaDubSettings = { ...DEFAULT_SETTINGS };
   private hardware: HardwareCapabilities | null = null;
   private storage: StorageInventory | null = null;
   private isRunning = false;
@@ -362,6 +409,20 @@ class OffscreenPipelineController {
   private lineToken = 0;
   private waitingCues = new Set<number>();
   private lastPassThroughGain = -1;
+
+  private get settings(): AvaDubSettings {
+    return this.currentSettings;
+  }
+
+  private set settings(settings: AvaDubSettings) {
+    const { customModels } = settings;
+    const changed = JSON.stringify(customModels) !== JSON.stringify(this.settings.customModels);
+    this.currentSettings = settings;
+    if (!changed) return;
+    setCustomModels(customModels);
+    this.asrWorker.setCustomModels(customModels);
+    this.mtWorker.setCustomModels(customModels);
+  }
 
   constructor() {
     this.asrWorker = new WorkerChannel(
@@ -539,6 +600,8 @@ class OffscreenPipelineController {
       telemetry: { ...this.telemetry, ...this.readHeapMemory() },
       apiUsage: { ...this.apiUsage },
       audioLevel: this.audioLevel,
+      ...(this.auto && { auto: this.auto }),
+      comparison: this.comparison,
     };
   }
 
@@ -623,7 +686,7 @@ class OffscreenPipelineController {
       default:
         return settings.ttsProvider === 'local'
           ? settings.ttsModelId
-          : DEFAULT_PIPER_VOICES[settings.targetLang];
+          : resolveVoiceId('', settings.targetLang);
     }
   }
 
@@ -772,36 +835,25 @@ class OffscreenPipelineController {
   }
 
   async detectHardware(): Promise<HardwareCapabilities> {
-    let hasWebGPU = false;
+    let adapter: GPUAdapter | null = null;
     try {
-      const nav = navigator as Navigator & {
-        gpu?: { requestAdapter?: () => Promise<unknown | null> };
-        deviceMemory?: number;
-      };
-      if (nav.gpu && typeof nav.gpu.requestAdapter === 'function') {
-        const adapter = (await nav.gpu.requestAdapter()) as {
-          features?: { has(name: string): boolean };
-        } | null;
-        hasWebGPU = adapter !== null;
-        this.hasShaderF16 = Boolean(adapter?.features?.has('shader-f16'));
-      }
+      adapter = (await navigator.gpu?.requestAdapter()) ?? null;
     } catch {
-      hasWebGPU = false;
+      // No usable graphics card
     }
-
-    const navMem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
-    const supportsChromeTranslator = await checkChromeTranslatorSupport('en', 'fa');
-
-    this.hardware = buildHardwareCapabilities({
+    // Some browsers imitate a graphics card on the processor, which is far too slow for models
+    const hasWebGPU = adapter !== null && !adapter.info.isFallbackAdapter;
+    this.hardware = {
       hasWebGPU,
-      deviceMemoryGB: navMem,
-      hardwareConcurrency: navigator.hardwareConcurrency,
-      supportsChromeTranslator,
-    });
+      hasShaderF16: hasWebGPU && Boolean(adapter?.features.has('shader-f16')),
+      deviceMemoryGB: (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8,
+      hardwareConcurrency: navigator.hardwareConcurrency || 4,
+    };
 
     this.storage = await inspectModelCache();
     this.log('info', 'system', 'Hardware & cache scanned', {
       webgpu: hasWebGPU,
+      shaderF16: this.hardware.hasShaderF16,
       cores: this.hardware.hardwareConcurrency,
       cachedMB: Math.round(this.storage.totalCachedBytes / (1024 * 1024)),
     });
@@ -846,9 +898,11 @@ class OffscreenPipelineController {
   private lastLoadedAsrId = '';
   private lastLoadedMtId = '';
   private downloadToken = 0;
+  private cancelCount = 0;
   private activePreloadPromise: Promise<void> | null = null;
 
   async cancelDownload(): Promise<void> {
+    this.cancelCount += 1;
     this.downloadToken += 1;
     this.isDownloading = false;
     this.activePreloadPromise = null;
@@ -900,16 +954,18 @@ class OffscreenPipelineController {
     ].join('|');
   }
 
-  async preloadTier(tier: HardwareTierId, settings: AvaDubSettings): Promise<void> {
+  async preloadModels(settings: AvaDubSettings, withListening = true): Promise<void> {
     if (this.activePreloadPromise) {
       await this.activePreloadPromise;
     }
-    this.settings = { ...settings, tier };
+    this.cancelRelease();
+    this.settings = { ...settings };
     // Captions need no speech recognition, so don't load it while they are used or expected
     const skipLocalAsr =
-      this.isRunning &&
-      settings.translationSourceMode !== 'live-audio' &&
-      (this.scheduler.isActive || this.captionsPending);
+      !withListening ||
+      (this.isRunning &&
+        settings.translationSourceMode !== 'live-audio' &&
+        (this.scheduler.isActive || this.captionsPending));
     const sig = this.getModelSignature(settings, skipLocalAsr);
 
     // Instant return if these exact models are already warm in ai-worker RAM!
@@ -918,14 +974,14 @@ class OffscreenPipelineController {
       return;
     }
 
-    this.activePreloadPromise = this.runPreloadTier(tier, settings, sig, skipLocalAsr).finally(() => {
+    this.activePreloadPromise = this.runPreload(settings, sig, skipLocalAsr).finally(() => {
       this.activePreloadPromise = null;
+      this.scheduleRelease();
     });
     return this.activePreloadPromise;
   }
 
-  private async runPreloadTier(
-    tier: HardwareTierId,
+  private async runPreload(
     settings: AvaDubSettings,
     sig: string,
     skipLocalAsr = false
@@ -981,7 +1037,11 @@ class OffscreenPipelineController {
     this.setStatus(anyUncached ? 'downloading' : 'starting', '');
     const t0 = performance.now();
     this.log('info', 'models', 'Loading selected engines', {
-      asr: needLocalAsr ? settings.asrModelId : `${settings.asrProvider}-api`,
+      asr: needLocalAsr
+        ? settings.asrModelId
+        : skipLocalAsr
+          ? 'skipped'
+          : `${settings.asrProvider}-api`,
       mt: needLocalMt ? settings.mtModelId : `${settings.mtProvider}-api`,
       tts: !this.shouldDub()
         ? 'skipped'
@@ -994,7 +1054,6 @@ class OffscreenPipelineController {
       if (needLocalAsr) {
         await this.asrWorker.call({
           type: 'PRELOAD_ASR',
-          tier,
           hasWebGPU: hw.hasWebGPU,
           asrModelId: settings.asrModelId,
         });
@@ -1014,10 +1073,10 @@ class OffscreenPipelineController {
           neuralEzafeReady?: boolean;
         }>({
           type: 'PRELOAD_MT_TTS',
-          tier,
           hasWebGPU: hw.hasWebGPU,
           mtModelId: settings.mtModelId,
           ttsModelId: settings.ttsModelId,
+          sourceLang: settings.sourceLang,
           targetLang: settings.targetLang,
           needMt: needLocalMt,
           needTts: needLocalTts,
@@ -1096,9 +1155,12 @@ class OffscreenPipelineController {
     streamId: string,
     tabId: number,
     settings: AvaDubSettings,
-    captionsPossible = true
+    captionsPossible: boolean,
+    memory: DeviceMemory | null
   ): Promise<void> {
     await this.stopCapture();
+    // The dub goes first: a running Auto test or model comparison ends here
+    this.cancelCount += 1;
     const sessionToken = ++this.activeSessionToken;
 
     const apiKeyOrModelChanged =
@@ -1106,7 +1168,8 @@ class OffscreenPipelineController {
       this.settings.geminiModelId !== settings.geminiModelId ||
       this.settings.geminiTtsModelId !== settings.geminiTtsModelId;
 
-    this.settings = { ...settings };
+    this.memory = memory;
+    this.settings = this.limitToMemory(settings);
 
     if (apiKeyOrModelChanged) {
       this.geminiTextCooldownUntil = 0;
@@ -1242,7 +1305,7 @@ class OffscreenPipelineController {
     const captionDeadline = Date.now() + CAPTION_WAIT_MS;
 
     if (!modelsLoaded) {
-      await this.preloadTier(this.settings.tier, this.settings);
+      await this.preloadModels(this.settings);
       if (!isCurrent()) return;
       if (!this.modelsReadyForRun) {
         // The download was cancelled, so there is nothing to run
@@ -1265,7 +1328,7 @@ class OffscreenPipelineController {
       this.captionsPending = false;
       this.log('info', 'session', 'No captions on this video, listening to the audio instead');
       this.setStatus('processing', STATUS_DETAIL.noCaptions);
-      await this.preloadTier(this.settings.tier, this.settings);
+      await this.preloadModels(this.settings);
       if (!isCurrent()) return;
     }
     this.captionsPending = false;
@@ -1305,7 +1368,7 @@ class OffscreenPipelineController {
   /** Chooses captions or live audio again during a session, e.g. for the next video. */
   private prepareSourceInBackground(modelsLoaded = false): void {
     void this.prepareSource(this.activeSessionToken, modelsLoaded).catch(() => {
-      // preloadTier already reported the error
+      // preloadModels already reported the error
     });
   }
 
@@ -1314,7 +1377,7 @@ class OffscreenPipelineController {
     const hw = this.hardware;
     this.recorder = new SessionRecorder({
       appVersion: getAppVersion(),
-      preset: settings.tier,
+      preset: settings.autoMode ? 'auto' : 'manual',
       sourceLang: settings.sourceLang,
       targetLang: settings.targetLang,
       models: {
@@ -1331,7 +1394,7 @@ class OffscreenPipelineController {
         cores: navigator.hardwareConcurrency || 0,
         memoryGB: hw?.deviceMemoryGB ?? 0,
         webgpu: Boolean(hw?.hasWebGPU),
-        shaderF16: this.hasShaderF16,
+        shaderF16: Boolean(hw?.hasShaderF16),
       },
     });
     this.checkpointTimer = setInterval(
@@ -1358,7 +1421,8 @@ class OffscreenPipelineController {
     } satisfies RuntimeMessage);
   }
 
-  updateSettings(settings: AvaDubSettings): void {
+  updateSettings(chosen: AvaDubSettings): void {
+    const settings = this.limitToMemory(chosen);
     const modelsChanged =
       this.settings.asrModelId !== settings.asrModelId ||
       this.settings.mtModelId !== settings.mtModelId ||
@@ -1377,7 +1441,7 @@ class OffscreenPipelineController {
       this.settings.geminiModelId !== settings.geminiModelId ||
       this.settings.geminiTtsModelId !== settings.geminiTtsModelId;
 
-    this.settings = { ...settings };
+    this.settings = settings;
 
     if (apiKeyOrModelChanged) {
       this.geminiTextCooldownUntil = 0;
@@ -1418,14 +1482,14 @@ class OffscreenPipelineController {
     } else if (this.isRunning && modelsChanged) {
       this.modelsReadyForRun = false;
       const sessionToken = this.activeSessionToken;
-      void this.preloadTier(settings.tier, settings)
+      void this.preloadModels(this.settings)
         .then(() => {
           if (this.isRunning && sessionToken === this.activeSessionToken) {
             this.setStatus('listening');
           }
         })
         .catch(() => {
-          // preloadTier already reported the error
+          // preloadModels already reported the error
         });
     } else {
       // Prepares the next lines again with the new voices and speed
@@ -1441,6 +1505,7 @@ class OffscreenPipelineController {
       this.controlVideo('resume');
     }
     this.finishSessionRecord();
+    this.finishTranslationLog();
 
     this.isRunning = false;
     this.pendingAudioSegments = [];
@@ -1495,6 +1560,257 @@ class OffscreenPipelineController {
       this.updateTelemetry({ step: 'idle' });
     }
     this.emitState({ isRunning: false, activeTabId: null, audioLevel: 0 });
+    this.scheduleRelease();
+  }
+
+  /** Auto takes the small translator for this video when a large model has no room. */
+  private limitToMemory(settings: AvaDubSettings): AvaDubSettings {
+    const isLoaded = this.lastLoadedMtId === settings.mtModelId;
+    if (
+      !settings.autoMode ||
+      settings.mtProvider !== 'local' ||
+      hasRoomForModel(settings.mtModelId, this.memory, isLoaded)
+    ) {
+      return settings;
+    }
+    this.log('info', 'models', 'Little free memory, using the small translator', {
+      freeMB: this.memory?.freeMB,
+    });
+    return { ...settings, mtModelId: FIREFOX_MODEL_ID };
+  }
+
+  /** True while a dub, a download, the Auto test or a comparison needs the models. */
+  private get isBusy(): boolean {
+    return (
+      this.isRunning ||
+      this.isDownloading ||
+      this.comparison.phase === 'running' ||
+      ['checking', 'downloading', 'testing'].includes(this.auto?.phase ?? 'idle')
+    );
+  }
+
+  private cancelRelease(): void {
+    if (this.releaseTimer !== null) clearTimeout(this.releaseTimer);
+    this.releaseTimer = null;
+  }
+
+  /** Gives the memory back some minutes after the last use. The downloads stay. */
+  private scheduleRelease(): void {
+    this.cancelRelease();
+    this.releaseTimer = setTimeout(() => {
+      if (this.isBusy) return;
+      this.unloadModels();
+      this.log('info', 'models', 'Freed the memory of unused models');
+    }, RELEASE_AFTER_MS);
+  }
+
+  private unloadModels(): void {
+    this.asrWorker.reset();
+    this.mtWorker.reset();
+    this.modelsReadyForRun = false;
+    this.loadedSignature = null;
+    this.lastLoadedAsrId = '';
+    this.lastLoadedMtId = '';
+    this.forgetLoadedVoices();
+    for (const stage of ['asr', 'mt', 'tts'] as const) {
+      this.models[stage] = { stage, modelId: '', status: 'idle', progress: 0 };
+    }
+    this.updateTelemetry({ modelsMemoryState: 'unloaded', step: 'idle' });
+    this.emitState({ models: { ...this.models } });
+  }
+
+  /** Developer mode writes one log for each video. */
+  private beginTranslationLog(pack: VideoContextPack | null): void {
+    this.finishTranslationLog();
+    if (!this.settings.developerMode) return;
+    const { settings, hardware } = this;
+    const nameEngine = (provider: string, modelId: string) =>
+      provider === 'local' ? modelId : provider;
+    this.translationLog = {
+      kind: 'avadub-translation-log',
+      appVersion: getAppVersion(),
+      createdAt: new Date().toISOString(),
+      video: {
+        id: pack?.videoId ?? '',
+        title: pack?.title ?? '',
+        glossary: pack?.glossary ?? [],
+      },
+      sourceLang: settings.sourceLang,
+      targetLang: settings.targetLang,
+      models: {
+        asr: pack ? 'captions' : nameEngine(settings.asrProvider, settings.asrModelId),
+        mt: nameEngine(settings.mtProvider, settings.mtModelId),
+        tts: nameEngine(settings.ttsProvider, settings.ttsModelId),
+      },
+      device: {
+        cores: hardware?.hardwareConcurrency ?? 0,
+        memoryGB: hardware?.deviceMemoryGB ?? 0,
+        webgpu: Boolean(hardware?.hasWebGPU),
+      },
+      lines: [],
+    };
+  }
+
+  private logTranslation(atMs: number, source: string, text: string, ms: number): void {
+    if (!this.translationLog) return;
+    // The model in use can differ from the chosen one, for example after a graphics card error
+    const modelId =
+      this.settings.mtProvider === 'local' ? this.models.mt.modelId : this.settings.mtProvider;
+    addTranslation(this.translationLog, { atMs, source }, modelId, { text, ms });
+  }
+
+  private finishTranslationLog(): void {
+    if (this.translationLog?.lines.length) this.sendTranslationLog(this.translationLog);
+    this.translationLog = null;
+  }
+
+  private sendTranslationLog(log: TranslationLog): void {
+    void chrome.runtime.sendMessage({
+      type: 'OFFSCREEN_TRANSLATION_LOG',
+      log,
+    } satisfies RuntimeMessage);
+  }
+
+  private setComparison(patch: Partial<ComparisonState>): void {
+    this.comparison = { ...this.comparison, ...patch };
+    this.emitState({ comparison: this.comparison });
+  }
+
+  /** Runs the same lines through several translation models and adds the results to the log. */
+  async compareModels(
+    settings: AvaDubSettings,
+    log: TranslationLog,
+    modelIds: string[]
+  ): Promise<void> {
+    if (this.isBusy) return;
+    const lines = pickLinesToCompare(log);
+    const cancelCount = this.cancelCount;
+    const sourceLang = log.sourceLang === 'auto' ? 'en' : log.sourceLang;
+    this.setComparison({ phase: 'running', done: 0, total: lines.length * modelIds.length });
+    try {
+      for (const mtModelId of modelIds) {
+        this.setComparison({ modelId: mtModelId });
+        // Only the translation is compared, so no voice is loaded
+        await this.preloadModels(
+          { ...settings, mtProvider: 'local', mtModelId, outputMode: 'subtitles', enableDubbing: false },
+          false
+        );
+        for (const { atSec, source } of lines) {
+          if (cancelCount !== this.cancelCount) throw new Error('Cancelled');
+          const start = performance.now();
+          const text = await this.runTranslate(
+            source,
+            sourceLang as Exclude<LanguageCode, 'auto'>,
+            log.targetLang as TargetLanguageCode,
+            { title: log.video.title, glossary: log.video.glossary }
+          );
+          const ms = Math.round(performance.now() - start);
+          addTranslation(log, { atMs: atSec * 1000, source }, this.models.mt.modelId, { text, ms });
+          this.setComparison({ done: this.comparison.done + 1 });
+        }
+      }
+      this.sendTranslationLog(log);
+      this.setComparison({ phase: 'done' });
+    } catch (err) {
+      const isCancelled = cancelCount !== this.cancelCount;
+      if (!isCancelled) {
+        this.lastError = err instanceof Error ? err.message : String(err);
+        this.log('error', 'comparison', this.lastError);
+        this.emitState({ lastError: this.lastError });
+      }
+      this.setComparison({ phase: isCancelled ? 'idle' : 'error' });
+    } finally {
+      if (!this.isRunning) {
+        this.settings = settings;
+        this.unloadModels();
+      }
+    }
+  }
+
+  async checkModelLink(link: string): Promise<unknown> {
+    await this.asrWorker.ensure();
+    return this.asrWorker.call({ type: 'CHECK_MODEL_LINK', link });
+  }
+
+  private setAuto(phase: AutoPhase, result: AutoResult | null = null): void {
+    this.auto = { phase, result };
+    this.emitState({ auto: this.auto });
+  }
+
+  /** Finds the best setup for this computer. The background worker saves it. */
+  async runAuto(
+    settings: AvaDubSettings,
+    memory: DeviceMemory | null,
+    allowLargeDownload: boolean
+  ): Promise<void> {
+    if (this.isBusy) return;
+    const cancelCount = this.cancelCount;
+    const stopIfCancelled = () => {
+      if (cancelCount !== this.cancelCount) throw new Error('Cancelled');
+    };
+    try {
+      const choice = await chooseSetup(settings, memory, allowLargeDownload, {
+        setPhase: (phase) => this.setAuto(phase),
+        detectHardware: () => this.detectHardware(),
+        isDownloaded: (modelId) => Boolean(this.storage?.models[modelId]?.cached),
+        load: async (candidate) => {
+          stopIfCancelled();
+          await this.preloadModels(candidate, false);
+          stopIfCancelled();
+        },
+        measureWork: (candidate) => this.measureWork(candidate, stopIfCancelled),
+        measureGraphicsSpeed,
+      });
+      this.log('info', 'auto', 'Setup chosen', {
+        preset: choice.result.presetId,
+        workPerSpeechSecond: choice.result.workPerSpeechSecond,
+        upgrade: choice.result.upgrade?.presetId ?? 'none',
+      });
+      await chrome.runtime.sendMessage({
+        type: 'OFFSCREEN_AUTO_DONE',
+        settings: choice.settings,
+        result: choice.result,
+      } satisfies RuntimeMessage);
+      this.setAuto('done', choice.result);
+    } catch (err) {
+      if (cancelCount !== this.cancelCount) {
+        this.setAuto('idle');
+        return;
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      this.lastError = msg;
+      this.log('error', 'auto', msg);
+      this.emitState({ lastError: msg });
+      this.setAuto('error');
+    }
+  }
+
+  /** Seconds of work per second of speech, measured like a video with captions. */
+  private async measureWork(
+    settings: AvaDubSettings,
+    stopIfCancelled: () => void
+  ): Promise<number | null> {
+    const isPersian = isPersianLanguage(settings.targetLang);
+    const [warmUp, ...lines] = isPersian ? TEST_LINES.en : TEST_LINES.fa;
+    const process = async (line: string) => {
+      const text = await this.runTranslate(line, isPersian ? 'en' : 'fa', settings.targetLang);
+      if (settings.enableDubbing) {
+        await this.runSynthesizeWav(
+          text,
+          settings.targetLang,
+          settings.ttsModelId,
+          settings.dubRate
+        );
+      }
+      stopIfCancelled();
+    };
+    await process(warmUp);
+    const start = performance.now();
+    for (const line of lines) await process(line);
+    const workSeconds = (performance.now() - start) / 1000;
+    if (this.models.mt.modelId !== settings.mtModelId) return null;
+    const words = lines.join(' ').split(' ').length;
+    return Math.round((workSeconds / (words / SPOKEN_WORDS_PER_SECOND)) * 100) / 100;
   }
 
   async clearModelCache(): Promise<StorageInventory> {
@@ -1676,6 +1992,7 @@ class OffscreenPipelineController {
     }
 
     this.recorder?.addLate(this.scheduler.takeMissedCount());
+    this.beginTranslationLog(pack);
     this.scheduler.setPack(pack);
     this.scheduler.handleSeek(this.currentVideoTimeMs);
     this.batchTranslations.clear();
@@ -1692,7 +2009,7 @@ class OffscreenPipelineController {
     }
   }
 
-  handleVideoSync(sync: VideoSyncPayload): void {
+  handleVideoSync(sync: VideoSyncPayload, memory: DeviceMemory | null = null): void {
     if (!this.isRunning) return;
     const prevTime = this.currentVideoTimeMs;
     this.currentVideoTimeMs = sync.currentTimeMs;
@@ -1711,6 +2028,12 @@ class OffscreenPipelineController {
       this.pausedVideoForSync = false;
       this.noHoldBeforeMs = 0;
       this.log('info', 'video', 'Detected next video navigation — reset buffer');
+      this.memory = memory;
+      const limited = this.limitToMemory(this.settings);
+      if (limited !== this.settings) {
+        this.settings = limited;
+        this.modelsReadyForRun = false;
+      }
       if (this.settings.translationSourceMode !== 'live-audio') {
         this.captionsPending = true;
         this.prepareSourceInBackground(this.modelsReadyForRun);
@@ -2038,7 +2361,7 @@ class OffscreenPipelineController {
     this.lastLoadedMtId = '';
     this.forgetLoadedVoices();
     this.modelsReadyForRun = false;
-    const friendly = `Memory limit hit while running ${this.settings.mtModelId} — worker reset. Try a lighter model (e.g. Gemma 2 2B or Qwen 3.5 2B) or reload.`;
+    const friendly = `Memory limit hit while running ${this.settings.mtModelId} — worker reset. Choose the Light setup or reload.`;
     this.lastError = friendly;
     this.log('error', 'lookahead', `${friendly} (${reason})`);
     this.emitState({ lastError: friendly });
@@ -2189,7 +2512,7 @@ class OffscreenPipelineController {
     }
 
     // The daily limit of Gemini can also be reached with this line
-    const localVoice = PIPER_VOICE_URLS[voiceId] ? voiceId : DEFAULT_PIPER_VOICES[targetLang];
+    const localVoice = resolveVoiceId(voiceId, targetLang);
     await this.loadLocalVoice(localVoice, targetLang);
     const phonemeIds = await this.getPhonemes(
       textWithGlossary,
@@ -2284,6 +2607,7 @@ class OffscreenPipelineController {
       );
     }
     const mtMs = Math.round(performance.now() - mtStart + batchShareMs);
+    this.logTranslation(cue.startMs, cue.text, translatedText, mtMs);
     if (!translatedText || sessionToken !== this.activeSessionToken) return null;
 
     const clips: RenderedLookAheadCue['clips'] = new Map();
@@ -2332,7 +2656,6 @@ class OffscreenPipelineController {
           : this.settings.sourceLang,
       targetLang: this.settings.targetLang,
       latencyMs: 0, // Pre-rendered ahead of playhead -> 0ms live lag!
-      tier: this.settings.tier,
     };
 
     this.updateTelemetry({
@@ -2793,8 +3116,7 @@ class OffscreenPipelineController {
         sourceLang: effectiveSource,
         targetLang: this.settings.targetLang,
         latencyMs,
-        tier: this.settings.tier,
-      };
+        };
 
       if (this.activeTabId !== null && this.shouldShowSubtitles()) {
         void chrome.runtime.sendMessage({
@@ -2996,10 +3318,10 @@ class OffscreenPipelineController {
       await this.mtWorker.ensure();
       const info = await this.mtWorker.call<{ espeakVoice: string }>({
         type: 'PRELOAD_MT_TTS',
-        tier: settings.tier,
         hasWebGPU: hw.hasWebGPU,
         mtModelId: settings.mtModelId,
         ttsModelId: settings.ttsModelId,
+        sourceLang: effectiveSource,
         targetLang: settings.targetLang,
         needMt: needLocalMt,
         needTts: needLocalTts,
@@ -3113,9 +3435,28 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
         .catch((err) => sendResponse({ ok: false, error: String(err) }));
       return true;
     }
-    case 'OFFSCREEN_PRELOAD_TIER': {
+    case 'OFFSCREEN_PRELOAD_MODELS': {
       sendResponse({ ok: true, started: true });
-      void controller.preloadTier(message.tier, message.settings).catch(() => {});
+      void controller.preloadModels(message.settings).catch(() => {});
+      return false;
+    }
+    case 'OFFSCREEN_CHECK_MODEL_LINK': {
+      void controller
+        .checkModelLink(message.link)
+        .then(sendResponse)
+        .catch((err) =>
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) })
+        );
+      return true;
+    }
+    case 'OFFSCREEN_COMPARE_MODELS': {
+      sendResponse({ ok: true, started: true });
+      void controller.compareModels(message.settings, message.log, message.modelIds);
+      return false;
+    }
+    case 'OFFSCREEN_RUN_AUTO': {
+      sendResponse({ ok: true, started: true });
+      void controller.runAuto(message.settings, message.memory, message.allowLargeDownload);
       return false;
     }
     case 'OFFSCREEN_START_CAPTURE': {
@@ -3124,7 +3465,8 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
           message.streamId,
           message.tabId,
           message.settings,
-          message.captionsPossible
+          message.captionsPossible,
+          message.memory
         )
         .then(() => sendResponse({ ok: true }))
         .catch((err) =>
@@ -3200,7 +3542,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
       return false;
     }
     case 'OFFSCREEN_VIDEO_SYNC': {
-      controller.handleVideoSync(message.sync);
+      controller.handleVideoSync(message.sync, message.memory);
       return false;
     }
     case 'OFFSCREEN_YT_CAPTION': {

@@ -11,6 +11,7 @@ import {
   isPersianLanguage,
   type TargetLanguageCode,
 } from '../shared/types';
+import { DEFAULT_ENGLISH_VOICE, DEFAULT_PERSIAN_VOICE, findCustomModel } from '../shared/tiers';
 import { PIPER_OPFS_DIR } from './model-cache';
 
 const HF_RHASSPY_PIPER_BASE =
@@ -38,11 +39,15 @@ export const PIPER_VOICE_URLS: Record<string, string> = {
   'en_US-john-medium': `${HF_RHASSPY_PIPER_BASE}/en/en_US/john/medium/en_US-john-medium.onnx`,
 };
 
-export const DEFAULT_PIPER_VOICES: Record<TargetLanguageCode, string> = {
-  fa: 'fa_IR-mana-medium',
-  prs: 'fa_IR-mana-medium',
-  en: 'en_US-hfc_female-medium',
-};
+function getVoiceUrl(voiceId: string): string | undefined {
+  return PIPER_VOICE_URLS[voiceId] ?? findCustomModel(voiceId)?.url;
+}
+
+/** The voice itself, or the standard one of the language when the app does not know it. */
+export function resolveVoiceId(voiceId: string, targetLang: TargetLanguageCode): string {
+  if (getVoiceUrl(voiceId)) return voiceId;
+  return isPersianLanguage(targetLang) ? DEFAULT_PERSIAN_VOICE : DEFAULT_ENGLISH_VOICE;
+}
 
 export interface PiperVoiceConfig {
   audio: { sample_rate: number };
@@ -127,10 +132,6 @@ interface LoadedVoice {
   config: PiperVoiceConfig;
 }
 
-function resolveVoiceId(modelId: string, targetLang: TargetLanguageCode): string {
-  return PIPER_VOICE_URLS[modelId] ? modelId : DEFAULT_PIPER_VOICES[targetLang];
-}
-
 export class LocalTTS implements TTSEngine {
   readonly id = 'local-piper-or-webspeech';
   readonly isLocal = true;
@@ -194,7 +195,7 @@ export class LocalTTS implements TTSEngine {
       return;
     }
 
-    const modelUrl = PIPER_VOICE_URLS[resolvedVoice];
+    const modelUrl = getVoiceUrl(resolvedVoice) as string;
     const modelFile = `${resolvedVoice}.onnx`;
     const configFile = `${resolvedVoice}.onnx.json`;
 

@@ -1,11 +1,12 @@
 import * as ort from 'onnxruntime-web/wasm';
 import { computeSpeakerFeatures, MEL_BINS } from '../audio/speaker-features';
+import { SPEAKER_MODEL_OPTION } from '../shared/tiers';
 import { SPEAKER_OPFS_DIR } from './model-cache';
 
 /** CAM++ of the 3D-Speaker project, 30 MB, trained to tell voices apart in any language. */
 const MODEL_URL =
   'https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/main/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx';
-const MODEL_FILE = 'campplus-voxceleb-16k.onnx';
+const MODEL_FILE = `${SPEAKER_MODEL_OPTION.id}.onnx`;
 
 async function loadModel(): Promise<ArrayBuffer> {
   const root = await navigator.storage.getDirectory();

@@ -136,7 +136,6 @@ describe('Persian text normalization & ASR transcript cleaning', () => {
         sourceLang: 'en',
         targetLang: 'fa',
         latencyMs: 900,
-        tier: 'balanced' as const,
       },
       {
         id: '1',
@@ -146,7 +145,6 @@ describe('Persian text normalization & ASR transcript cleaning', () => {
         sourceLang: 'en',
         targetLang: 'fa',
         latencyMs: 800,
-        tier: 'balanced' as const,
       },
     ];
     const srt = exportSubtitlesToSrt(sample, true);

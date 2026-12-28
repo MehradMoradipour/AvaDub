@@ -13,7 +13,7 @@ self.onmessage = async (event: MessageEvent<SpeakerWorkerRequest>) => {
   try {
     let data: unknown = true;
     if (req.type === 'INIT_ENV') await model.init(req.wasmBaseUrl);
-    else data = await model.makeVoicePrint(req.pcm16k);
+    else if (req.type === 'MAKE_VOICE_PRINT') data = await model.makeVoicePrint(req.pcm16k);
     reply({ id: req.id, type: 'RESULT', ok: true, data });
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);

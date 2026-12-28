@@ -1,8 +1,17 @@
-import { getPresetModelsForTier, getTierSpec } from './tiers';
+import {
+  FIREFOX_MODEL_ID,
+  getVoiceForLanguage,
+  GEMMA_MODEL_ID,
+  GEMMA_OLDER_GPU_MODEL_ID,
+  LISTENING_MODEL_ID,
+} from './tiers';
 import type {
+  AsrProvider,
   AvaDubSettings,
   HardwareCapabilities,
-  HardwareTierId,
+  MtProvider,
+  OutputMode,
+  TtsProvider,
   UiLanguage,
 } from './types';
 
@@ -21,72 +30,114 @@ export interface ModelPreset {
   ): Partial<AvaDubSettings>;
 }
 
-function usesProviders(settings: AvaDubSettings, asr: string, mt: string, tts: string): boolean {
+function usesProviders(
+  settings: AvaDubSettings,
+  asr: AsrProvider,
+  mt: MtProvider,
+  tts: TtsProvider
+): boolean {
   return (
     settings.asrProvider === asr && settings.mtProvider === mt && settings.ttsProvider === tts
   );
 }
 
-function localPreset(
-  tier: HardwareTierId,
-  name: ModelPreset['name'],
-  detail: ModelPreset['detail']
-): ModelPreset {
-  const spec = getTierSpec(tier);
+/** Which of the graphics card models fits. Null without a usable graphics card. */
+export function getGraphicsCardModel(hardware: HardwareCapabilities | null): string | null {
+  if (!hardware?.hasWebGPU) return null;
+  return hardware.hasShaderF16 ? GEMMA_MODEL_ID : GEMMA_OLDER_GPU_MODEL_ID;
+}
+
+function setOutput(outputMode: OutputMode): Partial<AvaDubSettings> {
   return {
-    id: tier,
-    name,
-    detail,
-    isRecommended: (hardware) => hardware?.recommendedTier === tier,
-    isActive: (settings) =>
-      usesProviders(settings, 'local', 'local', 'local') &&
-      settings.tier === tier &&
-      settings.asrModelId === spec.asr.modelId &&
-      settings.mtModelId === spec.mt.modelId,
-    apply: (settings) => ({
-      engineMode: 'local',
-      tier,
-      asrProvider: 'local',
-      mtProvider: 'local',
-      ttsProvider: 'local',
-      ...getPresetModelsForTier(tier, settings.targetLang),
-    }),
+    outputMode,
+    enableDubbing: outputMode !== 'subtitles',
+    enableSubtitles: outputMode !== 'dub-only',
+  };
+}
+
+function useLocalModels(settings: AvaDubSettings, mtModelId: string): Partial<AvaDubSettings> {
+  return {
+    engineMode: 'local',
+    autoMode: false,
+    asrProvider: 'local',
+    mtProvider: 'local',
+    ttsProvider: 'local',
+    asrModelId: LISTENING_MODEL_ID,
+    mtModelId,
+    ttsModelId: getVoiceForLanguage(settings.ttsModelId, settings.targetLang),
+    ...setOutput(settings.outputMode === 'subtitles' ? 'dub-and-subtitles' : settings.outputMode),
+  };
+}
+
+function usesLocalModels(settings: AvaDubSettings, mtModelIds: string[]): boolean {
+  return (
+    !settings.autoMode &&
+    usesProviders(settings, 'local', 'local', 'local') &&
+    settings.asrModelId === LISTENING_MODEL_ID &&
+    mtModelIds.includes(settings.mtModelId)
+  );
+}
+
+function useOnlineServices(settings: AvaDubSettings): Partial<AvaDubSettings> {
+  return {
+    ...useLocalModels(settings, FIREFOX_MODEL_ID),
+    engineMode: 'byok',
+    translationSourceMode: 'srt-lookahead',
   };
 }
 
 export const PRESETS: ModelPreset[] = [
-  localPreset(
-    'ultra-light',
-    { en: 'Light', fa: 'سبک' },
-    {
-      en: 'The smallest models, for older laptops.',
-      fa: 'کوچک‌ترین مدل‌ها، برای لپ‌تاپ‌های قدیمی‌تر.',
-    }
-  ),
-  localPreset(
-    'balanced',
-    { en: 'Balanced', fa: 'متعادل' },
-    {
-      en: 'Understands speech better and needs no graphics card.',
-      fa: 'گفتار را بهتر می‌فهمد و کارت گرافیک لازم ندارد.',
-    }
-  ),
-  localPreset(
-    'high-quality',
-    { en: 'Fluent', fa: 'روان' },
-    {
-      en: 'More natural translation. Needs a graphics card.',
-      fa: 'ترجمه طبیعی‌تر. کارت گرافیک لازم دارد.',
-    }
-  ),
-  localPreset(
-    'max-quality',
-    { en: 'Studio', fa: 'حرفه‌ای' },
-    {
-      en: 'The most accurate speech recognition. Needs a strong graphics card.',
-      fa: 'دقیق‌ترین تشخیص گفتار. کارت گرافیک قوی لازم دارد.',
-    }
-  ),
+  {
+    id: 'auto',
+    name: { en: 'Auto', fa: 'خودکار' },
+    detail: {
+      en: 'Tests this computer and takes the best models that keep up with the video.',
+      fa: 'این رایانه را امتحان می‌کند و بهترین مدل‌هایی را برمی‌دارد که به ویدیو می‌رسند.',
+    },
+    isRecommended: () => true,
+    isActive: (settings) =>
+      settings.autoMode && usesProviders(settings, 'local', 'local', 'local'),
+    // The models that work everywhere, until the test has found better ones
+    apply: (settings) => ({ ...useLocalModels(settings, FIREFOX_MODEL_ID), autoMode: true }),
+  },
+  {
+    id: 'light',
+    name: { en: 'Light', fa: 'سبک' },
+    detail: {
+      en: 'Small models for any laptop. No graphics card needed.',
+      fa: 'مدل‌های کوچک برای هر لپ‌تاپ. کارت گرافیک لازم ندارد.',
+    },
+    isActive: (settings) =>
+      usesLocalModels(settings, [FIREFOX_MODEL_ID]) && settings.outputMode !== 'subtitles',
+    apply: (settings) => useLocalModels(settings, FIREFOX_MODEL_ID),
+  },
+  {
+    id: 'better-translation',
+    name: { en: 'Better Translation', fa: 'ترجمه بهتر' },
+    detail: {
+      en: 'Gemma 4 writes more natural spoken Persian. Needs a good graphics card and a 2.8 GB download.',
+      fa: 'Gemma 4 فارسی گفتاری طبیعی‌تری می‌نویسد. کارت گرافیک خوب و ۲٫۸ گیگابایت دانلود لازم دارد.',
+    },
+    isActive: (settings) =>
+      usesLocalModels(settings, [GEMMA_MODEL_ID, GEMMA_OLDER_GPU_MODEL_ID]) &&
+      settings.outputMode !== 'subtitles',
+    apply: (settings, hardware) =>
+      useLocalModels(settings, getGraphicsCardModel(hardware) ?? GEMMA_MODEL_ID),
+  },
+  {
+    id: 'subtitles-only',
+    name: { en: 'Subtitles Only', fa: 'فقط زیرنویس' },
+    detail: {
+      en: 'Translates without a voice. For very old laptops.',
+      fa: 'بدون صدا ترجمه می‌کند. برای لپ‌تاپ‌های خیلی قدیمی.',
+    },
+    isActive: (settings) =>
+      usesLocalModels(settings, [FIREFOX_MODEL_ID]) && settings.outputMode === 'subtitles',
+    apply: (settings) => ({
+      ...useLocalModels(settings, FIREFOX_MODEL_ID),
+      ...setOutput('subtitles'),
+    }),
+  },
   {
     id: 'gemini-translation',
     name: { en: 'Gemini Translation', fa: 'ترجمه با Gemini' },
@@ -96,19 +147,7 @@ export const PRESETS: ModelPreset[] = [
     },
     needsKey: true,
     isActive: (settings) => usesProviders(settings, 'local', 'gemini', 'local'),
-    apply: (settings) => {
-      const local = getPresetModelsForTier('balanced', settings.targetLang);
-      return {
-        engineMode: 'byok',
-        translationSourceMode: 'srt-lookahead',
-        asrProvider: 'local',
-        asrModelId: local.asrModelId,
-        mtProvider: 'gemini',
-        geminiModelId: 'gemini-2.5-flash-lite',
-        ttsProvider: 'local',
-        ttsModelId: local.ttsModelId,
-      };
-    },
+    apply: (settings) => ({ ...useOnlineServices(settings), mtProvider: 'gemini' }),
   },
   {
     id: 'gemini-full',
@@ -119,12 +158,10 @@ export const PRESETS: ModelPreset[] = [
     },
     needsKey: true,
     isActive: (settings) => usesProviders(settings, 'gemini', 'gemini', 'gemini'),
-    apply: () => ({
-      engineMode: 'byok',
-      translationSourceMode: 'srt-lookahead',
+    apply: (settings) => ({
+      ...useOnlineServices(settings),
       asrProvider: 'gemini',
       mtProvider: 'gemini',
-      geminiModelId: 'gemini-2.5-flash-lite',
       ttsProvider: 'gemini',
     }),
   },
@@ -137,24 +174,21 @@ export const PRESETS: ModelPreset[] = [
     },
     needsKey: true,
     isActive: (settings) => settings.ttsProvider === 'elevenlabs',
-    apply: (settings, hardware) => {
-      const tier: HardwareTierId = hardware?.hasWebGPU ? 'high-quality' : 'balanced';
-      const local = getPresetModelsForTier(tier, settings.targetLang);
-      return {
-        engineMode: 'byok',
-        translationSourceMode: 'srt-lookahead',
-        asrProvider: 'local',
-        asrModelId: local.asrModelId,
-        // Translates online only with a key that is already there
-        mtProvider: settings.geminiApiKey.trim()
-          ? 'gemini'
-          : settings.openaiApiKey.trim()
-            ? 'openai'
-            : 'local',
-        mtModelId: local.mtModelId,
-        geminiModelId: 'gemini-2.5-flash-lite',
-        ttsProvider: 'elevenlabs',
-      };
-    },
+    apply: (settings) => ({
+      ...useOnlineServices(settings),
+      // Translates online only with a key that is already there
+      mtProvider: settings.geminiApiKey.trim()
+        ? 'gemini'
+        : settings.openaiApiKey.trim()
+          ? 'openai'
+          : 'local',
+      ttsProvider: 'elevenlabs',
+    }),
   },
 ];
+
+export function findPreset(id: string): ModelPreset {
+  const preset = PRESETS.find((candidate) => candidate.id === id);
+  if (!preset) throw new Error(`Unknown preset: ${id}`);
+  return preset;
+}

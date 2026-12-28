@@ -1,15 +1,30 @@
+import { DOWNLOADED_PAIRS, getFirefoxModelId } from './firefox-models';
 import {
   isPersianLanguage,
-  type HardwareCapabilities,
-  type HardwareTierId,
+  type CustomModel,
   type LanguageCode,
+  type PipelineStage,
   type TargetLanguageCode,
 } from './types';
 
+/** English to Persian on the processor. It is part of the extension, so it always works. */
+export const FIREFOX_MODEL_ID = getFirefoxModelId('en-fa');
+export const NLLB_MODEL_ID = 'Xenova/nllb-200-distilled-600M';
+/** Writes the most natural spoken Persian. The second one is for graphics cards without 16-bit numbers. */
+export const GEMMA_MODEL_ID = 'gemma-4-E2B-it-q4f16_1-MLC';
+export const GEMMA_OLDER_GPU_MODEL_ID = 'gemma-4-E2B-it-q4f32_1-MLC';
+/** Hears all languages. It is loaded only for videos without captions. */
+export const LISTENING_MODEL_ID = 'onnx-community/whisper-base';
+export const DEFAULT_PERSIAN_VOICE = 'fa_IR-mana-medium';
+export const DEFAULT_ENGLISH_VOICE = 'en_US-hfc_female-medium';
+
+const LANGUAGE_NAMES = {
+  en: new Intl.DisplayNames('en', { type: 'language' }),
+  fa: new Intl.DisplayNames('fa', { type: 'language' }),
+};
+
 export type ComputeDevice = 'webgpu' | 'wasm';
 export type QuantizationDtype = 'fp32' | 'fp16' | 'q8' | 'q4' | 'q4f16';
-export type LocalTtsBackend = 'piper-onnx' | 'web-speech';
-export type LocalMtBackend = 'nllb' | 'webgpu-llm' | 'chrome-or-nllb';
 
 export interface SelectableModelOption {
   id: string;
@@ -20,8 +35,10 @@ export interface SelectableModelOption {
   sourceLabel: string;
   preferredDevice?: ComputeDevice;
   dtype?: QuantizationDtype;
-  mtKind?: 'nllb' | 'webllm' | 'llm' | 'chrome';
+  mtKind?: 'firefox' | 'nllb' | 'webllm';
   lang?: Exclude<LanguageCode, 'auto'> | 'multi';
+  /** Works, but is not one of the tested recommendations. */
+  experimental?: boolean;
 }
 
 export interface CloudModelOption {
@@ -46,20 +63,6 @@ export const GEMINI_TEXT_MODEL_OPTIONS: CloudModelOption[] = [
     nameFa: 'Gemini 2.5 Flash · متعادل',
     freeQuotaNoteEn: 'Great quality (~10–15 RPM / 250/day free)',
     freeQuotaNoteFa: 'کیفیت عالی (~۲۵۰ درخواست روزانه رایگان)',
-  },
-  {
-    id: 'gemini-2.0-flash-lite',
-    nameEn: 'Gemini 2.0 Flash-Lite · Fast',
-    nameFa: 'Gemini 2.0 Flash-Lite · سریع',
-    freeQuotaNoteEn: 'Ultra-fast & high free limit',
-    freeQuotaNoteFa: 'بسیار سریع با سهمیه رایگان بالا',
-  },
-  {
-    id: 'gemini-2.0-flash',
-    nameEn: 'Gemini 2.0 Flash · Classic',
-    nameFa: 'Gemini 2.0 Flash · کلاسیک',
-    freeQuotaNoteEn: 'Fast & reliable translation',
-    freeQuotaNoteFa: 'ترجمه سریع و پایدار',
   },
   {
     id: 'gemini-2.5-pro',
@@ -90,19 +93,20 @@ export const GEMINI_TTS_MODEL_OPTIONS: CloudModelOption[] = [
 export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
   {
     id: 'onnx-community/moonshine-tiny-ONNX',
-    nameEn: 'Moonshine Tiny · Ultra-Fast EN ★',
-    nameFa: 'Moonshine Tiny · بسیار سریع EN ★',
+    nameEn: 'Moonshine Tiny · Ultra-Fast EN',
+    nameFa: 'Moonshine Tiny · بسیار سریع EN',
     approxMB: 65,
     store: 'cache-api',
     sourceLabel: 'Useful Sensors / HF (Non-Whisper ONNX)',
     preferredDevice: 'webgpu',
     dtype: 'q8',
     lang: 'en',
+    experimental: true,
   },
   {
     id: 'onnx-community/moonshine-base-ONNX',
-    nameEn: 'Moonshine Base · Fast EN ★',
-    nameFa: 'Moonshine Base · سریع و دقیق EN ★',
+    nameEn: 'Moonshine Base · Fast EN',
+    nameFa: 'Moonshine Base · سریع و دقیق EN',
     approxMB: 130,
     store: 'cache-api',
     sourceLabel: 'Useful Sensors / HF (Non-Whisper ONNX)',
@@ -120,6 +124,7 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
     preferredDevice: 'webgpu',
     dtype: 'q8',
     lang: 'en',
+    experimental: true,
   },
   {
     id: 'onnx-community/whisper-tiny',
@@ -131,9 +136,10 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
     preferredDevice: 'wasm',
     dtype: 'q8',
     lang: 'multi',
+    experimental: true,
   },
   {
-    id: 'onnx-community/whisper-base',
+    id: LISTENING_MODEL_ID,
     nameEn: 'Whisper Base · Balanced',
     nameFa: 'Whisper Base · متعادل',
     approxMB: 165,
@@ -147,7 +153,7 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
     id: 'onnx-community/whisper-small',
     nameEn: 'Whisper Small · Accurate',
     nameFa: 'Whisper Small · دقت بالا',
-    approxMB: 360,
+    approxMB: 586,
     store: 'cache-api',
     sourceLabel: 'Hugging Face (ONNX)',
     preferredDevice: 'webgpu',
@@ -164,12 +170,13 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
     preferredDevice: 'webgpu',
     dtype: 'q4',
     lang: 'multi',
+    experimental: true,
   },
   {
     id: 'onnx-community/whisper-large-v3-turbo',
     nameEn: 'Whisper Large v3 · Best GPU',
     nameFa: 'Whisper Large v3 · بهترین GPU',
-    approxMB: 950,
+    approxMB: 759,
     store: 'cache-api',
     sourceLabel: 'Hugging Face (ONNX)',
     preferredDevice: 'webgpu',
@@ -186,6 +193,7 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
     preferredDevice: 'webgpu',
     dtype: 'q8',
     lang: 'ar',
+    experimental: true,
   },
   {
     id: 'onnx-community/moonshine-tiny-ja-ONNX',
@@ -197,6 +205,7 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
     preferredDevice: 'webgpu',
     dtype: 'q8',
     lang: 'ja',
+    experimental: true,
   },
   {
     id: 'onnx-community/moonshine-tiny-ko-ONNX',
@@ -208,6 +217,7 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
     preferredDevice: 'webgpu',
     dtype: 'q8',
     lang: 'ko',
+    experimental: true,
   },
   {
     id: 'onnx-community/moonshine-tiny-zh-ONNX',
@@ -219,15 +229,27 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
     preferredDevice: 'webgpu',
     dtype: 'q8',
     lang: 'zh',
+    experimental: true,
   },
 ];
 
 export const MT_MODEL_OPTIONS: SelectableModelOption[] = [
   {
-    id: 'gemma-2-2b-it-q4f16_1-MLC-1k',
-    nameEn: 'Gemma 2 2B · Fast GPU ★',
-    nameFa: 'Gemma 2 2B · فارسی روان ★',
-    approxMB: 1350,
+    id: FIREFOX_MODEL_ID,
+    nameEn: 'Mozilla · Small and Fast',
+    nameFa: 'موزیلا · سبک و سریع',
+    approxMB: 15,
+    store: 'built-in',
+    sourceLabel: 'Mozilla Firefox Translations',
+    preferredDevice: 'wasm',
+    mtKind: 'firefox',
+    lang: 'multi',
+  },
+  {
+    id: GEMMA_MODEL_ID,
+    nameEn: 'Gemma 4 E2B · Graphics Card',
+    nameFa: 'Gemma 4 E2B · کارت گرافیک',
+    approxMB: 2830,
     store: 'cache-api',
     sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
     preferredDevice: 'webgpu',
@@ -236,214 +258,10 @@ export const MT_MODEL_OPTIONS: SelectableModelOption[] = [
     lang: 'multi',
   },
   {
-    id: 'Qwen3.5-0.8B-q4f16_1-MLC',
-    nameEn: 'Qwen 3.5 0.8B · Ultra-Light',
-    nameFa: 'Qwen 3.5 0.8B · خیلی سبک',
-    approxMB: 650,
-    store: 'cache-api',
-    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4f16',
-    mtKind: 'webllm',
-    lang: 'multi',
-  },
-  {
-    id: 'Qwen3.5-2B-q4f16_1-MLC',
-    nameEn: 'Qwen 3.5 2B · New GPU ★',
-    nameFa: 'Qwen 3.5 2B · جدید GPU ★',
-    approxMB: 1300,
-    store: 'cache-api',
-    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4f16',
-    mtKind: 'webllm',
-    lang: 'multi',
-  },
-  {
-    id: 'Qwen3.5-4B-q4f16_1-MLC',
-    nameEn: 'Qwen 3.5 4B · New Strong',
-    nameFa: 'Qwen 3.5 4B · جدید و قوی',
-    approxMB: 2400,
-    store: 'cache-api',
-    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4f16',
-    mtKind: 'webllm',
-    lang: 'multi',
-  },
-  {
-    id: 'Qwen3-0.6B-q4f16_1-MLC',
-    nameEn: 'Qwen 3 0.6B · Tiny GPU',
-    nameFa: 'Qwen 3 0.6B · بسیار سبک',
-    approxMB: 450,
-    store: 'cache-api',
-    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4f16',
-    mtKind: 'webllm',
-    lang: 'multi',
-  },
-  {
-    id: 'Qwen3-1.7B-q4f16_1-MLC',
-    nameEn: 'Qwen 3 1.7B · Fast GPU',
-    nameFa: 'Qwen 3 1.7B · سریع GPU',
-    approxMB: 1100,
-    store: 'cache-api',
-    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4f16',
-    mtKind: 'webllm',
-    lang: 'multi',
-  },
-  {
-    id: 'Qwen3-4B-q4f16_1-MLC',
-    nameEn: 'Qwen 3 4B · High Quality',
-    nameFa: 'Qwen 3 4B · دقت بالا',
-    approxMB: 2300,
-    store: 'cache-api',
-    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4f16',
-    mtKind: 'webllm',
-    lang: 'multi',
-  },
-  {
-    id: 'Qwen3-8B-q4f16_1-MLC',
-    nameEn: 'Qwen 3 8B · 16GB+ GPU',
-    nameFa: 'Qwen 3 8B · رم ۱۶+ GPU',
-    approxMB: 4600,
-    store: 'cache-api',
-    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4f16',
-    mtKind: 'webllm',
-    lang: 'multi',
-  },
-  {
-    id: 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC',
-    nameEn: 'Qwen 2.5 0.5B · Tiny',
-    nameFa: 'Qwen 2.5 0.5B · خیلی سبک',
-    approxMB: 400,
-    store: 'cache-api',
-    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4f16',
-    mtKind: 'webllm',
-    lang: 'multi',
-  },
-  {
-    id: 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC',
-    nameEn: 'Qwen 2.5 1.5B · Light',
-    nameFa: 'Qwen 2.5 1.5B · سبک',
-    approxMB: 1000,
-    store: 'cache-api',
-    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4f16',
-    mtKind: 'webllm',
-    lang: 'multi',
-  },
-  {
-    id: 'Qwen2.5-3B-Instruct-q4f16_1-MLC',
-    nameEn: 'Qwen 2.5 3B · Balanced',
-    nameFa: 'Qwen 2.5 3B · متعادل',
-    approxMB: 1800,
-    store: 'cache-api',
-    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4f16',
-    mtKind: 'webllm',
-    lang: 'multi',
-  },
-  {
-    id: 'Qwen2.5-7B-Instruct-q4f16_1-MLC',
-    nameEn: 'Qwen 2.5 7B · 16GB+ GPU',
-    nameFa: 'Qwen 2.5 7B · رم ۱۶+ GPU',
-    approxMB: 4200,
-    store: 'cache-api',
-    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4f16',
-    mtKind: 'webllm',
-    lang: 'multi',
-  },
-  {
-    id: 'gemma3-1b-it-q4f16_1-MLC',
-    nameEn: 'Gemma 3 1B · Light GPU',
-    nameFa: 'Gemma 3 1B · سبک GPU',
-    approxMB: 700,
-    store: 'cache-api',
-    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4f16',
-    mtKind: 'webllm',
-    lang: 'multi',
-  },
-  {
-    id: 'gemma-4-E2B-it-q4f16_1-MLC',
-    nameEn: 'Gemma 4 E2B · New GPU',
-    nameFa: 'Gemma 4 E2B · جدید GPU',
-    approxMB: 2100,
-    store: 'cache-api',
-    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4f16',
-    mtKind: 'webllm',
-    lang: 'multi',
-  },
-  {
-    id: 'gemma-2-9b-it-q4f16_1-MLC',
-    nameEn: 'Gemma 2 9B · 16GB+ GPU',
-    nameFa: 'Gemma 2 9B · رم ۱۶+ GPU',
-    approxMB: 5200,
-    store: 'cache-api',
-    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4f16',
-    mtKind: 'webllm',
-    lang: 'multi',
-  },
-  {
-    id: 'Llama-3.2-1B-Instruct-q4f16_1-MLC',
-    nameEn: 'Llama 3.2 1B · Fast GPU',
-    nameFa: 'Llama 3.2 1B · سریع GPU',
-    approxMB: 700,
-    store: 'cache-api',
-    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4f16',
-    mtKind: 'webllm',
-    lang: 'multi',
-  },
-  {
-    id: 'Llama-3.2-3B-Instruct-q4f16_1-MLC',
-    nameEn: 'Llama 3.2 3B · Balanced',
-    nameFa: 'Llama 3.2 3B · متعادل',
-    approxMB: 1800,
-    store: 'cache-api',
-    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4f16',
-    mtKind: 'webllm',
-    lang: 'multi',
-  },
-  {
-    id: 'SmolLM3-3B-q4f16_1-MLC',
-    nameEn: 'SmolLM3 3B · New GPU',
-    nameFa: 'SmolLM3 3B · جدید GPU',
-    approxMB: 1700,
-    store: 'cache-api',
-    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4f16',
-    mtKind: 'webllm',
-    lang: 'multi',
-  },
-  {
-    id: 'Xenova/nllb-200-distilled-600M',
-    nameEn: 'NLLB-200 600M · CPU/GPU',
-    nameFa: 'NLLB-200 600M · پایدار CPU/GPU',
-    approxMB: 860,
+    id: NLLB_MODEL_ID,
+    nameEn: 'NLLB-200 600M · Processor',
+    nameFa: 'NLLB-200 600M · پردازنده',
+    approxMB: 895,
     store: 'cache-api',
     sourceLabel: 'Hugging Face (ONNX)',
     preferredDevice: 'wasm',
@@ -452,16 +270,62 @@ export const MT_MODEL_OPTIONS: SelectableModelOption[] = [
     lang: 'multi',
   },
   {
-    id: 'chrome-built-in-translator',
-    nameEn: 'Browser Built-in · 0 MB',
-    nameFa: 'مترجم داخلی مرورگر · ۰ MB',
-    approxMB: 0,
-    store: 'built-in',
-    sourceLabel: 'Browser Built-in',
-    mtKind: 'chrome',
+    id: GEMMA_OLDER_GPU_MODEL_ID,
+    nameEn: 'Gemma 4 E2B · Older Graphics Card',
+    nameFa: 'Gemma 4 E2B · کارت گرافیک قدیمی‌تر',
+    approxMB: 2830,
+    store: 'cache-api',
+    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
+    preferredDevice: 'webgpu',
+    dtype: 'q4',
+    mtKind: 'webllm',
     lang: 'multi',
+    experimental: true,
+  },
+  {
+    id: 'gemma-2-2b-it-q4f16_1-MLC-1k',
+    nameEn: 'Gemma 2 2B · Smaller Download',
+    nameFa: 'Gemma 2 2B · دانلود کمتر',
+    approxMB: 1500,
+    store: 'cache-api',
+    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
+    preferredDevice: 'webgpu',
+    dtype: 'q4f16',
+    mtKind: 'webllm',
+    lang: 'multi',
+    experimental: true,
+  },
+  {
+    id: 'gemma-2-9b-it-q4f16_1-MLC',
+    nameEn: 'Gemma 2 9B · 16 GB Graphics Card',
+    nameFa: 'Gemma 2 9B · کارت گرافیک ۱۶ گیگ',
+    approxMB: 5200,
+    store: 'cache-api',
+    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
+    preferredDevice: 'webgpu',
+    dtype: 'q4f16',
+    mtKind: 'webllm',
+    lang: 'multi',
+    experimental: true,
   },
 ];
+
+/** Extra models that turn other spoken languages into English for the Mozilla translator. */
+export const MT_HELPER_OPTIONS: SelectableModelOption[] = DOWNLOADED_PAIRS.map(
+  ({ pair, approxMB }) => {
+    const language = pair.split('-')[0] as LanguageCode;
+    return {
+      id: getFirefoxModelId(pair),
+      nameEn: `Mozilla · ${LANGUAGE_NAMES.en.of(language)} to English`,
+      nameFa: `موزیلا · ${LANGUAGE_NAMES.fa.of(language)} به انگلیسی`,
+      approxMB,
+      store: 'cache-api',
+      sourceLabel: 'Mozilla Firefox Translations',
+      mtKind: 'firefox',
+      lang: 'multi',
+    };
+  }
+);
 
 export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
   {
@@ -475,8 +339,8 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'fa_IR-mana-medium',
-    nameEn: 'Mana · Iranian ★',
-    nameFa: 'مانا · فارسی ایران ★',
+    nameEn: 'Mana · Iranian',
+    nameFa: 'مانا · فارسی ایران',
     approxMB: 63,
     store: 'opfs',
     sourceLabel: 'Hugging Face (Mana-Persian-Piper)',
@@ -484,8 +348,8 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'fa_IR-magnoliasis-medium',
-    nameEn: 'Magnoliasis · Iranian Female ★',
-    nameFa: 'مگنولیا · زن ایرانی جدید ★',
+    nameEn: 'Magnoliasis · Iranian Female',
+    nameFa: 'مگنولیا · زن ایرانی جدید',
     approxMB: 63,
     store: 'opfs',
     sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
@@ -499,6 +363,7 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
     store: 'opfs',
     sourceLabel: 'Hugging Face (kiarashQ/fa-ir-tts-piper)',
     lang: 'fa',
+    experimental: true,
   },
   {
     id: 'fa-haaniye_low',
@@ -508,6 +373,7 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
     store: 'opfs',
     sourceLabel: 'Hugging Face (vits-piper-fa-haaniye)',
     lang: 'fa',
+    experimental: true,
   },
   {
     id: 'fa_en-rezahedayatfar-ibrahimwalk-medium',
@@ -517,6 +383,7 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
     store: 'opfs',
     sourceLabel: 'Hugging Face (mah92/FA_EN-Piper)',
     lang: 'fa',
+    experimental: true,
   },
   {
     id: 'fa_IR-ganji-medium',
@@ -535,6 +402,7 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
     store: 'opfs',
     sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
     lang: 'fa',
+    experimental: true,
   },
   {
     id: 'fa_IR-reza_ibrahim-medium',
@@ -544,6 +412,7 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
     store: 'opfs',
     sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
     lang: 'fa',
+    experimental: true,
   },
   {
     id: 'fa_IR-amir-medium',
@@ -553,6 +422,7 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
     store: 'opfs',
     sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
     lang: 'fa',
+    experimental: true,
   },
   {
     id: 'fa_IR-gyro-medium',
@@ -562,6 +432,7 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
     store: 'opfs',
     sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
     lang: 'fa',
+    experimental: true,
   },
   {
     id: 'en_US-hfc_female-medium',
@@ -574,168 +445,106 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'en_US-lessac-medium',
-    nameEn: 'Lessac · English',
-    nameFa: 'انگلیسی Lessac · Piper',
+    nameEn: 'Lessac · English Female',
+    nameFa: 'انگلیسی زن Lessac · Piper',
     approxMB: 63,
     store: 'opfs',
     sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
     lang: 'en',
   },
+  {
+    id: 'en_US-kristin-medium',
+    nameEn: 'Kristin · English Female',
+    nameFa: 'انگلیسی زن Kristin · Piper',
+    approxMB: 63,
+    store: 'opfs',
+    sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
+    lang: 'en',
+    experimental: true,
+  },
+  {
+    id: 'en_US-joe-medium',
+    nameEn: 'Joe · English Male',
+    nameFa: 'انگلیسی مرد Joe · Piper',
+    approxMB: 63,
+    store: 'opfs',
+    sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
+    lang: 'en',
+    experimental: true,
+  },
+  {
+    id: 'en_US-norman-medium',
+    nameEn: 'Norman · English Male',
+    nameFa: 'انگلیسی مرد Norman · Piper',
+    approxMB: 63,
+    store: 'opfs',
+    sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
+    lang: 'en',
+    experimental: true,
+  },
+  {
+    id: 'en_US-john-medium',
+    nameEn: 'John · English Male',
+    nameFa: 'انگلیسی مرد John · Piper',
+    approxMB: 63,
+    store: 'opfs',
+    sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
+    lang: 'en',
+    experimental: true,
+  },
 ];
 
-export const ALL_LOCAL_MODEL_IDS: string[] = [
-  ...ASR_MODEL_OPTIONS,
-  ...MT_MODEL_OPTIONS,
-  ...TTS_MODEL_OPTIONS,
-]
-  .filter((m) => m.store !== 'built-in')
-  .map((m) => m.id);
-
-export function findModelOption(modelId: string): SelectableModelOption | undefined {
-  return (
-    ASR_MODEL_OPTIONS.find((m) => m.id === modelId) ||
-    MT_MODEL_OPTIONS.find((m) => m.id === modelId) ||
-    TTS_MODEL_OPTIONS.find((m) => m.id === modelId)
-  );
-}
-
-export interface TierSpec {
-  id: HardwareTierId;
-  order: number;
-  approxDownloadMB: number;
-  recommendedMinRamGB: number;
-  requiresWebGPU: boolean;
-  asr: {
-    modelId: string;
-    preferredDevice: ComputeDevice;
-    dtype: QuantizationDtype;
-    label: string;
-  };
-  mt: {
-    backend: LocalMtBackend;
-    modelId: string;
-    preferredDevice: ComputeDevice;
-    dtype: QuantizationDtype;
-    label: string;
-  };
-  tts: {
-    backend: LocalTtsBackend;
-    defaultPersianVoice: string;
-    defaultEnglishVoice: string;
-    label: string;
-  };
-}
-
-export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
-  'ultra-light': {
-    id: 'ultra-light',
-    order: 1,
-    approxDownloadMB: 1018,
-    recommendedMinRamGB: 4,
-    requiresWebGPU: false,
-    asr: {
-      modelId: 'onnx-community/whisper-tiny',
-      preferredDevice: 'wasm',
-      dtype: 'q8',
-      label: 'Whisper Tiny (CPU)',
-    },
-    mt: {
-      backend: 'nllb',
-      modelId: 'Xenova/nllb-200-distilled-600M',
-      preferredDevice: 'wasm',
-      dtype: 'q8',
-      label: 'NLLB-200 600M (CPU)',
-    },
-    tts: {
-      backend: 'piper-onnx',
-      defaultPersianVoice: 'fa_IR-mana-medium',
-      defaultEnglishVoice: 'en_US-hfc_female-medium',
-      label: 'Mana Iranian Neural Voice (63 MB)',
-    },
-  },
-  balanced: {
-    id: 'balanced',
-    order: 2,
-    approxDownloadMB: 1088,
-    recommendedMinRamGB: 8,
-    requiresWebGPU: false,
-    asr: {
-      modelId: 'onnx-community/whisper-base',
-      preferredDevice: 'webgpu',
-      dtype: 'q8',
-      label: 'Whisper Base (CPU/GPU)',
-    },
-    mt: {
-      backend: 'nllb',
-      modelId: 'Xenova/nllb-200-distilled-600M',
-      preferredDevice: 'wasm',
-      dtype: 'q8',
-      label: 'NLLB-200 600M (CPU/GPU)',
-    },
-    tts: {
-      backend: 'piper-onnx',
-      defaultPersianVoice: 'fa_IR-mana-medium',
-      defaultEnglishVoice: 'en_US-hfc_female-medium',
-      label: 'Mana Iranian Neural Voice',
-    },
-  },
-  'high-quality': {
-    id: 'high-quality',
-    order: 3,
-    approxDownloadMB: 1773,
-    recommendedMinRamGB: 8,
-    requiresWebGPU: true,
-    asr: {
-      modelId: 'onnx-community/whisper-small',
-      preferredDevice: 'webgpu',
-      dtype: 'q8',
-      label: 'Whisper Small (WebGPU)',
-    },
-    mt: {
-      backend: 'webgpu-llm',
-      modelId: 'gemma-2-2b-it-q4f16_1-MLC-1k',
-      preferredDevice: 'webgpu',
-      dtype: 'q4f16',
-      label: 'Gemma 2 2B WebLLM (Fluent Iranian GPU)',
-    },
-    tts: {
-      backend: 'piper-onnx',
-      defaultPersianVoice: 'fa_IR-mana-medium',
-      defaultEnglishVoice: 'en_US-hfc_female-medium',
-      label: 'Mana Iranian Neural Voice',
-    },
-  },
-  'max-quality': {
-    id: 'max-quality',
-    order: 4,
-    approxDownloadMB: 2363,
-    recommendedMinRamGB: 16,
-    requiresWebGPU: true,
-    asr: {
-      modelId: 'onnx-community/whisper-large-v3-turbo',
-      preferredDevice: 'webgpu',
-      dtype: 'q4',
-      label: 'Whisper Large v3 Turbo (Best Multilingual GPU)',
-    },
-    mt: {
-      backend: 'webgpu-llm',
-      modelId: 'gemma-2-2b-it-q4f16_1-MLC-1k',
-      preferredDevice: 'webgpu',
-      dtype: 'q4f16',
-      label: 'Gemma 2 2B WebLLM (Fast & Stable GPU)',
-    },
-    tts: {
-      backend: 'piper-onnx',
-      defaultPersianVoice: 'fa_IR-mana-medium',
-      defaultEnglishVoice: 'en_US-hfc_female-medium',
-      label: 'Mana Iranian Neural Voice',
-    },
-  },
+/** Tells the people in a video apart, so each one gets a voice. */
+export const SPEAKER_MODEL_OPTION: SelectableModelOption = {
+  id: 'campplus-voxceleb-16k',
+  nameEn: 'CAM++ · Speaker Recognition',
+  nameFa: 'CAM++ · تشخیص گوینده',
+  approxMB: 30,
+  store: 'opfs',
+  sourceLabel: 'Hugging Face (csukuangfj/speaker-embedding-models)',
+  lang: 'multi',
 };
 
-export const TIER_LIST: TierSpec[] = Object.values(TIER_SPECS).sort(
-  (a, b) => a.order - b.order
-);
+const STAGE_OPTIONS: Record<PipelineStage, SelectableModelOption[]> = {
+  asr: ASR_MODEL_OPTIONS,
+  mt: MT_MODEL_OPTIONS,
+  tts: TTS_MODEL_OPTIONS,
+};
+
+let customModels: CustomModel[] = [];
+
+/** Every page and worker calls this with the settings, so the lookups below know the models. */
+export function setCustomModels(models: CustomModel[]): void {
+  customModels = models;
+}
+
+/** The list for one step, with the models the user added. */
+export function getModelOptions(stage: PipelineStage): SelectableModelOption[] {
+  return [...STAGE_OPTIONS[stage], ...customModels.filter((model) => model.stage === stage)];
+}
+
+function getAllModels(): SelectableModelOption[] {
+  return [
+    ...ASR_MODEL_OPTIONS,
+    ...MT_MODEL_OPTIONS,
+    ...MT_HELPER_OPTIONS,
+    ...TTS_MODEL_OPTIONS,
+    SPEAKER_MODEL_OPTION,
+    ...customModels,
+  ];
+}
+
+export function getDownloadableModels(): SelectableModelOption[] {
+  return getAllModels().filter(({ store }) => store !== 'built-in');
+}
+
+export function findModelOption(modelId: string): SelectableModelOption | undefined {
+  return getAllModels().find(({ id }) => id === modelId);
+}
+
+export function findCustomModel(modelId: string): CustomModel | undefined {
+  return customModels.find(({ id }) => id === modelId);
+}
 
 export const NLLB_LANG_CODES: Record<Exclude<LanguageCode, 'auto'>, string> = {
   en: 'eng_Latn',
@@ -813,47 +622,12 @@ export const SOURCE_LANGUAGE_LIST: LanguageCode[] = [
 
 export const TARGET_LANGUAGE_LIST: TargetLanguageCode[] = ['fa', 'prs', 'en'];
 
-export function getPresetModelsForTier(
-  tier: HardwareTierId,
-  targetLang: TargetLanguageCode
-): { asrModelId: string; mtModelId: string; ttsModelId: string } {
-  const spec = getTierSpec(tier);
-  return {
-    asrModelId: spec.asr.modelId,
-    mtModelId: spec.mt.modelId,
-    ttsModelId: isPersianLanguage(targetLang)
-      ? spec.tts.defaultPersianVoice
-      : spec.tts.defaultEnglishVoice,
-  };
-}
-
-export function recommendTierForHardware(input: {
-  hasWebGPU: boolean;
-  deviceMemoryGB: number;
-  hardwareConcurrency: number;
-}): HardwareTierId {
-  const { hasWebGPU, deviceMemoryGB, hardwareConcurrency } = input;
-
-  if (!hasWebGPU) {
-    if (deviceMemoryGB >= 8 && hardwareConcurrency >= 6) {
-      return 'balanced';
-    }
-    return 'ultra-light';
-  }
-
-  if (deviceMemoryGB >= 16 && hardwareConcurrency >= 10) {
-    return 'max-quality';
-  }
-
-  if (deviceMemoryGB >= 8 && hardwareConcurrency >= 8) {
-    return 'high-quality';
-  }
-
-  if (deviceMemoryGB >= 6 && hardwareConcurrency >= 4) {
-    return 'balanced';
-  }
-
-  return 'ultra-light';
+/** Keeps the chosen voice when it speaks the language, else takes the standard one. */
+export function getVoiceForLanguage(voiceId: string, targetLang: TargetLanguageCode): string {
+  const wanted = isPersianLanguage(targetLang) ? 'fa' : 'en';
+  const lang = findModelOption(voiceId)?.lang;
+  if (lang === wanted || lang === 'multi') return voiceId;
+  return wanted === 'fa' ? DEFAULT_PERSIAN_VOICE : DEFAULT_ENGLISH_VOICE;
 }
 
 export function resolveEffectiveDevice(
@@ -864,34 +638,4 @@ export function resolveEffectiveDevice(
     return 'webgpu';
   }
   return 'wasm';
-}
-
-export function getTierSpec(tier: HardwareTierId): TierSpec {
-  return TIER_SPECS[tier] ?? TIER_SPECS.balanced;
-}
-
-export function buildHardwareCapabilities(params: {
-  hasWebGPU: boolean;
-  deviceMemoryGB?: number;
-  hardwareConcurrency?: number;
-  supportsChromeTranslator: boolean;
-}): HardwareCapabilities {
-  const deviceMemoryGB =
-    params.deviceMemoryGB && params.deviceMemoryGB > 0 ? params.deviceMemoryGB : 8;
-  const hardwareConcurrency =
-    params.hardwareConcurrency && params.hardwareConcurrency > 0
-      ? params.hardwareConcurrency
-      : 4;
-
-  return {
-    hasWebGPU: params.hasWebGPU,
-    deviceMemoryGB,
-    hardwareConcurrency,
-    supportsChromeTranslator: params.supportsChromeTranslator,
-    recommendedTier: recommendTierForHardware({
-      hasWebGPU: params.hasWebGPU,
-      deviceMemoryGB,
-      hardwareConcurrency,
-    }),
-  };
 }

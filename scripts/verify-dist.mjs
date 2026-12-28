@@ -57,6 +57,10 @@ async function main() {
     'wasm/piper_phonemize.js',
     'wasm/piper_phonemize.wasm',
     'wasm/piper_phonemize.data',
+    'wasm/translator.wasm',
+    'models/en-fa/model.enfa.intgemm.alphas.bin.gz',
+    'models/en-fa/vocab.enfa.spm.gz',
+    'models/en-fa/lex.50.50.enfa.s2t.bin.gz',
   ];
 
   for (const file of requiredFiles) {

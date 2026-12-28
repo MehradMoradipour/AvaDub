@@ -49,6 +49,7 @@ class FakeWorker {
   }
 
   postMessage(req: { id: number; type: string; [key: string]: unknown }) {
+    if (this.url.includes('speaker')) expect(['INIT_ENV', 'MAKE_VOICE_PRINT']).toContain(req.type);
     this.turn = this.turn.then(async () => {
       let ok = true;
       let data: unknown = true;
@@ -163,6 +164,7 @@ async function start(
     tabId: 1,
     settings: { ...DEFAULT_SETTINGS, autoGenderVoice: true, ...settings },
     captionsPossible: hasCaptions,
+    memory: null,
   });
   await vi.advanceTimersByTimeAsync(300);
   if (!hasCaptions) return;

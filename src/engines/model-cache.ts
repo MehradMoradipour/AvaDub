@@ -1,5 +1,10 @@
+import {
+  DOWNLOADED_PAIRS,
+  FIREFOX_MODEL_CACHE,
+  getFirefoxModelId,
+} from '../shared/firefox-models';
 import { formatBytes } from '../shared/format';
-import { ALL_LOCAL_MODEL_IDS, findModelOption } from '../shared/tiers';
+import { findModelOption, getDownloadableModels } from '../shared/tiers';
 import type { CachedModelInfo, StorageInventory } from '../shared/types';
 export { formatBytes };
 
@@ -9,17 +14,30 @@ export const PIPER_OPFS_DIR = 'avadub-piper';
 export const VAD_OPFS_DIR = 'avadub-vad';
 export const G2P_OPFS_DIR = 'avadub-g2p';
 export const SPEAKER_OPFS_DIR = 'avadub-speaker';
+/** Folders with one `<model id>.onnx` for each model. */
+const MODEL_OPFS_DIRS = [PIPER_OPFS_DIR, SPEAKER_OPFS_DIR];
 
-const TRANSFORMERS_MATCHERS = ALL_LOCAL_MODEL_IDS.filter((id) => id.includes('/')).map((id) => ({
-  id,
-  needle: `/${id}/`,
-}));
+interface CacheMatcher {
+  id: string;
+  /** Part of the address of every file of the model. */
+  needle: string;
+}
 
-const WEBLLM_MATCHERS = ALL_LOCAL_MODEL_IDS.filter(
-  (id) => !id.includes('/') && id.includes('MLC')
-).map((id) => ({
-  id,
-  needle: id.replace(/-\d+k$/i, ''),
+function getMatchers(kind: 'transformers' | 'webllm'): CacheMatcher[] {
+  return getDownloadableModels()
+    .filter(({ store }) => store === 'cache-api')
+    .flatMap(({ id, mtKind }) => {
+      if (mtKind === 'firefox') return [];
+      if (mtKind === 'webllm') {
+        return kind === 'webllm' ? [{ id, needle: `/${id.replace(/-\d+k$/i, '')}/` }] : [];
+      }
+      return kind === 'transformers' ? [{ id, needle: `/${id}/` }] : [];
+    });
+}
+
+const FIREFOX_MATCHERS: CacheMatcher[] = DOWNLOADED_PAIRS.map(({ pair }) => ({
+  id: getFirefoxModelId(pair),
+  needle: `/models/${pair}/`,
 }));
 
 async function measureCacheEntrySize(cache: Cache, req: Request): Promise<number> {
@@ -40,15 +58,8 @@ async function measureCacheEntrySize(cache: Cache, req: Request): Promise<number
 
 function createEmptyInventory(): StorageInventory {
   const models: Record<string, CachedModelInfo> = {};
-  for (const id of ALL_LOCAL_MODEL_IDS) {
-    const opt = findModelOption(id);
-    models[id] = {
-      modelId: id,
-      cached: false,
-      bytes: 0,
-      fileCount: 0,
-      store: opt?.store ?? 'cache-api',
-    };
+  for (const { id, store } of getDownloadableModels()) {
+    models[id] = { modelId: id, cached: false, bytes: 0, fileCount: 0, store };
   }
   return {
     totalCachedBytes: 0,
@@ -65,93 +76,57 @@ function createEmptyInventory(): StorageInventory {
 export async function inspectModelCache(): Promise<StorageInventory> {
   const inv = createEmptyInventory();
 
-  // 1. Scan Transformers.js & WebLLM Cache API entries in parallel
+  // 1. Scan the browser cache of each engine
   if (typeof caches !== 'undefined') {
-    const scanTransformers = async () => {
+    const scanCache = async (
+      cacheName: string,
+      matchers: CacheMatcher[],
+      minBytes: number
+    ) => {
       try {
-        const cache = await caches.open(TRANSFORMERS_CACHE_NAME);
-        const requests = await cache.keys();
-        const matched: Array<{ req: Request; modelId: string }> = [];
-        for (const req of requests) {
-          const url = req.url;
-          for (const m of TRANSFORMERS_MATCHERS) {
-            if (url.includes(m.needle)) {
-              matched.push({ req, modelId: m.id });
-              break;
-            }
-          }
-        }
-        const sizes = await Promise.all(
-          matched.map((item) => measureCacheEntrySize(cache, item.req))
-        );
-        for (let i = 0; i < matched.length; i++) {
-          const entry = inv.models[matched[i].modelId];
-          if (!entry) continue;
+        // Opening a cache would create it, so look first
+        if (!(await caches.has(cacheName))) return;
+        const cache = await caches.open(cacheName);
+        const matched = (await cache.keys()).flatMap((req) => {
+          const matcher = matchers.find(({ needle }) => req.url.includes(needle));
+          return matcher ? [{ req, modelId: matcher.id }] : [];
+        });
+        const sizes = await Promise.all(matched.map(({ req }) => measureCacheEntrySize(cache, req)));
+        matched.forEach(({ modelId }, i) => {
+          const entry = inv.models[modelId];
           entry.fileCount += 1;
           entry.bytes += sizes[i];
-          if (entry.bytes > 5 * 1024 * 1024) {
-            entry.cached = true;
-          }
-        }
+          if (entry.bytes > minBytes) entry.cached = true;
+        });
       } catch {
         // Cache API unavailable in restricted environments
       }
     };
 
-    const scanWebLlmBucket = async (bucketName: string) => {
-      try {
-        const cache = await caches.open(bucketName);
-        const requests = await cache.keys();
-        const matched: Array<{ req: Request; modelId: string }> = [];
-        for (const req of requests) {
-          const url = req.url;
-          for (const m of WEBLLM_MATCHERS) {
-            if (url.includes(m.needle)) {
-              matched.push({ req, modelId: m.id });
-              break;
-            }
-          }
-        }
-        const sizes = await Promise.all(
-          matched.map((item) => measureCacheEntrySize(cache, item.req))
-        );
-        for (let i = 0; i < matched.length; i++) {
-          const entry = inv.models[matched[i].modelId];
-          if (!entry) continue;
-          entry.fileCount += 1;
-          entry.bytes += sizes[i];
-          // WebLLM shards are ~30-50 MB each; > 50 MB confirms weights are cached
-          if (entry.bytes > 50 * 1024 * 1024) {
-            entry.cached = true;
-          }
-        }
-      } catch {
-        // Bucket does not exist yet
-      }
-    };
-
     await Promise.all([
-      scanTransformers(),
-      ...WEBLLM_CACHE_NAMES.map((b) => scanWebLlmBucket(b)),
+      scanCache(TRANSFORMERS_CACHE_NAME, getMatchers('transformers'), 5 * 1024 * 1024),
+      scanCache(FIREFOX_MODEL_CACHE, FIREFOX_MATCHERS, 10 * 1024 * 1024),
+      // Shards are 30 to 50 MB each, so more than 50 MB means the weights are there
+      ...WEBLLM_CACHE_NAMES.map((name) => scanCache(name, getMatchers('webllm'), 50 * 1024 * 1024)),
     ]);
   }
 
-  // 2. Scan Piper TTS OPFS directory
+  // 2. Scan the OPFS folders of the voices and the speaker model
   if (typeof navigator !== 'undefined' && navigator.storage?.getDirectory) {
-    try {
-      const root = await navigator.storage.getDirectory();
-      const dir = await root.getDirectoryHandle(PIPER_OPFS_DIR, { create: false });
-      const dirEntries = (
-        dir as unknown as {
-          entries?: () => AsyncIterable<[string, FileSystemHandle]>;
-        }
-      ).entries;
+    for (const dirName of MODEL_OPFS_DIRS) {
+      try {
+        const root = await navigator.storage.getDirectory();
+        const dir = await root.getDirectoryHandle(dirName, { create: false });
+        const dirEntries = (
+          dir as unknown as {
+            entries?: () => AsyncIterable<[string, FileSystemHandle]>;
+          }
+        ).entries;
+        if (typeof dirEntries !== 'function') continue;
 
-      if (typeof dirEntries === 'function') {
         for await (const [name, handle] of dirEntries.call(dir)) {
           if (handle.kind !== 'file') continue;
-          const voiceId = name.replace(/\.onnx(?:\.json)?$/, '');
-          const entry = inv.models[voiceId];
+          const entry = inv.models[name.replace(/\.onnx(?:\.json)?$/, '')];
           if (!entry) continue;
 
           const file = await (handle as FileSystemFileHandle).getFile();
@@ -161,9 +136,9 @@ export async function inspectModelCache(): Promise<StorageInventory> {
             entry.cached = true;
           }
         }
+      } catch {
+        // OPFS directory does not exist yet
       }
-    } catch {
-      // OPFS directory does not exist yet
     }
   }
 
@@ -191,47 +166,42 @@ export async function deleteSingleCachedModel(modelId: string): Promise<StorageI
 
   if (opt?.store === 'opfs') {
     if (typeof navigator !== 'undefined' && navigator.storage?.getDirectory) {
-      try {
-        const root = await navigator.storage.getDirectory();
-        const dir = await root.getDirectoryHandle(PIPER_OPFS_DIR, { create: false });
-        for (const filename of [`${modelId}.onnx`, `${modelId}.onnx.json`]) {
-          try {
-            await dir.removeEntry(filename);
-          } catch {
-            // File may not exist
+      for (const dirName of MODEL_OPFS_DIRS) {
+        try {
+          const root = await navigator.storage.getDirectory();
+          const dir = await root.getDirectoryHandle(dirName, { create: false });
+          for (const filename of [`${modelId}.onnx`, `${modelId}.onnx.json`]) {
+            try {
+              await dir.removeEntry(filename);
+            } catch {
+              // File may not exist
+            }
           }
+        } catch {
+          // Directory may not exist
         }
-      } catch {
-        // Directory may not exist
       }
     }
   } else if (typeof caches !== 'undefined') {
-    if (opt?.mtKind === 'webllm') {
-      const repoKey = modelId.replace(/-\d+k$/i, '');
-      for (const bucketName of WEBLLM_CACHE_NAMES) {
+    const [cacheNames, matcher] =
+      opt?.mtKind === 'webllm'
+        ? [WEBLLM_CACHE_NAMES, getMatchers('webllm').find(({ id }) => id === modelId)]
+        : opt?.mtKind === 'firefox'
+          ? [[FIREFOX_MODEL_CACHE], FIREFOX_MATCHERS.find(({ id }) => id === modelId)]
+          : [[TRANSFORMERS_CACHE_NAME], { needle: `/${modelId}/` }];
+    if (matcher) {
+      for (const cacheName of cacheNames) {
         try {
-          const cache = await caches.open(bucketName);
+          const cache = await caches.open(cacheName);
           const requests = await cache.keys();
           await Promise.all(
             requests
-              .filter((req) => req.url.includes(repoKey))
+              .filter((req) => req.url.includes(matcher.needle))
               .map((req) => cache.delete(req))
           );
         } catch {
-          // Ignore missing bucket
+          // Ignore a missing cache
         }
-      }
-    } else {
-      try {
-        const cache = await caches.open(TRANSFORMERS_CACHE_NAME);
-        const requests = await cache.keys();
-        await Promise.all(
-          requests
-            .filter((req) => req.url.includes(`/${modelId}/`))
-            .map((req) => cache.delete(req))
-        );
-      } catch {
-        // Ignore cache delete errors
       }
     }
   }

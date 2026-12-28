@@ -1,5 +1,4 @@
 import { sanitizeLogText } from './logger';
-import type { HardwareTierId } from './types';
 
 export const SESSION_LOG_STORAGE_KEY = 'avadub_session_log_v1';
 export const MAX_STORED_SESSIONS = 50;
@@ -22,7 +21,7 @@ export interface SessionDevice {
 
 export interface SessionInfo {
   appVersion: string;
-  preset: HardwareTierId;
+  preset: 'auto' | 'manual';
   sourceLang: string;
   targetLang: string;
   models: { hearing: string; translation: string; voice: string };

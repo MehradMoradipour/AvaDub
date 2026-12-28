@@ -10,7 +10,7 @@ export interface TranslationPromptContext {
 }
 
 /**
- * Canonical spoken dubbing prompt shared across local WebLLM (Gemma 2) and cloud APIs (Gemini / OpenAI).
+ * Canonical spoken dubbing prompt shared across local WebLLM models and cloud APIs (Gemini / OpenAI).
  * Strictly separates Iranian Persian (fa / Tehran fa-IR) from Afghan Dari (prs / Kabul fa-AF)
  * and dynamically supports any source video language.
  */

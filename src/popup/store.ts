@@ -1,11 +1,10 @@
 import {
   DEFAULT_SETTINGS,
-  isPersianLanguage,
   type AvaDubSettings,
   type ExtensionStateSnapshot,
   type RuntimeMessage,
 } from '../shared/types';
-import { getPresetModelsForTier } from '../shared/tiers';
+import { getVoiceForLanguage, setCustomModels } from '../shared/tiers';
 
 const FALLBACK_SYNC_MS = 1500;
 const RECENT_LINES = 8;
@@ -29,7 +28,10 @@ export async function sync(): Promise<void> {
     type: 'AVADUB_GET_STATE',
   });
   // What the person just typed wins over an answer that is a moment older
-  if (res?.settings) store.settings = { ...DEFAULT_SETTINGS, ...res.settings, ...unsaved };
+  if (res?.settings) {
+    store.settings = { ...DEFAULT_SETTINGS, ...res.settings, ...unsaved };
+    setCustomModels(store.settings.customModels);
+  }
   if (res?.state) store.state = res.state;
   onChange();
 }
@@ -44,11 +46,9 @@ export function completePatch(
     full.enableDubbing = patch.outputMode !== 'subtitles';
     full.enableSubtitles = patch.outputMode !== 'dub-only';
   }
-  if (
-    patch.targetLang &&
-    isPersianLanguage(patch.targetLang) !== isPersianLanguage(current.targetLang)
-  ) {
-    full.ttsModelId = getPresetModelsForTier(current.tier, patch.targetLang).ttsModelId;
+  if (patch.targetLang) {
+    const ttsModelId = getVoiceForLanguage(current.ttsModelId, patch.targetLang);
+    if (ttsModelId !== current.ttsModelId) full.ttsModelId = ttsModelId;
   }
   if (patch.uiFontSize) {
     full.subtitleFontSize = { compact: 17, normal: 20, large: 26 }[patch.uiFontSize];

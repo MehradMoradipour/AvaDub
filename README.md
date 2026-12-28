@@ -27,33 +27,33 @@
 - **Live Audio Mode (Any Website):** Uses **Silero Neural VAD v5** (639 KB ONNX) + real-time Speech Recognition on any video site (YouTube, courses, streams, podcasts).
 - **3 Output Modes:** **Subtitles Only**, **Dub + Subtitles**, or **Dub Only** — plus a draggable Shadow DOM subtitle overlay (mouse & mobile touch), live font-size (`A-` / `A+`), quick mute, original-text toggle, and 1-click `.srt` export.
 
-### Full Local AI Model Catalog (100% In-Browser WebGPU & WASM)
-- **12 Local Speech-to-Text (ASR) Models:**
-  - **Moonshine** (`Tiny` / `Base` English, plus `Tiny` Arabic, Japanese, Korean, Chinese — non-Whisper ONNX)
-  - **Distil-Whisper** (`Small EN`)
-  - **OpenAI Whisper** (`Tiny`, `Base`, `Small`, `Medium`, `Large v3 Turbo`)
-- **20 Local Translator (MT) Options:**
-  - **18 Sharded WebGPU LLMs via WebLLM:** `Qwen 3.5` (`0.8B`, `2B`, `4B`), `Qwen 3` (`0.6B`, `1.7B`, `4B`, `8B`), `Qwen 2.5 Instruct` (`0.5B`, `1.5B`, `3B`, `7B`), `Gemma 4 E2B`, `Gemma 3 1B`, `Gemma 2` (`2B`, `9B`), `Llama 3.2` (`1B`, `3B`), and `SmolLM3 3B` (with `/no_think` low-latency tuning).
-  - **CPU/GPU Fallback:** `NLLB-200 Distilled 600M` + Chrome Built-in Translator (`0 MB`).
-- **12 Local Neural Voices (Piper ONNX) + System Voice:**
-  - **10 Persian / Bilingual Voices:** `Mana ★`, `Magnoliasis ★`, `ManaTTS Par`, `Haaniye`, `Reza + Ibrahim (FA+EN)`, `Ganji`, `Ganji Adabi`, `Reza Ibrahim`, `Amir`, `Gyro`.
-  - **English Voices:** `HFC Female`, `Lessac`.
-- **Transparent Local Storage & Download Controls:**
-  - Selecting a model never starts silent background downloads. Shows exact cached size per model (`Cache API` & `OPFS`), per-model **Delete**, **Cancel / Stop Download**, and **Retry** controls.
+### Local AI Models (100% In-Browser, WebGPU & WASM)
+- **Short list, tested for Persian:** the settings show the models that did well in our tests. The rest are marked as experimental.
+- **Translation (MT):**
+  - **Mozilla English → Persian** (`15 MB`, part of the extension): runs on any processor, no download, about 20 ms per sentence in our test. Other spoken languages go through English with one small extra model (`15–38 MB`).
+  - **Gemma 4 E2B** (`2.8 GB`, WebLLM): more natural spoken Persian. Needs a good graphics card.
+  - **NLLB-200 Distilled 600M** (`895 MB`): accurate on the processor, but slow (a few seconds per sentence).
+  - Experimental: Gemma 2 (`2B`, `9B`).
+- **Speech recognition (ASR):** `Whisper` (`Base`, `Small`, `Large v3 Turbo`) and `Moonshine Base` for English. It is loaded only for videos without captions.
+- **Voice (TTS):** 10 Persian and 2 English neural voices (Piper ONNX), plus the voice of the system.
+- **Add your own model:** paste a Hugging Face link in the settings. No other app is needed. AvaDub checks the files first and says why a model cannot run in a browser. It takes Piper voices, Whisper and Moonshine as ONNX, NLLB-style translators as ONNX, and language models in MLC format.
+- **Clear downloads:** choosing a model never starts a hidden download. The settings show the size of each model on disk, with buttons to delete, cancel and retry.
+- **Translation log for testing models (developer mode):** writes one JSON file per video with the original line, the translation, the model and the time, into `Downloads/AvaDub`. The same lines can be run through other models to compare them. Nothing leaves the computer.
 
 ### Mix-and-Match Per-Stage BYOK Cloud APIs & Smart Presets
 Independently combine **Local** and **Cloud API** engines for Speech (ASR), Translator (MT), and Voice (TTS):
 - **Microsoft Azure AI Speech Neural TTS:** Native Iranian voices **`fa-IR-DilaraNeural`** (Female) & **`fa-IR-FaridNeural`** (Male) with **500,000 free characters/month** on Azure Free F0 tier.
-- **Google Gemini:** Selectable `2.5 Flash-Lite` (highest free quota), `2.5 Flash`, `2.0 Flash-Lite`, `2.0 Flash`, `2.5 Pro`, and `Gemini TTS`, with a **Live API Usage & Quota Meter** and **429 Circuit Breaker** (automatically falls back to Local Mana Iranian voice if Google's 10/day free TTS cap is hit).
+- **Google Gemini:** Selectable `2.5 Flash-Lite` (highest free quota), `2.5 Flash`, `2.5 Pro`, and `Gemini TTS`, with a **Live API Usage & Quota Meter** and **429 Circuit Breaker** (automatically falls back to Local Mana Iranian voice if Google's 10/day free TTS cap is hit).
 - **OpenAI:** `Whisper-1`, `GPT-4o Mini`, and `TTS-1`.
 - **ElevenLabs:** `Multilingual v2` built-in voices + **Custom Iranian Voice ID** input.
 
-| 1-Click Setup Preset | Engines | Best For |
+| Setup | Engines | Best For |
 | :--- | :--- | :--- |
-| **Hybrid Free ★** | Local Whisper Base + **Gemini 2.5 Flash-Lite** (5× batched) + **Local Mana Iranian TTS** | Best free quality & unlimited dubbing (avoids 10/day free Gemini TTS cap) |
-| **100% Offline** | Auto-picks best local WebGPU/CPU tier (zero API keys) | 100% private in-browser dubbing with zero rate limits |
-| **Gemini Full (Paid)** | Gemini ASR + Gemini MT + Gemini TTS | Zero downloads, studio Iranian/Dari voice (paid billing recommended) |
-| **ElevenLabs Studio** | Smart MT (Gemini/OpenAI/Local) + ElevenLabs Voice | Studio-grade dubbing with custom Iranian voices |
+| **Auto ★** | Tests this computer (memory, graphics card, a short speed test) and takes the best local models that keep up with the video. Drops to the small translator when memory gets low | Everyone |
+| **Light** | Mozilla translator + Mana voice, all on the processor | Any laptop |
+| **Better Translation** | Gemma 4 E2B + Mana voice | Computers with a good graphics card |
+| **Subtitles Only** | Mozilla translator, no voice | Very old laptops |
+| **Advanced: with an API key** | Gemini for the translation, Gemini for everything, or the ElevenLabs voice | People who already have a key |
 
 ### Performance, UX & Cross-OS Polish
 - **Simple Toolbar Popup:** One screen with languages, output mode, a large Start/Stop button and two volume sliders (`FA` RTL & `EN` LTR).
@@ -114,7 +114,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) and [ARCHITECTURE.md](./ARCHITECTURE.md
 ## License, Third-Party Attributions & Copyright
 
 - **AvaDub Source Code:** Licensed under the **[MIT License](./LICENSE)** (`Copyright (c) 2026 AvaDub Contributors`).
-- **Bundled Third-Party Software & WASM Runtimes:** Built extension packages (`dist/`) include third-party open-source components under their respective licenses — including `@huggingface/transformers` (`Apache-2.0`), `@mlc-ai/web-llm` (`Apache-2.0`), `onnxruntime-web` (`MIT`), `@diffusionstudio/piper-wasm` (`MIT`), and **`eSpeak NG`** (`GNU GPL-3.0-or-later`, compiled inside `wasm/piper_phonemize.wasm` & `.data`).
-- **Optional On-Demand AI Models:** AvaDub does **not** bundle or redistribute AI model weights. Models are downloaded directly by the user from Hugging Face under each upstream model's own license (e.g., MIT for Whisper/Moonshine EN/Silero VAD, Apache-2.0 for Qwen 3/3.5/SmolLM3, Gemma Terms of Use, Llama 3.2 Community License, CC-BY-NC-4.0 for NLLB-200, and per-voice Piper licenses).
+- **Bundled Third-Party Software & WASM Runtimes:** Built extension packages (`dist/`) include third-party open-source components under their respective licenses — including `@huggingface/transformers` (`Apache-2.0`), `@mlc-ai/web-llm` (`Apache-2.0`), `onnxruntime-web` (`MIT`), `@diffusionstudio/piper-wasm` (`MIT`), `fxtranslate` (`MPL-2.0`, compiled inside `wasm/translator.wasm`), and **`eSpeak NG`** (`GNU GPL-3.0-or-later`, compiled inside `wasm/piper_phonemize.wasm` & `.data`).
+- **AI Models:** Built packages include one small model, Mozilla's English → Persian translator (`MPL-2.0`). All other models are optional: the user downloads them directly from Hugging Face or Mozilla under each model's own license (e.g., MIT for Whisper/Moonshine EN/Silero VAD, the Gemma terms, CC-BY-NC-4.0 for NLLB-200, and per-voice Piper licenses).
 - **Full Attributions:** See **[THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md)** (also included inside every release `.zip`).
 - **Trademarks & Media Copyright:** AvaDub is an independent open-source project and is not affiliated with Google, YouTube, Brave, Microsoft, OpenAI, ElevenLabs, Meta, Alibaba Cloud, Hugging Face, Useful Sensors, or Rhasspy. All trademarks belong to their respective owners. Users are responsible for respecting applicable media copyrights and website/API Terms of Service.
