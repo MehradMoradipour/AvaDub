@@ -6,7 +6,10 @@ import { expect, test } from '../fixtures';
 
 const PANES = ['general', 'sound', 'models', 'keys', 'words', 'activity', 'help'];
 
-const openPane = (page: Page, pane: string) => page.locator(`nav a[href="#${pane}"]`).click();
+const openPane = async (page: Page, pane: string) => {
+  await page.locator(`nav a[href="#${pane}"]`).click();
+  await expect(page.locator(`#pane-${pane}`)).toBeVisible();
+};
 
 test('every control with a setting is stored and shown again', async ({ app }) => {
   const { settings } = app;
