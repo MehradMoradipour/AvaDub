@@ -127,6 +127,55 @@ function buildDiagnosticReportText(): string {
   });
 }
 
+function hasKeyForProvider(provider: string): boolean {
+  if (provider === 'gemini') return Boolean(settings.geminiApiKey?.trim());
+  if (provider === 'openai') return Boolean(settings.openaiApiKey?.trim());
+  if (provider === 'elevenlabs') return Boolean(settings.elevenlabsApiKey?.trim());
+  return true;
+}
+
+function getMissingCloudKeyCount(): number {
+  const providers = new Set<string>([
+    settings.asrProvider,
+    settings.mtProvider,
+    ...(settings.outputMode !== 'subtitles' ? [settings.ttsProvider] : []),
+  ]);
+  let missing = 0;
+  for (const p of providers) {
+    if (p !== 'local' && !hasKeyForProvider(p)) missing += 1;
+  }
+  return missing;
+}
+
+function getActiveSetupLabel(): string {
+  const t = getTranslations(settings.uiLanguage);
+  if (
+    settings.asrProvider === 'local' &&
+    settings.mtProvider === 'gemini' &&
+    settings.ttsProvider === 'local'
+  ) {
+    return t.presetHybridFree;
+  }
+  if (
+    settings.asrProvider === 'gemini' &&
+    settings.mtProvider === 'gemini' &&
+    settings.ttsProvider === 'gemini'
+  ) {
+    return t.presetGeminiStudio;
+  }
+  if (settings.ttsProvider === 'elevenlabs') {
+    return t.presetProStudio;
+  }
+  if (
+    settings.asrProvider === 'local' &&
+    settings.mtProvider === 'local' &&
+    settings.ttsProvider === 'local'
+  ) {
+    return t.tierShort[settings.tier];
+  }
+  return 'Hybrid';
+}
+
 function populateModelSelects(): void {
   const isFa = settings.uiLanguage === 'fa';
   const fill = (
@@ -139,24 +188,47 @@ function populateModelSelects(): void {
     for (const opt of options) {
       const el = document.createElement('option');
       el.value = opt.id;
-      const sizeStr = opt.approxMB > 0 ? ` (~${opt.approxMB} MB)` : '';
+      const sizeStr = opt.approxMB > 0 ? ` · ${opt.approxMB} MB` : '';
       el.textContent = `${isFa ? opt.nameFa : opt.nameEn}${sizeStr}`;
       sel.appendChild(el);
     }
     sel.value = selectedValue;
   };
 
-  fill('select-asr-model', ASR_MODEL_OPTIONS, settings.asrModelId);
-  fill('select-mt-model', MT_MODEL_OPTIONS, settings.mtModelId);
+  const fillStatic = (id: string, label: string) => {
+    const sel = byId<HTMLSelectElement>(id);
+    sel.innerHTML = '';
+    const el = document.createElement('option');
+    el.value = label;
+    el.textContent = label;
+    sel.appendChild(el);
+    sel.value = label;
+  };
 
-  // Dynamically show either Local Piper voices OR the selected Cloud API's voices!
+  if (settings.asrProvider === 'gemini') {
+    fillStatic('select-asr-model', 'Gemini 2.5 Flash');
+  } else if (settings.asrProvider === 'openai') {
+    fillStatic('select-asr-model', 'OpenAI Whisper-1');
+  } else {
+    fill('select-asr-model', ASR_MODEL_OPTIONS, settings.asrModelId);
+  }
+
+  if (settings.mtProvider === 'gemini') {
+    fillStatic('select-mt-model', 'Gemini 2.5 Flash');
+  } else if (settings.mtProvider === 'openai') {
+    fillStatic('select-mt-model', 'OpenAI GPT-4o Mini');
+  } else {
+    fill('select-mt-model', MT_MODEL_OPTIONS, settings.mtModelId);
+  }
+
+  // Dynamically show either Local Piper voices OR the selected Cloud API's voices
   const ttsSel = byId<HTMLSelectElement>('select-tts-model');
   if (settings.ttsProvider === 'gemini') {
     ttsSel.innerHTML = '';
     for (const v of GEMINI_TTS_VOICES) {
       const el = document.createElement('option');
       el.value = v.id;
-      el.textContent = `Gemini TTS — ${isFa ? v.labelFa : v.labelEn}`;
+      el.textContent = isFa ? v.labelFa : v.labelEn;
       ttsSel.appendChild(el);
     }
     ttsSel.value = settings.geminiVoiceName || 'Aoede';
@@ -165,7 +237,7 @@ function populateModelSelects(): void {
     for (const v of OPENAI_TTS_VOICES) {
       const el = document.createElement('option');
       el.value = v.id;
-      el.textContent = `OpenAI TTS — ${isFa ? v.labelFa : v.labelEn}`;
+      el.textContent = isFa ? v.labelFa : v.labelEn;
       ttsSel.appendChild(el);
     }
     ttsSel.value = settings.openaiVoiceName || 'nova';
@@ -174,7 +246,7 @@ function populateModelSelects(): void {
     for (const v of ELEVENLABS_VOICES) {
       const el = document.createElement('option');
       el.value = v.id;
-      el.textContent = `ElevenLabs — ${isFa ? v.labelFa : v.labelEn}`;
+      el.textContent = isFa ? v.labelFa : v.labelEn;
       ttsSel.appendChild(el);
     }
     ttsSel.value = settings.elevenlabsVoiceId || '21m00Tcm4TlvDq8ikWAM';
@@ -196,11 +268,12 @@ function renderWaveform(level: number, step: LiveStep): void {
   wave.classList.toggle('live', isLive);
   wave.classList.toggle('busy', isBusy);
 
-  const weights = [0.45, 0.75, 1.0, 0.85, 1.0, 0.7, 0.45];
-  const baseLevel = isBusy ? 0.35 : isLive ? Math.max(0.15, level) : 0.08;
+  const weights = [0.5, 0.85, 1.0, 0.8, 0.5];
+  const baseLevel = isBusy ? 0.35 : isLive ? Math.max(0.15, level) : 0.1;
   bars.forEach((bar, i) => {
     const jitter = isLive || isBusy ? 0.8 + ((Date.now() / 140 + i) % 4) * 0.1 : 1;
-    const px = Math.round(4 + Math.min(1, baseLevel * weights[i] * jitter) * 20);
+    const w = weights[i % weights.length];
+    const px = Math.round(4 + Math.min(1, baseLevel * w * jitter) * 16);
     bar.style.height = `${px}px`;
   });
 }
@@ -282,13 +355,9 @@ function renderStageRow(stage: PipelineStage, modelId: string): void {
   sel.disabled = stage !== 'tts' && provider !== 'local';
 
   if (provider !== 'local') {
-    const labelMap: Record<string, string> = {
-      gemini: `Gemini ${t.apiBadgeActive}`,
-      openai: `OpenAI ${t.apiBadgeActive}`,
-      elevenlabs: `ElevenLabs ${t.apiBadgeActive}`,
-    };
-    badge.className = 'pill-badge cached';
-    badge.textContent = labelMap[provider] || t.apiBadgeActive;
+    const keyPresent = hasKeyForProvider(provider);
+    badge.className = keyPresent ? 'pill-badge cached' : 'pill-badge needs-dl';
+    badge.textContent = keyPresent ? t.apiBadgeActive : t.apiBadgeKeyNeeded;
     progWrap.classList.add('hidden');
     delBtn.classList.add('hidden');
     return;
@@ -466,15 +535,17 @@ function renderI18n(): void {
   byId('preset-pro-studio').classList.toggle('active', isProStudio);
   byId('preset-all-local').classList.toggle('active', isAllLocal);
 
+  const syncInputVal = (id: string, val: string, placeholder: string) => {
+    const el = byId<HTMLInputElement>(id);
+    el.placeholder = placeholder;
+    if (document.activeElement !== el) el.value = val;
+  };
   byId('lbl-gemini-title').textContent = t.geminiCardTitle;
-  byId<HTMLInputElement>('input-gemini-key').placeholder = t.geminiKeyPlaceholder;
-  byId<HTMLInputElement>('input-gemini-key').value = settings.geminiApiKey || '';
+  syncInputVal('input-gemini-key', settings.geminiApiKey || '', t.geminiKeyPlaceholder);
   byId('link-gemini-key').textContent = t.geminiGetKeyLink;
   byId('lbl-more-keys').textContent = t.moreKeysTitle;
-  byId<HTMLInputElement>('input-openai-key').placeholder = t.openaiKeyPlaceholder;
-  byId<HTMLInputElement>('input-openai-key').value = settings.openaiApiKey || '';
-  byId<HTMLInputElement>('input-elevenlabs-key').placeholder = t.elevenlabsKeyPlaceholder;
-  byId<HTMLInputElement>('input-elevenlabs-key').value = settings.elevenlabsApiKey || '';
+  syncInputVal('input-openai-key', settings.openaiApiKey || '', t.openaiKeyPlaceholder);
+  syncInputVal('input-elevenlabs-key', settings.elevenlabsApiKey || '', t.elevenlabsKeyPlaceholder);
 
   byId('lbl-step-hear').textContent = t.stepHear;
   byId('lbl-step-text').textContent = t.stepText;
@@ -588,13 +659,36 @@ function renderState(): void {
   memPill.textContent = t.memoryStateLabels[memState];
   memPill.className = `chip ${memState === 'warm-ram' ? 'warm' : 'subtle'}`;
 
+  const missingCloudKeys = getMissingCloudKeyCount();
+  const setupLabel = getActiveSetupLabel();
   const summaryDot = byId('summary-dot');
-  summaryDot.classList.toggle('ready', missingCount === 0);
-  byId('summary-text').textContent =
-    missingCount === 0
-      ? `${t.tierShort[settings.tier]} • ${t.modelsSummaryReady}`
-      : `${t.tierShort[settings.tier]} • ${t.modelsSummaryMissing} (~${missingMB} MB)`;
+  summaryDot.classList.toggle('ready', missingCount === 0 && missingCloudKeys === 0);
+  if (missingCloudKeys > 0) {
+    byId('summary-text').textContent = `${setupLabel} · ${t.apiBadgeKeyNeeded}`;
+  } else if (missingCount === 0) {
+    byId('summary-text').textContent = `${setupLabel} · ${t.modelsSummaryReady}`;
+  } else {
+    byId('summary-text').textContent = `${setupLabel} · ${t.modelsSummaryMissing} (~${missingMB} MB)`;
+  }
   byId('summary-link').textContent = t.manageModelsLink;
+
+  // Smart BYOK API Keys badge & auto-expand when a selected cloud provider needs a key
+  const apiBadge = byId('badge-api-keys');
+  const hasAnyKey = Boolean(
+    settings.geminiApiKey?.trim() ||
+      settings.openaiApiKey?.trim() ||
+      settings.elevenlabsApiKey?.trim()
+  );
+  if (missingCloudKeys > 0) {
+    apiBadge.textContent = t.apiBadgeKeyNeeded;
+    apiBadge.className = 'pill-badge needs-dl';
+    byId<HTMLDetailsElement>('api-keys-details').open = true;
+  } else if (hasAnyKey) {
+    apiBadge.textContent = t.apiKeySavedBadge;
+    apiBadge.className = 'pill-badge cached';
+  } else {
+    apiBadge.className = 'pill-badge subtle hidden';
+  }
 
   const cta = byId<HTMLButtonElement>('btn-toggle-dub');
   if (running) {
@@ -629,11 +723,12 @@ function renderState(): void {
     state?.storage?.totalCachedBytes ?? 0
   );
 
-  // Show 2-click first-time starter card only when zero models are cached and not downloading
+  // Show slim first-time starter banner only when zero models are cached, no API keys set, and not downloading
   const showOnboarding =
     !onboardingDismissed &&
     Boolean(state?.storage) &&
     (state?.storage?.totalCachedBytes ?? 0) === 0 &&
+    !hasAnyKey &&
     !state?.isDownloading &&
     !running;
   byId('onboarding-card').classList.toggle('hidden', !showOnboarding);
@@ -799,21 +894,25 @@ function bindEvents(): void {
     });
   });
 
-  byId<HTMLInputElement>('input-gemini-key').addEventListener('change', (e) => {
-    void updateSettings({
-      geminiApiKey: (e.target as HTMLInputElement).value.trim(),
+  const bindApiKeyInput = (
+    id: string,
+    field: 'geminiApiKey' | 'openaiApiKey' | 'elevenlabsApiKey'
+  ) => {
+    let timer: number | undefined;
+    const el = byId<HTMLInputElement>(id);
+    const saveNow = () => {
+      window.clearTimeout(timer);
+      void updateSettings({ [field]: el.value.trim() });
+    };
+    el.addEventListener('input', () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(saveNow, 250);
     });
-  });
-  byId<HTMLInputElement>('input-openai-key').addEventListener('change', (e) => {
-    void updateSettings({
-      openaiApiKey: (e.target as HTMLInputElement).value.trim(),
-    });
-  });
-  byId<HTMLInputElement>('input-elevenlabs-key').addEventListener('change', (e) => {
-    void updateSettings({
-      elevenlabsApiKey: (e.target as HTMLInputElement).value.trim(),
-    });
-  });
+    el.addEventListener('change', saveNow);
+  };
+  bindApiKeyInput('input-gemini-key', 'geminiApiKey');
+  bindApiKeyInput('input-openai-key', 'openaiApiKey');
+  bindApiKeyInput('input-elevenlabs-key', 'elevenlabsApiKey');
 
   // 1-Click Hybrid & API Presets
   byId('preset-hybrid-free').addEventListener('click', () => {

@@ -21,8 +21,8 @@ export interface SelectableModelOption {
 export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
   {
     id: 'onnx-community/whisper-tiny',
-    nameEn: 'Whisper Tiny (Fastest / CPU)',
-    nameFa: 'Whisper Tiny (سریع‌ترین / سبک)',
+    nameEn: 'Whisper Tiny · Fast CPU',
+    nameFa: 'Whisper Tiny · سبک و سریع',
     approxMB: 95,
     store: 'cache-api',
     sourceLabel: 'Hugging Face (ONNX)',
@@ -32,8 +32,8 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'onnx-community/whisper-base',
-    nameEn: 'Whisper Base (Balanced)',
-    nameFa: 'Whisper Base (متعادل)',
+    nameEn: 'Whisper Base · Balanced',
+    nameFa: 'Whisper Base · متعادل',
     approxMB: 165,
     store: 'cache-api',
     sourceLabel: 'Hugging Face (ONNX)',
@@ -43,8 +43,8 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'onnx-community/whisper-small',
-    nameEn: 'Whisper Small (High Accuracy)',
-    nameFa: 'Whisper Small (دقت بالا)',
+    nameEn: 'Whisper Small · Accurate',
+    nameFa: 'Whisper Small · دقت بالا',
     approxMB: 360,
     store: 'cache-api',
     sourceLabel: 'Hugging Face (ONNX)',
@@ -54,8 +54,8 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'onnx-community/whisper-large-v3-turbo',
-    nameEn: 'Whisper Large v3 Turbo (Best / GPU)',
-    nameFa: 'Whisper Large v3 Turbo (قوی‌ترین / GPU)',
+    nameEn: 'Whisper Large v3 · Best GPU',
+    nameFa: 'Whisper Large v3 · بهترین GPU',
     approxMB: 950,
     store: 'cache-api',
     sourceLabel: 'Hugging Face (ONNX)',
@@ -68,8 +68,8 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
 export const MT_MODEL_OPTIONS: SelectableModelOption[] = [
   {
     id: 'Xenova/nllb-200-distilled-600M',
-    nameEn: 'NLLB-200 Distilled 600M (Fast & Reliable CPU/GPU)',
-    nameFa: 'NLLB-200 600M (سریع و پایدار روی CPU و GPU)',
+    nameEn: 'NLLB-200 600M · CPU/GPU',
+    nameFa: 'NLLB-200 600M · پایدار CPU/GPU',
     approxMB: 860,
     store: 'cache-api',
     sourceLabel: 'Hugging Face (ONNX)',
@@ -80,8 +80,8 @@ export const MT_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'gemma-2-2b-it-q4f16_1-MLC-1k',
-    nameEn: 'Gemma 2 2B WebLLM (Fluent Persian ~400ms / 8 GB+ GPU)',
-    nameFa: 'Gemma 2 2B WebLLM (ترجمه روان فارسی ~۴۰۰ms / رم ۸+)',
+    nameEn: 'Gemma 2 2B · Fast GPU',
+    nameFa: 'Gemma 2 2B · فارسی روان GPU',
     approxMB: 1350,
     store: 'cache-api',
     sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
@@ -92,8 +92,8 @@ export const MT_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'gemma-2-9b-it-q4f16_1-MLC',
-    nameEn: 'Gemma 2 9B WebLLM (Studio Persian / 16 GB+ RAM GPU)',
-    nameFa: 'Gemma 2 9B WebLLM (بهترین ترجمه محلی فارسی / رم ۱۶+)',
+    nameEn: 'Gemma 2 9B · 16GB+ GPU',
+    nameFa: 'Gemma 2 9B · رم ۱۶+ GPU',
     approxMB: 5200,
     store: 'cache-api',
     sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
@@ -104,8 +104,8 @@ export const MT_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'chrome-built-in-translator',
-    nameEn: 'Browser Built-in Translator (0 MB, NLLB fallback)',
-    nameFa: 'مترجم داخلی مرورگر (۰ مگابایت، جایگزین NLLB)',
+    nameEn: 'Browser Built-in · 0 MB',
+    nameFa: 'مترجم داخلی مرورگر · ۰ MB',
     approxMB: 0,
     store: 'built-in',
     sourceLabel: 'Browser Built-in',
@@ -117,8 +117,8 @@ export const MT_MODEL_OPTIONS: SelectableModelOption[] = [
 export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
   {
     id: 'browser-speech-synthesis',
-    nameEn: 'Browser / OS Voice (0 MB, Instant)',
-    nameFa: 'صدای پیش‌فرض سیستم (۰ مگابایت، فوری)',
+    nameEn: 'System Voice · 0 MB',
+    nameFa: 'صدای سیستم · ۰ MB',
     approxMB: 0,
     store: 'built-in',
     sourceLabel: 'OS Built-in',
@@ -126,8 +126,8 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'fa_IR-mana-medium',
-    nameEn: 'Piper Persian — Mana (Mana-TTS, Recommended)',
-    nameFa: 'صدای عصبی فارسی مانا (Mana-TTS — پیشنهادی)',
+    nameEn: 'Mana · Persian ★',
+    nameFa: 'مانا · فارسی ★',
     approxMB: 63,
     store: 'opfs',
     sourceLabel: 'Hugging Face (Mana-Persian-Piper)',
@@ -135,8 +135,8 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'fa_IR-ganji-medium',
-    nameEn: 'Piper Persian — Ganji (Conversational)',
-    nameFa: 'صدای عصبی فارسی گنجی (محاوره‌ای)',
+    nameEn: 'Ganji · Casual Persian',
+    nameFa: 'گنجی · فارسی محاوره‌ای',
     approxMB: 63,
     store: 'opfs',
     sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
@@ -144,8 +144,8 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'fa_IR-ganji_adabi-medium',
-    nameEn: 'Piper Persian — Ganji Adabi (Clear Formal)',
-    nameFa: 'صدای عصبی فارسی گنجی ادبی (رسمی و شمرده)',
+    nameEn: 'Ganji Adabi · Formal',
+    nameFa: 'گنجی ادبی · فارسی رسمی',
     approxMB: 63,
     store: 'opfs',
     sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
@@ -153,8 +153,8 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'fa_IR-reza_ibrahim-medium',
-    nameEn: 'Piper Persian — Reza Ibrahim',
-    nameFa: 'صدای عصبی فارسی رضا ابراهیم',
+    nameEn: 'Reza Ibrahim · Persian',
+    nameFa: 'رضا ابراهیم · فارسی',
     approxMB: 63,
     store: 'opfs',
     sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
@@ -162,8 +162,8 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'fa_IR-amir-medium',
-    nameEn: 'Piper Persian — Amir',
-    nameFa: 'صدای عصبی فارسی امیر',
+    nameEn: 'Amir · Persian',
+    nameFa: 'امیر · فارسی',
     approxMB: 63,
     store: 'opfs',
     sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
@@ -171,8 +171,8 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'fa_IR-gyro-medium',
-    nameEn: 'Piper Persian — Gyro',
-    nameFa: 'صدای عصبی فارسی گیرو',
+    nameEn: 'Gyro · Persian',
+    nameFa: 'گیرو · فارسی',
     approxMB: 63,
     store: 'opfs',
     sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
@@ -180,8 +180,8 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'en_US-hfc_female-medium',
-    nameEn: 'Piper English — Female (Neural)',
-    nameFa: 'صدای عصبی انگلیسی Piper — زن',
+    nameEn: 'HFC Female · English',
+    nameFa: 'انگلیسی زن · Piper',
     approxMB: 63,
     store: 'opfs',
     sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
@@ -189,8 +189,8 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'en_US-lessac-medium',
-    nameEn: 'Piper English — Lessac (Neural)',
-    nameFa: 'صدای عصبی انگلیسی Piper — Lessac',
+    nameEn: 'Lessac · English',
+    nameFa: 'انگلیسی Lessac · Piper',
     approxMB: 63,
     store: 'opfs',
     sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
