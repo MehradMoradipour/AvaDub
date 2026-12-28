@@ -224,22 +224,36 @@
       <section id="pane-models">
         <h2 data-t="settings.onThisComputer"></h2>
         <div id="local-presets" class="group" role="radiogroup" data-t-label="settings.onThisComputer"></div>
+        <div id="auto-card" class="group">
+          <div class="row slider">
+            <span class="text" role="status">
+              <span id="auto-title"></span>
+              <small id="auto-detail"></small>
+            </span>
+            <button id="auto-start" class="button" type="button"></button>
+            <button id="auto-cancel" class="button" type="button" data-t="settings.cancel"></button>
+            <progress id="auto-progress" max="100" value="0"></progress>
+          </div>
+          <div id="auto-upgrade" class="row"></div>
+        </div>
         <p class="hint" data-t="settings.onThisComputerHint"></p>
 
         <h2 data-t="settings.withKey"></h2>
         <div id="online-presets" class="group" role="radiogroup" data-t-label="settings.withKey"></div>
         <p class="hint" data-t="settings.withKeyHint"></p>
 
-        <h2 data-t="settings.download"></h2>
-        <div class="group">
-          <div class="row slider">
-            <span id="download-text" class="text" role="status"></span>
-            <button id="download-start" class="button primary" type="button"></button>
-            <button id="download-cancel" class="button" type="button" data-t="settings.cancel"></button>
-            <progress id="download-progress" max="100" value="0"></progress>
+        <div id="download-section">
+          <h2 data-t="settings.download"></h2>
+          <div class="group">
+            <div class="row slider">
+              <span id="download-text" class="text" role="status"></span>
+              <button id="download-start" class="button primary" type="button"></button>
+              <button id="download-cancel" class="button" type="button" data-t="settings.cancel"></button>
+              <progress id="download-progress" max="100" value="0"></progress>
+            </div>
           </div>
+          <p id="download-hint" class="hint" data-t="settings.downloadHint"></p>
         </div>
-        <p id="download-hint" class="hint" data-t="settings.downloadHint"></p>
 
         <h2 data-t="settings.stages.asr"></h2>
         <div class="group" data-stage="asr"></div>
@@ -247,6 +261,36 @@
         <div class="group" data-stage="mt"></div>
         <h2 data-t="settings.stages.tts"></h2>
         <div class="group" data-stage="tts"></div>
+
+        <div class="group single">
+          <label class="row">
+            <span class="text">
+              <span data-t="settings.experimentalShow"></span>
+              <small data-t="settings.experimentalHint"></small>
+            </span>
+            <input id="experimental" type="checkbox" role="switch" />
+          </label>
+        </div>
+
+        <h2 id="own-title"></h2>
+        <div class="group">
+          <form id="own-form" class="row">
+            <input
+              id="own-link"
+              type="text"
+              dir="ltr"
+              placeholder="https://huggingface.co/…"
+              data-t-label="settings.ownLink"
+            />
+            <button id="own-check" class="button" type="submit" data-t="settings.ownCheck"></button>
+          </form>
+          <div id="own-answer" class="row" role="status" hidden></div>
+        </div>
+        <div id="own-models" class="group single" hidden></div>
+        <details>
+          <summary data-t="settings.ownGuide"></summary>
+          <div id="own-guide"></div>
+        </details>
 
         <h2 data-t="settings.storage"></h2>
         <div id="installed" class="group"></div>
@@ -381,6 +425,30 @@
         <div class="actions">
           <button id="export" class="button" type="button" data-t="settings.export"></button>
         </div>
+
+        <h2 data-t="settings.developer"></h2>
+        <div class="group">
+          <label class="row">
+            <span class="text">
+              <span data-t="settings.developerLog"></span>
+              <small data-t="settings.developerLogHint"></small>
+            </span>
+            <input id="developer-mode" type="checkbox" role="switch" />
+          </label>
+        </div>
+        <div id="comparison">
+          <h2 data-t="settings.compare"></h2>
+          <div id="compare-models" class="group"></div>
+          <div class="group single">
+            <div class="row slider">
+              <span id="compare-text" class="text" role="status"></span>
+              <button id="compare-start" class="button" type="button" data-t="settings.compareStart"></button>
+              <button id="compare-cancel" class="button" type="button" data-t="settings.cancel"></button>
+              <progress id="compare-progress" max="100" value="0"></progress>
+            </div>
+          </div>
+          <p class="hint" data-t="settings.compareHint"></p>
+        </div>
       </section>
 
       <section id="pane-help">
@@ -450,7 +518,7 @@
     <dialog id="confirm" role="alertdialog" aria-labelledby="confirm-title">
       <form method="dialog">
         <strong id="confirm-title"></strong>
-        <p data-t="settings.deleteHint"></p>
+        <p id="confirm-hint"></p>
         <div>
           <button class="button" value="cancel" autofocus data-t="settings.cancel"></button>
           <button class="button destructive" value="delete" data-t="settings.deleteConfirm"></button>

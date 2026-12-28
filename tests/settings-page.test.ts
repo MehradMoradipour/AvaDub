@@ -4,6 +4,7 @@ import { completePatch } from '../src/popup/store';
 import { formatSize, getText } from '../src/popup/ui';
 import { getTranslations, type Translations } from '../src/shared/i18n';
 import { PRESETS } from '../src/shared/presets';
+import { NLLB_MODEL_ID } from '../src/shared/tiers';
 import { DEFAULT_SETTINGS, type AvaDubSettings } from '../src/shared/types';
 
 const PAGES = ['quick.html', 'popup.html'].map((name) =>
@@ -64,6 +65,18 @@ describe('Popup and settings page', () => {
     const withOwnVoice = { ...DEFAULT_SETTINGS, ttsModelId: 'fa_IR-ganji-medium' };
     expect(completePatch({ targetLang: 'prs' }, withOwnVoice)).toEqual({ targetLang: 'prs' });
     expect(completePatch({ targetLang: 'en' }, withOwnVoice).ttsModelId).toMatch(/^en_/);
+  });
+
+  it('switches Auto off when a model is chosen by hand, but not for a voice', () => {
+    expect(completePatch({ mtModelId: NLLB_MODEL_ID }, DEFAULT_SETTINGS).autoMode).toBe(false);
+    expect(completePatch({ asrProvider: 'gemini' }, DEFAULT_SETTINGS).autoMode).toBe(false);
+    expect(completePatch({ ttsModelId: 'fa_IR-ganji-medium' }, DEFAULT_SETTINGS)).not.toHaveProperty(
+      'autoMode'
+    );
+    for (const preset of PRESETS) {
+      const patch = preset.apply(DEFAULT_SETTINGS, null);
+      expect(completePatch(patch, DEFAULT_SETTINGS).autoMode).toBe(preset.id === 'auto');
+    }
   });
 
   it('writes sizes in the language of the page', () => {

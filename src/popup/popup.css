@@ -149,7 +149,7 @@ a.hint {
     center / contain;
 }
 
-.preset:hover {
+.preset:not(:has(:disabled)):hover {
   border-radius: 12px;
   background: var(--fill);
 }
@@ -157,6 +157,49 @@ a.hint {
 .preset:has(:focus-visible) {
   border-radius: 12px;
   outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.preset:has(:disabled),
+.choice:has(:disabled) {
+  opacity: 0.55;
+}
+
+/* A box that belongs to the one above it */
+.group + .group,
+.group.single {
+  margin-top: 10px;
+}
+
+#own-link {
+  flex: 1 1 0;
+}
+
+details {
+  margin-top: 10px;
+  padding-inline: 14px;
+}
+
+summary {
+  width: fit-content;
+  color: var(--link);
+  font-size: 0.93rem;
+}
+
+details .group {
+  margin-inline: -14px;
+}
+
+details .hint {
+  padding-inline: 0;
+}
+
+ol {
+  margin: 8px 0 12px;
+  padding-inline-start: 1.3rem;
+}
+
+:lang(fa) ol {
+  list-style: persian;
 }
 
 .tag {

@@ -20,6 +20,7 @@ flowchart LR
 | :--- | :--- |
 | `src/popup/quick.*` | Toolbar popup on one screen: languages, output mode, Start/Stop, dub and original volume, one plain status line (`src/shared/status-text.ts`) |
 | `src/popup/popup.*` | Settings page in its own tab, with a sidebar of 7 panes: General, Sound & Voice, Models, API Keys, Word List, Activity, Help & About. It draws the setup list from `src/shared/presets.ts` |
+| `src/popup/auto-card.ts`, `own-models.ts`, `developer.ts`, `page.ts` | Parts of the settings page: the Auto test and its result, models added with a link, the translation log with the model comparison, and the helpers that all panes share |
 | `src/popup/ui.*`, `store.ts`, `typography.ts` | Shared by both pages: colors for light and dark mode, controls, and the settings and state they show. In the HTML, `data-t` names the text of an element and `data-setting` the setting of a control |
 | `src/background/service-worker.ts` | MV3 lifecycle, state restore after the browser stopped the worker (every event waits for it), `tabCapture` stream acquisition/recovery, MAIN-world `yt-bridge.js` injection on open tabs, state & settings persistence |
 | `src/offscreen/offscreen.ts` | Persistent `AudioContext`, `AudioWorklet`, Silero VAD v5, 45s YouTube SRT look-ahead + 5× batch Gemini MT, 429 circuit breaker + local fallback, auto speaker gender voice switching, cinema audio ducking |
