@@ -40,6 +40,7 @@ async function main() {
     'popup.html',
     'offscreen.html',
     'ai-worker.js',
+    'speaker-worker.js',
     'service-worker.js',
     'content.js',
     'yt-bridge.js',

@@ -70,3 +70,11 @@ export function wrapPcm16ToWav(pcmBytes: Uint8Array, sampleRate = 24000): ArrayB
   new Uint8Array(buf, headerBytes).set(pcmBytes);
   return buf;
 }
+
+/** Length of a 16-bit mono WAV made by this app, or 0 for other audio such as MP3. */
+export function getWavDurationMs(wav: ArrayBuffer): number {
+  if (wav.byteLength <= 44) return 0;
+  const view = new DataView(wav);
+  const isWav = view.getUint32(0) === 0x52494646; // "RIFF"
+  return isWav ? ((wav.byteLength - 44) / (2 * view.getUint32(24, true))) * 1000 : 0;
+}

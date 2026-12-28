@@ -53,10 +53,14 @@ export type WorkerRequest =
       type: 'INIT_TTS_ONLY';
       ttsModelId: string;
       targetLang: TargetLanguageCode;
+      /** Loads in the background, without showing a download. */
+      quiet?: boolean;
     }
   | {
       id: number;
       type: 'SYNTHESIZE_PHONEMES';
+      ttsModelId: string;
+      targetLang: TargetLanguageCode;
       phonemeIds: number[];
       rate: number;
     }
@@ -102,7 +106,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         let neuralEzafeReady = false;
         if (req.needTts) {
           await tts.init(req.ttsModelId, req.targetLang, emitProgress);
-          espeakVoice = tts.getEspeakVoice();
+          espeakVoice = tts.getEspeakVoice(req.ttsModelId, req.targetLang);
           useWebSpeech = tts.isUsingWebSpeech();
           if (isPersianLanguage(req.targetLang) && !useWebSpeech) {
             neuralEzafeReady = await ezafe.init(workerWasmBaseUrl);
@@ -145,7 +149,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         break;
       }
       case 'INIT_TTS_ONLY': {
-        await tts.init(req.ttsModelId, req.targetLang, emitProgress);
+        await tts.init(req.ttsModelId, req.targetLang, req.quiet ? undefined : emitProgress);
         if (isPersianLanguage(req.targetLang) && !tts.isUsingWebSpeech()) {
           await ezafe.init(workerWasmBaseUrl);
         }
@@ -154,7 +158,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
           type: 'RESULT',
           ok: true,
           data: {
-            espeakVoice: tts.getEspeakVoice(),
+            espeakVoice: tts.getEspeakVoice(req.ttsModelId, req.targetLang),
             useWebSpeech: tts.isUsingWebSpeech(),
             neuralEzafeReady: ezafe.isReady,
           },
@@ -162,7 +166,12 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         break;
       }
       case 'SYNTHESIZE_PHONEMES': {
-        const wavBuffer = await tts.synthesizeFromPhonemes(req.phonemeIds, req.rate);
+        const wavBuffer = await tts.synthesizeFromPhonemes(
+          req.ttsModelId,
+          req.targetLang,
+          req.phonemeIds,
+          req.rate
+        );
         self.postMessage(
           { id: req.id, type: 'RESULT', ok: true, data: wavBuffer } satisfies WorkerResponse,
           [wavBuffer]

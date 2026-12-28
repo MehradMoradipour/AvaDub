@@ -8,6 +8,7 @@ export const WEBLLM_CACHE_NAMES = ['webllm/model', 'webllm/config', 'webllm/wasm
 export const PIPER_OPFS_DIR = 'avadub-piper';
 export const VAD_OPFS_DIR = 'avadub-vad';
 export const G2P_OPFS_DIR = 'avadub-g2p';
+export const SPEAKER_OPFS_DIR = 'avadub-speaker';
 
 const TRANSFORMERS_MATCHERS = ALL_LOCAL_MODEL_IDS.filter((id) => id.includes('/')).map((id) => ({
   id,
@@ -265,7 +266,7 @@ export async function clearAllCachedModels(): Promise<StorageInventory> {
   if (typeof navigator !== 'undefined' && navigator.storage?.getDirectory) {
     try {
       const root = await navigator.storage.getDirectory();
-      for (const dirName of [PIPER_OPFS_DIR, VAD_OPFS_DIR, G2P_OPFS_DIR]) {
+      for (const dirName of [PIPER_OPFS_DIR, VAD_OPFS_DIR, G2P_OPFS_DIR, SPEAKER_OPFS_DIR]) {
         try {
           await root.removeEntry(dirName, { recursive: true });
         } catch {

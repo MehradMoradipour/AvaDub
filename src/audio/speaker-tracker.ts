@@ -1,0 +1,131 @@
+/** Below this similarity, the first second of a line belongs to somebody new. */
+const NEW_VOICE_SIMILARITY = 0.25;
+/** Longer audio is more reliable, so a new speaker is only remembered below this one. */
+const NEW_SPEAKER_SIMILARITY = 0.35;
+/** Somebody heard once and not again for this many lines was laughter, music or a mistake. */
+const FORGET_AFTER_LINES = 10;
+
+interface VoicePrint {
+  sum: Float32Array;
+  lines: number;
+}
+
+export interface TrackedSpeaker {
+  id: number;
+  /** One person can have several voice prints after two entries were merged. */
+  prints: VoicePrint[];
+  lines: number;
+  lastLine: number;
+}
+
+function dot(a: Float32Array, b: Float32Array): number {
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += a[i] * b[i];
+  return sum;
+}
+
+function similarity(a: Float32Array, b: Float32Array): number {
+  const scale = Math.sqrt(dot(a, a) * dot(b, b));
+  return scale > 0 ? dot(a, b) / scale : 0;
+}
+
+/**
+ * Tells the people in a video apart by the voice prints of their lines, while it plays.
+ * `find` only answers who is speaking. `learn` also remembers what it heard.
+ */
+export class SpeakerTracker {
+  private list: TrackedSpeaker[] = [];
+  private nextId = 1;
+  private heardLines = 0;
+  private limit: number;
+
+  constructor(limit: number) {
+    this.limit = limit;
+  }
+
+  get speakers(): readonly TrackedSpeaker[] {
+    return this.list;
+  }
+
+  reset(): void {
+    this.list = [];
+    this.nextId = 1;
+    this.heardLines = 0;
+  }
+
+  /** The most similar speaker, or null when it sounds like somebody new. */
+  find(print: Float32Array): TrackedSpeaker | null {
+    return this.match(print, NEW_VOICE_SIMILARITY);
+  }
+
+  learn(print: Float32Array): TrackedSpeaker {
+    const length = Math.sqrt(dot(print, print)) || 1;
+    const unit = print.map((value) => value / length);
+    this.heardLines += 1;
+    this.list = this.list.filter(
+      ({ lines, lastLine }) => lines > 1 || this.heardLines - lastLine <= FORGET_AFTER_LINES
+    );
+    let speaker = this.match(unit, NEW_SPEAKER_SIMILARITY);
+    if (speaker) {
+      const closest = speaker.prints.reduce((best, entry) =>
+        similarity(entry.sum, unit) > similarity(best.sum, unit) ? entry : best
+      );
+      for (let i = 0; i < unit.length; i++) closest.sum[i] += unit[i];
+      closest.lines += 1;
+    } else {
+      speaker = { id: this.nextId++, prints: [{ sum: unit, lines: 1 }], lines: 0, lastLine: 0 };
+      this.list.push(speaker);
+    }
+    speaker.lines += 1;
+    speaker.lastLine = this.heardLines;
+    return speaker;
+  }
+
+  /** Two entries are the same person. The one with the lower number stays. */
+  merge(a: number, b: number): boolean {
+    const keep = this.list.find(({ id }) => id === Math.min(a, b));
+    const drop = this.list.find(({ id }) => id === Math.max(a, b));
+    if (!keep || !drop || keep === drop) return false;
+    keep.prints.push(...drop.prints);
+    keep.lines += drop.lines;
+    keep.lastLine = Math.max(keep.lastLine, drop.lastLine);
+    this.list = this.list.filter((speaker) => speaker !== drop);
+    return true;
+  }
+
+  /** Joins the most similar speakers until no more than `limit` are left. */
+  setLimit(limit: number): void {
+    this.limit = limit;
+    while (this.list.length > limit) {
+      let closest: [number, number] = [this.list[0].id, this.list[1].id];
+      let best = -Infinity;
+      this.list.forEach((a, i) => {
+        for (const b of this.list.slice(i + 1)) {
+          const score = Math.max(
+            ...a.prints.flatMap((x) => b.prints.map((y) => similarity(x.sum, y.sum)))
+          );
+          if (score > best) {
+            best = score;
+            closest = [a.id, b.id];
+          }
+        }
+      });
+      this.merge(...closest);
+    }
+  }
+
+  private match(print: Float32Array, minimum: number): TrackedSpeaker | null {
+    let found: TrackedSpeaker | null = null;
+    let best = -Infinity;
+    for (const speaker of this.list) {
+      for (const entry of speaker.prints) {
+        const score = similarity(entry.sum, print);
+        if (score > best) {
+          best = score;
+          found = speaker;
+        }
+      }
+    }
+    return best < minimum && this.list.length < this.limit ? null : found;
+  }
+}

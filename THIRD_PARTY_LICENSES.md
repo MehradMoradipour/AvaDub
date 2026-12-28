@@ -52,9 +52,10 @@ AvaDub does **not** bundle or redistribute any AI model weights in this reposito
 | Model / Voice | Upstream Repository | License |
 | :--- | :--- | :--- |
 | **Silero VAD v5** | `onnx-community/silero-vad` (Silero Team) | **MIT** |
+| **3D-Speaker CAM++** (`speech_campplus_sv_en_voxceleb_16k`) | `csukuangfj/speaker-embedding-models` (from `modelscope/3D-Speaker`, Alibaba) | **Apache-2.0** |
 | **Persian Ezafe ALBERT** | `abreza/persian-ezafe-albert` | See upstream Hugging Face repository license |
 | **Mana Persian Piper (`fa_IR-mana-medium`)** | `MahtaFetrat/Mana-Persian-Piper` (trained on Mana-TTS) | **MIT / CC0-1.0** (see upstream repo & Mana-TTS dataset card) |
-| **Rhasspy Piper Voices** (`magnoliasis`, `ganji`, `ganji_adabi`, `reza_ibrahim`, `amir`, `gyro`, `hfc_female`, `lessac`) | `rhasspy/piper-voices` | Per-voice open license (MIT / CC-BY / CC0 — see each voice's `MODEL_CARD` in `rhasspy/piper-voices`) |
+| **Rhasspy Piper Voices** (`magnoliasis`, `ganji`, `ganji_adabi`, `reza_ibrahim`, `amir`, `gyro`, `hfc_female`, `lessac`, `kristin`, `joe`, `norman`, `john`) | `rhasspy/piper-voices` | Per-voice open license (MIT / CC-BY / CC0 — see each voice's `MODEL_CARD` in `rhasspy/piper-voices`) |
 | **Community Persian Piper Voices** (`fa_IR-mantatts-par`, `fa-haaniye_low`, `fa_en-rezahedayatfar-ibrahimwalk-medium`) | `kiarashQ/fa-ir-tts-piper-ar-mantatts-v1`, `csukuangfj/vits-piper-fa-haaniye_low`, `mah92/Reza-And-Ibrahim-FA_EN-Piper-TTS-Model` | Subject to each upstream Hugging Face repository's license & model card |
 
 ---

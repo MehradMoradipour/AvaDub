@@ -1,3 +1,5 @@
+import { getWavDurationMs } from './wav';
+
 export interface QueuedAudioItem {
   id: string;
   wavBuffer?: ArrayBuffer;
@@ -24,6 +26,8 @@ export class DubPlaybackQueue {
   private gainNode: GainNode | null = null;
   private maxQueueSize: number;
   private onSpeakingChange?: (isSpeaking: boolean) => void;
+  /** Time of the audio context at which the current clip ends. */
+  private endsAt = 0;
   /** Increases on every clear(), so a clip that is still ending can't touch the next run. */
   private runId = 0;
 
@@ -73,6 +77,15 @@ export class DubPlaybackQueue {
       this.isPlaying = false;
       this.onSpeakingChange?.(false);
     }
+  }
+
+  /** How long the current clip and the waiting ones will still take. */
+  get remainingMs(): number {
+    const current = this.activeSource && this.audioCtx ? this.endsAt - this.audioCtx.currentTime : 0;
+    return this.queue.reduce(
+      (sum, { wavBuffer }) => sum + (wavBuffer ? getWavDurationMs(wavBuffer) : 0),
+      Math.max(0, current) * 1000
+    );
   }
 
   get pendingCount(): number {
@@ -135,6 +148,7 @@ export class DubPlaybackQueue {
         resolve();
       };
       src.start();
+      this.endsAt = ctx.currentTime + buffer!.duration / src.playbackRate.value;
     });
   }
 }

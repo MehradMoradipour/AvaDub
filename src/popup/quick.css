@@ -34,6 +34,22 @@ main {
   line-height: 1.25;
 }
 
+/* Lower rows: a popup can be 600 px high, also with large text */
+#speakers .row {
+  min-height: 2.6rem;
+  padding-block: 4px;
+}
+
+/* The short choices keep their words whole */
+#speakers .segmented label {
+  min-width: max-content;
+}
+
+#speakers .segmented span {
+  min-width: 2.6rem;
+  padding-inline: 10px;
+}
+
 #toggle {
   min-height: 3.1rem;
   border-radius: 12px;

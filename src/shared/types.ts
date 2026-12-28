@@ -87,6 +87,14 @@ export type ModelsMemoryState =
 
 export type SpeakerGender = 'unknown' | 'female' | 'male';
 
+/** How many people speak in the video. 'auto' finds up to three. */
+export type SpeakerCount = 'auto' | '1' | '2' | '3';
+
+export interface SpeakerInfo {
+  id: number;
+  isSpeaking: boolean;
+}
+
 export interface ApiUsageStats {
   provider: string;
   model: string;
@@ -107,6 +115,7 @@ export interface LiveTelemetry {
   lastTtsMs: number;
   modelsMemoryState: ModelsMemoryState;
   detectedGender?: SpeakerGender;
+  speakers?: SpeakerInfo[];
   memoryUsedMB?: number;
   memoryLimitMB?: number;
 }
@@ -205,6 +214,8 @@ export interface AvaDubSettings {
   englishVoiceId: string;
   preferChromeTranslator: boolean;
   subtitleFontSize: number; // 14..32 px
+  /** Belongs to the current video, so the next one starts with 'auto' again. */
+  speakerCount: SpeakerCount;
 }
 
 export const DEFAULT_SETTINGS: AvaDubSettings = {
@@ -256,6 +267,7 @@ export const DEFAULT_SETTINGS: AvaDubSettings = {
   englishVoiceId: 'en_US-hfc_female-medium',
   preferChromeTranslator: false,
   subtitleFontSize: 20,
+  speakerCount: 'auto',
 };
 
 export interface ExtensionStateSnapshot {
@@ -297,6 +309,7 @@ export type RuntimeMessage =
       volume: number;
     }
   | { type: 'AVADUB_EXPORT_SUBTITLES' }
+  | { type: 'AVADUB_MERGE_SPEAKERS'; speakers: [number, number] }
   | { type: 'AVADUB_RUN_DEMO'; settings: AvaDubSettings }
   | {
       type: 'OFFSCREEN_START_CAPTURE';
@@ -324,6 +337,7 @@ export type RuntimeMessage =
       rate: number;
       volume: number;
     }
+  | { type: 'OFFSCREEN_MERGE_SPEAKERS'; speakers: [number, number] }
   | { type: 'OFFSCREEN_RUN_DEMO'; settings: AvaDubSettings }
   | { type: 'OFFSCREEN_STATE_EVENT'; state: Partial<ExtensionStateSnapshot> }
   | { type: 'OFFSCREEN_SUBTITLE_EVENT'; tabId: number; subtitle: SubtitlePayload }

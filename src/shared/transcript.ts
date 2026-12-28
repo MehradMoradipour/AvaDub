@@ -2,6 +2,8 @@ export interface RawCaptionEvent {
   startMs: number;
   endMs: number;
   text: string;
+  /** The captions mark another speaker at the start of this text. */
+  newSpeaker?: boolean;
 }
 
 export interface TimedSentenceCue {
@@ -9,6 +11,7 @@ export interface TimedSentenceCue {
   startMs: number;
   endMs: number;
   text: string;
+  newSpeaker?: boolean;
 }
 
 export interface VideoContextPack {
@@ -75,12 +78,28 @@ export function parseYoutubeJson3(rawJson: string): RawCaptionEvent[] {
   return raw;
 }
 
+/** Captions often write ">>" when another person starts to speak. */
+function splitAtSpeakerMarks(events: RawCaptionEvent[]): RawCaptionEvent[] {
+  return events.flatMap((event) => {
+    if (!event.text.includes('>>')) return [event];
+    const parts = event.text.split(/\s*>>+\s*/);
+    const length = parts.join('').length || 1;
+    let startMs = event.startMs;
+    return parts.flatMap((text, i) => {
+      const endMs = startMs + ((event.endMs - event.startMs) * text.length) / length;
+      const part = { startMs: Math.round(startMs), endMs: Math.round(endMs), text };
+      startMs = endMs;
+      return text ? [{ ...part, newSpeaker: i > 0 }] : [];
+    });
+  });
+}
+
 /**
  * Merges fragmented or punctuation-less YouTube caption cues into clean,
  * complete sentences so Persian translation has full grammatical context.
  */
 export function mergeIntoFullSentences(
-  rawEvents: RawCaptionEvent[],
+  captionEvents: RawCaptionEvent[],
   options?: {
     pauseGapMs?: number;
     maxWords?: number;
@@ -88,6 +107,7 @@ export function mergeIntoFullSentences(
     minWordsForPauseSplit?: number;
   }
 ): TimedSentenceCue[] {
+  const rawEvents = splitAtSpeakerMarks(captionEvents);
   if (!rawEvents.length) return [];
 
   const pauseGapMs = options?.pauseGapMs ?? 650;
@@ -100,6 +120,7 @@ export function mergeIntoFullSentences(
   let bufStartMs = 0;
   let bufEndMs = 0;
   let bufWords = 0;
+  let bufNewSpeaker = false;
 
   const flush = () => {
     const cleaned = bufText.replace(/\s+/g, ' ').trim();
@@ -109,8 +130,10 @@ export function mergeIntoFullSentences(
         startMs: bufStartMs,
         endMs: Math.max(bufEndMs, bufStartMs + 1200),
         text: cleaned,
+        ...(bufNewSpeaker && { newSpeaker: true }),
       });
     }
+    bufNewSpeaker = false;
     bufText = '';
     bufStartMs = 0;
     bufEndMs = 0;
@@ -124,6 +147,12 @@ export function mergeIntoFullSentences(
       .replace(/\s+/g, ' ')
       .trim();
     if (!cleanPiece) continue;
+
+    // Two people never share a line, because each one gets an own voice
+    if (ev.newSpeaker) {
+      flush();
+      bufNewSpeaker = true;
+    }
 
     // If there is a long silence gap before this cue and we already have a phrase, flush first
     if (bufWords >= minWordsForPauseSplit && ev.startMs - bufEndMs >= pauseGapMs) {
@@ -164,7 +193,9 @@ export function mergeIntoFullSentences(
         startMs: bufStartMs,
         endMs: Math.max(bufStartMs + 900, splitMs),
         text: head,
+        ...(bufNewSpeaker && { newSpeaker: true }),
       });
+      bufNewSpeaker = false;
       bufText = tail;
       bufStartMs = Math.max(bufStartMs + 900, splitMs);
       bufWords = tail.split(/\s+/).filter(Boolean).length;

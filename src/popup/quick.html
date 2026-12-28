@@ -68,6 +68,37 @@
         </label>
       </div>
 
+      <div id="speakers" class="group">
+        <div class="row">
+          <span class="text">
+            <span data-t="quick.speakers"></span>
+            <small id="speaking-now"></small>
+          </span>
+          <div class="segmented" role="radiogroup" data-t-label="quick.speakers">
+            <label>
+              <input type="radio" name="speakers" value="auto" data-setting="speakerCount" />
+              <span data-t="quick.speakerCounts.auto"></span>
+            </label>
+            <label>
+              <input type="radio" name="speakers" value="1" data-setting="speakerCount" />
+              <span data-t="quick.speakerCounts.1"></span>
+            </label>
+            <label>
+              <input type="radio" name="speakers" value="2" data-setting="speakerCount" />
+              <span data-t="quick.speakerCounts.2"></span>
+            </label>
+            <label>
+              <input type="radio" name="speakers" value="3" data-setting="speakerCount" />
+              <span data-t="quick.speakerCounts.3"></span>
+            </label>
+          </div>
+        </div>
+        <label id="same-person-row" class="row">
+          <span class="text" data-t="quick.samePerson"></span>
+          <select id="same-person"></select>
+        </label>
+      </div>
+
       <button id="update" class="button" type="button" hidden></button>
     </main>
 

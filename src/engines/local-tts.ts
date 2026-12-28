@@ -32,6 +32,10 @@ export const PIPER_VOICE_URLS: Record<string, string> = {
   'fa_IR-gyro-medium': `${HF_RHASSPY_PIPER_BASE}/fa/fa_IR/gyro/medium/fa_IR-gyro-medium.onnx`,
   'en_US-hfc_female-medium': `${HF_RHASSPY_PIPER_BASE}/en/en_US/hfc_female/medium/en_US-hfc_female-medium.onnx`,
   'en_US-lessac-medium': `${HF_RHASSPY_PIPER_BASE}/en/en_US/lessac/medium/en_US-lessac-medium.onnx`,
+  'en_US-kristin-medium': `${HF_RHASSPY_PIPER_BASE}/en/en_US/kristin/medium/en_US-kristin-medium.onnx`,
+  'en_US-joe-medium': `${HF_RHASSPY_PIPER_BASE}/en/en_US/joe/medium/en_US-joe-medium.onnx`,
+  'en_US-norman-medium': `${HF_RHASSPY_PIPER_BASE}/en/en_US/norman/medium/en_US-norman-medium.onnx`,
+  'en_US-john-medium': `${HF_RHASSPY_PIPER_BASE}/en/en_US/john/medium/en_US-john-medium.onnx`,
 };
 
 export const DEFAULT_PIPER_VOICES: Record<TargetLanguageCode, string> = {
@@ -115,17 +119,46 @@ async function fetchWithProgress(
   return merged.buffer;
 }
 
+/** One voice for each of up to three people in a video. */
+const MAX_LOADED_VOICES = 3;
+
+interface LoadedVoice {
+  session: ort.InferenceSession;
+  config: PiperVoiceConfig;
+}
+
+function resolveVoiceId(modelId: string, targetLang: TargetLanguageCode): string {
+  return PIPER_VOICE_URLS[modelId] ? modelId : DEFAULT_PIPER_VOICES[targetLang];
+}
+
 export class LocalTTS implements TTSEngine {
   readonly id = 'local-piper-or-webspeech';
   readonly isLocal = true;
 
   private activeBackend: 'piper-onnx' | 'web-speech' = 'piper-onnx';
-  private loadedVoiceId: string | null = null;
-  private session: ort.InferenceSession | null = null;
-  private voiceConfig: PiperVoiceConfig | null = null;
+  /** Loaded voices, the one used last at the end. */
+  private voices = new Map<string, LoadedVoice>();
+  /** Loading, speaking and unloading take turns, so no voice is unloaded while it speaks. */
+  private lastTurn: Promise<unknown> = Promise.resolve();
 
-  getEspeakVoice(): string {
-    return this.voiceConfig?.espeak?.voice || 'fa';
+  private takeTurn<T>(task: () => Promise<T>): Promise<T> {
+    const turn = this.lastTurn.then(task);
+    this.lastTurn = turn.catch(() => {});
+    return turn;
+  }
+
+  private useVoice(voiceId: string): LoadedVoice | undefined {
+    const voice = this.voices.get(voiceId);
+    if (voice) {
+      this.voices.delete(voiceId);
+      this.voices.set(voiceId, voice);
+    }
+    return voice;
+  }
+
+  getEspeakVoice(modelId: string, targetLang: TargetLanguageCode): string {
+    const voice = this.voices.get(resolveVoiceId(modelId, targetLang));
+    return voice?.config.espeak?.voice || 'fa';
   }
 
   isUsingWebSpeech(): boolean {
@@ -139,7 +172,6 @@ export class LocalTTS implements TTSEngine {
   ): Promise<void> {
     if (modelId === 'browser-speech-synthesis') {
       this.activeBackend = 'web-speech';
-      this.loadedVoiceId = 'browser-speech-synthesis';
       onProgress?.({
         stage: 'tts',
         modelId: 'browser-speech-synthesis',
@@ -150,12 +182,9 @@ export class LocalTTS implements TTSEngine {
     }
 
     this.activeBackend = 'piper-onnx';
-    const resolvedVoice =
-      modelId && PIPER_VOICE_URLS[modelId]
-        ? modelId
-        : DEFAULT_PIPER_VOICES[targetLang];
+    const resolvedVoice = resolveVoiceId(modelId, targetLang);
 
-    if (this.session && this.voiceConfig && this.loadedVoiceId === resolvedVoice) {
+    if (this.useVoice(resolvedVoice)) {
       onProgress?.({
         stage: 'tts',
         modelId: resolvedVoice,
@@ -219,16 +248,19 @@ export class LocalTTS implements TTSEngine {
         await writeOpfsFile(modelFile, modelBytes);
       }
 
-      if (this.session) {
-        await this.session.release();
-        this.session = null;
-      }
-
-      this.session = await ort.InferenceSession.create(modelBytes, {
-        executionProviders: ['wasm'],
+      const voiceBytes = modelBytes;
+      await this.takeTurn(async () => {
+        if (this.voices.has(resolvedVoice)) return;
+        for (const [oldest, { session }] of this.voices) {
+          if (this.voices.size < MAX_LOADED_VOICES) break;
+          this.voices.delete(oldest);
+          await session.release();
+        }
+        const session = await ort.InferenceSession.create(voiceBytes, {
+          executionProviders: ['wasm'],
+        });
+        this.voices.set(resolvedVoice, { session, config: parsedConfig });
       });
-      this.voiceConfig = parsedConfig;
-      this.loadedVoiceId = resolvedVoice;
 
       onProgress?.({
         stage: 'tts',
@@ -237,9 +269,8 @@ export class LocalTTS implements TTSEngine {
         progress: 100,
       });
     } catch (err) {
-      this.activeBackend = 'web-speech';
-      this.session = null;
-      this.voiceConfig = null;
+      // A second voice that fails must not silence the first one
+      if (this.voices.size === 0) this.activeBackend = 'web-speech';
       const msg = err instanceof Error ? err.message : String(err);
       onProgress?.({
         stage: 'tts',
@@ -257,15 +288,28 @@ export class LocalTTS implements TTSEngine {
    * length_scale tempo control (zero pitch shift!). Runs cleanly inside ai-worker.ts.
    */
   async synthesizeFromPhonemes(
+    modelId: string,
+    targetLang: TargetLanguageCode,
     phonemeIds: number[],
     rate = 1.0
   ): Promise<ArrayBuffer> {
-    if (!this.session || !this.voiceConfig || phonemeIds.length === 0) {
-      return new ArrayBuffer(0);
-    }
+    if (phonemeIds.length === 0) return new ArrayBuffer(0);
+    const voiceId = resolveVoiceId(modelId, targetLang);
+    // The voice may have made room for another one
+    if (!this.voices.has(voiceId)) await this.init(voiceId, targetLang);
+    return this.takeTurn(async () => {
+      const voice = this.useVoice(voiceId);
+      return voice ? this.speakPhonemes(voice, phonemeIds, rate) : new ArrayBuffer(0);
+    });
+  }
 
+  private async speakPhonemes(
+    { session, config }: LoadedVoice,
+    phonemeIds: number[],
+    rate: number
+  ): Promise<ArrayBuffer> {
     const clampedRate = Math.max(0.75, Math.min(1.5, rate));
-    const scaledLength = this.voiceConfig.inference.length_scale / clampedRate;
+    const scaledLength = config.inference.length_scale / clampedRate;
     const bigIds = BigInt64Array.from(phonemeIds.map((id) => BigInt(id)));
 
     const feeds: Record<string, ort.Tensor> = {
@@ -276,22 +320,19 @@ export class LocalTTS implements TTSEngine {
         [1]
       ),
       scales: new ort.Tensor('float32', [
-        this.voiceConfig.inference.noise_scale,
+        config.inference.noise_scale,
         scaledLength,
-        this.voiceConfig.inference.noise_w,
+        config.inference.noise_w,
       ]),
     };
 
-    if (
-      this.voiceConfig.speaker_id_map &&
-      Object.keys(this.voiceConfig.speaker_id_map).length > 0
-    ) {
+    if (config.speaker_id_map && Object.keys(config.speaker_id_map).length > 0) {
       feeds.sid = new ort.Tensor('int64', BigInt64Array.from([0n]), [1]);
     }
 
-    const output = await this.session.run(feeds);
+    const output = await session.run(feeds);
     const audioData = output.output.data as Float32Array;
-    return pcmToWavBuffer(audioData, this.voiceConfig.audio.sample_rate);
+    return pcmToWavBuffer(audioData, config.audio.sample_rate);
   }
 
   async synthesize(
@@ -347,11 +388,9 @@ export class LocalTTS implements TTSEngine {
 
   async dispose(): Promise<void> {
     this.stop();
-    if (this.session) {
-      await this.session.release();
-      this.session = null;
-    }
-    this.voiceConfig = null;
-    this.loadedVoiceId = null;
+    await this.takeTurn(async () => {
+      for (const { session } of this.voices.values()) await session.release();
+      this.voices.clear();
+    });
   }
 }

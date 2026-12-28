@@ -49,6 +49,8 @@ function render(): void {
   showSettings(settings);
   byId('row-dub-volume').hidden = settings.outputMode === 'subtitles';
 
+  renderSpeakers(t);
+
   const working = Boolean(state?.isRunning || state?.isDownloading);
   const toggle = byId<HTMLButtonElement>('toggle');
   toggle.textContent = working
@@ -74,6 +76,32 @@ function render(): void {
   const update = byId('update');
   update.hidden = !release?.updateAvailable || Boolean(problem);
   update.textContent = t.quick.update.replace('{version}', release?.latestVersion ?? '');
+}
+
+/** Lets the person correct how many people speak, and join one person heard as two. */
+function renderSpeakers({ quick }: Translations): void {
+  const { settings, state } = store;
+  byId('speakers').hidden = !settings.autoGenderVoice || settings.outputMode === 'subtitles';
+  const speakers = state?.telemetry.speakers ?? [];
+  const isHere = Boolean(state?.isRunning) && state?.activeTabId === currentTab?.id;
+  const canMerge = isHere && speakers.length > 1;
+  byId('same-person-row').hidden = !canMerge;
+
+  const format = (number: number) => number.toLocaleString(settings.uiLanguage);
+  const now = canMerge ? speakers.findIndex(({ isSpeaking }) => isSpeaking) + 1 : 0;
+  byId('speaking-now').textContent =
+    now > 0 ? quick.speakingNow.replace('{number}', format(now)) : '';
+  if (!canMerge) return;
+
+  const pairs = speakers.flatMap((a, i) =>
+    speakers.slice(i + 1).map((b, j) => ({
+      value: `${a.id} ${b.id}`,
+      label: quick.speakerPair
+        .replace('{first}', format(i + 1))
+        .replace('{second}', format(i + j + 2)),
+    }))
+  );
+  fillSelect(byId('same-person'), [{ value: '', label: quick.choose }, ...pairs], '');
 }
 
 function getStatusText(t: Translations): string {
@@ -132,6 +160,13 @@ function bindEvents(): void {
   byId('open-settings').addEventListener('click', () => openSettings());
   byId('open-keys').addEventListener('click', () => openSettings('keys'));
   byId('update').addEventListener('click', () => openSettings('help'));
+
+  byId<HTMLSelectElement>('same-person').addEventListener('change', ({ target }) => {
+    const [first, second] = (target as HTMLSelectElement).value.split(' ').map(Number);
+    if (first && second) {
+      void send({ type: 'AVADUB_MERGE_SPEAKERS', speakers: [first, second] }).then(sync);
+    }
+  });
 
   byId('toggle').addEventListener('click', () => {
     busy = true;

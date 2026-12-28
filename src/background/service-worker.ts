@@ -80,6 +80,32 @@ async function saveSettings(patch: Partial<AvaDubSettings>): Promise<AvaDubSetti
   return currentSettings;
 }
 
+/** Saves changed settings and tells the running dub and the page about them. */
+async function applySettings(patch: Partial<AvaDubSettings>): Promise<void> {
+  currentSettings = await saveSettings(patch);
+  if (await hasOffscreenDocument()) {
+    try {
+      await chrome.runtime.sendMessage({
+        type: 'OFFSCREEN_UPDATE_SETTINGS',
+        settings: currentSettings,
+      } satisfies RuntimeMessage);
+    } catch {
+      // Ignore
+    }
+  }
+  if (state.activeTabId !== null) {
+    await notifyContentTab(state.activeTabId, {
+      type: 'CONTENT_UPDATE_SETTINGS',
+      settings: currentSettings,
+    });
+  }
+}
+
+/** The number of speakers belongs to one video, so the next video starts with 'auto'. */
+async function resetSpeakerCount(): Promise<void> {
+  if (currentSettings.speakerCount !== 'auto') await applySettings({ speakerCount: 'auto' });
+}
+
 async function hasOffscreenDocument(): Promise<boolean> {
   const existingContexts = await chrome.runtime.getContexts({
     contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
@@ -360,6 +386,7 @@ async function stopDubbing(): Promise<void> {
   if (prevTab !== null) {
     await notifyContentTab(prevTab, { type: 'CONTENT_CLEAR_SUBTITLE' });
   }
+  await resetSpeakerCount();
 }
 
 chrome.tabs.onRemoved.addListener((closedTabId) => {
@@ -518,6 +545,18 @@ function handleMessage(
       );
       return;
     }
+    case 'AVADUB_MERGE_SPEAKERS': {
+      void (async () => {
+        if (await hasOffscreenDocument()) {
+          await chrome.runtime.sendMessage({
+            type: 'OFFSCREEN_MERGE_SPEAKERS',
+            speakers: message.speakers,
+          } satisfies RuntimeMessage);
+        }
+        sendResponse({ ok: true });
+      })().catch((err) => sendResponse({ ok: false, error: String(err) }));
+      return;
+    }
     case 'AVADUB_EXPORT_SUBTITLES': {
       sendResponse({ ok: true, subtitles: sessionSubtitles });
       return;
@@ -525,23 +564,7 @@ function handleMessage(
     case 'CONTENT_UPDATE_SETTING_PATCH':
     case 'AVADUB_UPDATE_SETTINGS': {
       void (async () => {
-        currentSettings = await saveSettings(message.settings);
-        if (await hasOffscreenDocument()) {
-          try {
-            await chrome.runtime.sendMessage({
-              type: 'OFFSCREEN_UPDATE_SETTINGS',
-              settings: currentSettings,
-            } satisfies RuntimeMessage);
-          } catch {
-            // Ignore
-          }
-        }
-        if (state.activeTabId !== null) {
-          await notifyContentTab(state.activeTabId, {
-            type: 'CONTENT_UPDATE_SETTINGS',
-            settings: currentSettings,
-          });
-        }
+        await applySettings(message.settings);
         sendResponse({ ok: true, settings: currentSettings });
       })();
       return;
@@ -647,6 +670,7 @@ function handleMessage(
           type: 'OFFSCREEN_VIDEO_SYNC',
           sync: message.sync,
         } satisfies RuntimeMessage);
+        if (message.sync.event === 'navigate') void resetSpeakerCount();
       }
       return;
     }
