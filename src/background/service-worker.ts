@@ -19,6 +19,7 @@ import {
 } from '../shared/translation-log';
 import type {
   AutoResult,
+  AutoState,
   AvaDubSettings,
   DeviceMemory,
   ExtensionStateSnapshot,
@@ -168,6 +169,11 @@ async function createOffscreenDocument(): Promise<void> {
  * Syncs authoritative live state from the persistent Offscreen Document
  * in case the MV3 Service Worker woke up from idle sleep.
  */
+/** A running or cancelled Auto test keeps the last result until there is a new one. */
+function mergeAuto(next: AutoState | undefined): AutoState {
+  return next ? { ...next, result: next.result ?? state.auto.result } : state.auto;
+}
+
 async function syncStateFromOffscreen(): Promise<void> {
   if (!(await hasOffscreenDocument())) {
     if (state.isRunning || state.isDownloading) {
@@ -195,6 +201,7 @@ async function syncStateFromOffscreen(): Promise<void> {
       state = {
         ...state,
         ...res.state,
+        auto: mergeAuto(res.state.auto),
         models: res.state.models
           ? { ...state.models, ...res.state.models }
           : state.models,
@@ -716,6 +723,7 @@ function handleMessage(
       state = {
         ...state,
         ...message.state,
+        auto: mergeAuto(message.state.auto),
         models: message.state.models
           ? { ...state.models, ...message.state.models }
           : state.models,

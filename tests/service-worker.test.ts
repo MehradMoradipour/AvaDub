@@ -128,6 +128,17 @@ describe('Background worker after the browser stopped it', () => {
     expect(stores.local[SESSION_LOG_STORAGE_KEY]).toEqual([{ id: 'two' }, { id: 'one' }]);
   });
 
+  it('keeps the last Auto result while a new test runs or after it was cancelled', async () => {
+    stores.local.avadub_auto_result_v1 = { presetId: 'light' };
+    const { dispatch } = await wakeWorker(stores);
+    for (const phase of ['testing', 'idle'] as const) {
+      await dispatch({ type: 'OFFSCREEN_STATE_EVENT', state: { auto: { phase, result: null } } });
+      expect(await dispatch({ type: 'AVADUB_GET_STATE' })).toMatchObject({
+        state: { auto: { phase, result: { presetId: 'light' } } },
+      });
+    }
+  });
+
   it('leaves messages without an answer unanswered', async () => {
     const { dispatch } = await wakeWorker(stores, false);
     await expect(dispatch(subtitle('a'))).resolves.toBeUndefined();
