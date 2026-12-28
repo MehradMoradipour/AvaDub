@@ -249,24 +249,26 @@ async function startTabDubbing(
     throw new Error(state.lastError ?? 'Start failed');
   }
 
-  // Request YouTube transcript AFTER offscreen capture is running so offscreen never drops/clears it!
-  try {
-    const tabInfo = await chrome.tabs.get(tabId);
-    if (tabInfo.url && tabInfo.url.includes('youtube.com')) {
-      await chrome.scripting.executeScript({
-        target: { tabId },
-        files: ['yt-bridge.js'],
-        world: 'MAIN',
-      });
+  // Request YouTube transcript ONLY when user selected 'srt-lookahead' mode!
+  if (currentSettings.translationSourceMode !== 'live-audio') {
+    try {
+      const tabInfo = await chrome.tabs.get(tabId);
+      if (tabInfo.url && tabInfo.url.includes('youtube.com')) {
+        await chrome.scripting.executeScript({
+          target: { tabId },
+          files: ['yt-bridge.js'],
+          world: 'MAIN',
+        });
+      }
+    } catch {
+      // Ignore on non-YouTube or restricted tabs
     }
-  } catch {
-    // Ignore on non-YouTube or restricted tabs
-  }
 
-  await notifyContentTab(tabId, {
-    type: 'CONTENT_REQUEST_TRANSCRIPT',
-    sourceLang: currentSettings.sourceLang,
-  });
+    await notifyContentTab(tabId, {
+      type: 'CONTENT_REQUEST_TRANSCRIPT',
+      sourceLang: currentSettings.sourceLang,
+    });
+  }
 }
 
 async function stopDubbing(): Promise<void> {

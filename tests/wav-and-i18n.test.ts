@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { wrapPcm16ToWav } from '../src/engines/gemini-engine';
 import { pcmToWavBuffer } from '../src/engines/local-tts';
 import { getDirection, getTranslations, I18N } from '../src/shared/i18n';
 import { TIER_LIST } from '../src/shared/tiers';
@@ -21,6 +22,12 @@ describe('WAV encoder and FA/EN i18n integrity', () => {
     expect(view.getUint32(24, true)).toBe(22050);
     expect(view.getUint32(40, true)).toBe(samples.length * 2);
     expect(wav.byteLength).toBe(44 + samples.length * 2);
+
+    const gWav = wrapPcm16ToWav(new Uint8Array(480), 24000);
+    const gView = new DataView(gWav);
+    expect(gView.getUint32(24, true)).toBe(24000);
+    expect(gView.getUint32(40, true)).toBe(480);
+    expect(gWav.byteLength).toBe(524);
   });
 
   it('provides complete Persian (RTL) and English (LTR) translations for all tiers', () => {

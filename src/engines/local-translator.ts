@@ -318,7 +318,10 @@ export class LocalTranslator implements TranslatorEngine {
       let messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
       if (isGemma) {
         // Gemma 2 IT has no native system role; a single clean user turn prevents translating prompt metadata!
-        const targetName = targetLang === 'fa' ? 'natural, fluent Persian (Farsi)' : 'natural, concise English';
+        const targetName =
+          targetLang === 'fa'
+            ? 'natural everyday conversational spoken Persian (فارسی محاوره‌ای و روزمره, NOT formal written Persian; use spoken verbs like می‌خوایم، می‌تونید، قراره، یه)'
+            : 'natural everyday spoken English';
         const promptText = isCompactModel
           ? `Translate the English sentence below into ${targetName}. Output ONLY the translation without quotes, markdown, or extra words.\n\nEnglish: ${trimmed}\n${targetLang === 'fa' ? 'Persian' : 'English'}:`
           : `${buildTtsTranslationSystemPrompt(targetLang, { compactModel: false })}\n\nEnglish: ${trimmed}\n${targetLang === 'fa' ? 'Persian' : 'English'}:`;

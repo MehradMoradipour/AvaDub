@@ -411,7 +411,7 @@ export function stripPersianDiacritics(input: string): string {
  * - Already ending in ی (like روی، برای، مشتری) -> add ZIR ِ directly
  * - Regular consonant (like کتاب، فروشگاه، مشکل) -> add ZIR ِ directly
  */
-function appendEzafe(vocalizedWord: string, rawWord: string): string {
+export function appendEzafe(vocalizedWord: string, rawWord: string): string {
   if (!vocalizedWord) return vocalizedWord;
   if (vocalizedWord.endsWith(ZIR) || vocalizedWord.endsWith('ی' + ZIR)) {
     return vocalizedWord;

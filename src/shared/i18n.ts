@@ -88,6 +88,17 @@ export interface Translations {
   onboardingCta: string;
   demoBtn: string;
   demoRunningBtn: string;
+  sourceModeSrt: string;
+  sourceModeLiveAudio: string;
+  providerLocal: string;
+  providerGemini: string;
+  geminiCardTitle: string;
+  geminiKeyPlaceholder: string;
+  geminiGetKeyLink: string;
+  geminiVoiceLabel: string;
+  geminiAllLocalBtn: string;
+  geminiAllCloudBtn: string;
+  geminiBadgeActive: string;
   footerPrivacy: string;
 }
 
@@ -223,7 +234,18 @@ export const I18N: Record<UiLanguage, Translations> = {
     onboardingCta: 'دانلود بسته پیشنهادی',
     demoBtn: '▶ تست ۳ ثانیه‌ای',
     demoRunningBtn: 'در حال تست...',
-    footerPrivacy: '۱۰۰٪ محلی داخل مرورگر — بدون ارسال صدا به سرور',
+    sourceModeSrt: 'از زیرنویس SRT (بدون تاخیر)',
+    sourceModeLiveAudio: 'شنیدن زنده صدا (لحظه‌ای)',
+    providerLocal: 'محلی',
+    providerGemini: 'Gemini',
+    geminiCardTitle: 'کلید رایگان Google Gemini API (اختیاری)',
+    geminiKeyPlaceholder: 'کلید AIza... را اینجا وارد کنید (فقط روی سیستم شما ذخیره می‌شود)',
+    geminiGetKeyLink: 'دریافت کلید رایگان',
+    geminiVoiceLabel: 'صدای Gemini TTS',
+    geminiAllLocalBtn: 'همه محلی',
+    geminiAllCloudBtn: 'همه Gemini رایگان',
+    geminiBadgeActive: 'Gemini API (۰ MB)',
+    footerPrivacy: 'محلی روی مرورگر یا کلید شخصی Gemini — بدون سرور واسطه',
   },
   en: {
     appName: 'AvaDub',
@@ -356,7 +378,18 @@ export const I18N: Record<UiLanguage, Translations> = {
     onboardingCta: 'Download Recommended',
     demoBtn: '▶ 3s Demo',
     demoRunningBtn: 'Testing...',
-    footerPrivacy: '100% Local in Browser — Audio never leaves your device',
+    sourceModeSrt: 'SRT Transcript (0s Lag)',
+    sourceModeLiveAudio: 'Live Audio (Real-Time)',
+    providerLocal: 'Local',
+    providerGemini: 'Gemini',
+    geminiCardTitle: 'Free Google Gemini API (Optional BYOK)',
+    geminiKeyPlaceholder: 'Paste AIza... key (saved locally on your device only)',
+    geminiGetKeyLink: 'Get Free Key',
+    geminiVoiceLabel: 'Gemini Voice',
+    geminiAllLocalBtn: 'All Local',
+    geminiAllCloudBtn: 'All Gemini Free',
+    geminiBadgeActive: 'Gemini API (0 MB)',
+    footerPrivacy: 'Local in Browser or Your Own Gemini Key — Zero Middleman Server',
   },
 };
 

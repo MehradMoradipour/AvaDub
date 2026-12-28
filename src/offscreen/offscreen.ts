@@ -5,6 +5,11 @@ import {
   downsampleTo16k,
   VadSpeechChunker,
 } from '../audio/vad-chunker';
+import {
+  geminiSynthesizeSpeech,
+  geminiTranscribeAudio,
+  geminiTranslateText,
+} from '../engines/gemini-engine';
 import { checkChromeTranslatorSupport } from '../engines/local-translator';
 import {
   clearAllCachedModels,
@@ -410,9 +415,13 @@ class OffscreenPipelineController {
 
   private getModelSignature(settings: AvaDubSettings): string {
     return [
-      settings.asrModelId,
-      settings.mtModelId,
-      this.shouldDub() ? settings.ttsModelId : 'no-tts',
+      settings.asrProvider === 'gemini' ? 'gemini-asr' : settings.asrModelId,
+      settings.mtProvider === 'gemini' ? 'gemini-mt' : settings.mtModelId,
+      this.shouldDub()
+        ? settings.ttsProvider === 'gemini'
+          ? 'gemini-tts'
+          : settings.ttsModelId
+        : 'no-tts',
       settings.targetLang,
     ].join('|');
   }
@@ -445,13 +454,20 @@ class OffscreenPipelineController {
     this.lastError = null;
 
     const hw = this.hardware ?? (await this.detectHardware());
-    await this.ensureWorkers();
+    const needLocalAsr = settings.asrProvider !== 'gemini';
+    const needLocalMt = settings.mtProvider !== 'gemini';
+    const needLocalTts = this.shouldDub() && settings.ttsProvider !== 'gemini';
 
-    const anyUncached = [
-      settings.asrModelId,
-      settings.mtModelId,
-      ...(this.shouldDub() ? [settings.ttsModelId] : []),
-    ].some((id) => {
+    if (needLocalAsr || needLocalMt || needLocalTts) {
+      await this.ensureWorkers();
+    }
+
+    const localIdsToCheck = [
+      ...(needLocalAsr ? [settings.asrModelId] : []),
+      ...(needLocalMt ? [settings.mtModelId] : []),
+      ...(needLocalTts ? [settings.ttsModelId] : []),
+    ];
+    const anyUncached = localIdsToCheck.some((id) => {
       const info = this.storage?.models[id];
       return info && !info.cached;
     });
@@ -459,32 +475,57 @@ class OffscreenPipelineController {
     this.emitState({ isDownloading: true, lastError: null });
     this.setStatus(anyUncached ? 'downloading' : 'starting', '');
     const t0 = performance.now();
-    this.log('info', 'models', 'Loading selected local models', {
-      asr: settings.asrModelId,
-      mt: settings.mtModelId,
-      tts: this.shouldDub() ? settings.ttsModelId : 'skipped',
+    this.log('info', 'models', 'Loading selected engines', {
+      asr: needLocalAsr ? settings.asrModelId : 'gemini-2.5-flash',
+      mt: needLocalMt ? settings.mtModelId : 'gemini-2.5-flash',
+      tts: !this.shouldDub()
+        ? 'skipped'
+        : needLocalTts
+          ? settings.ttsModelId
+          : `gemini-tts(${settings.geminiVoiceName})`,
     });
 
     try {
-      await this.asrWorker.call({
-        type: 'PRELOAD_ASR',
-        tier,
-        hasWebGPU: hw.hasWebGPU,
-        asrModelId: settings.asrModelId,
-      });
+      if (needLocalAsr) {
+        await this.asrWorker.call({
+          type: 'PRELOAD_ASR',
+          tier,
+          hasWebGPU: hw.hasWebGPU,
+          asrModelId: settings.asrModelId,
+        });
+      } else {
+        this.models.asr = { stage: 'asr', modelId: 'gemini-api', status: 'ready', progress: 100 };
+      }
 
-      const info = await this.mtWorker.call<{ espeakVoice: string; useWebSpeech: boolean }>({
-        type: 'PRELOAD_MT_TTS',
-        tier,
-        hasWebGPU: hw.hasWebGPU,
-        mtModelId: settings.mtModelId,
-        ttsModelId: settings.ttsModelId,
-        targetLang: settings.targetLang,
-        needTts: this.shouldDub(),
-      });
-
-      this.espeakVoice = info.espeakVoice || 'fa';
-      this.useWebSpeech = Boolean(info.useWebSpeech);
+      if (needLocalMt || needLocalTts) {
+        const info = await this.mtWorker.call<{
+          espeakVoice: string;
+          useWebSpeech: boolean;
+          neuralEzafeReady?: boolean;
+        }>({
+          type: 'PRELOAD_MT_TTS',
+          tier,
+          hasWebGPU: hw.hasWebGPU,
+          mtModelId: settings.mtModelId,
+          ttsModelId: settings.ttsModelId,
+          targetLang: settings.targetLang,
+          needMt: needLocalMt,
+          needTts: needLocalTts,
+        });
+        if (needLocalTts) {
+          this.espeakVoice = info.espeakVoice || 'fa';
+          this.useWebSpeech = Boolean(info.useWebSpeech);
+          if (info.neuralEzafeReady) {
+            this.log('info', 'g2p', 'Neural Persian Ezafe ONNX (persian-ezafe-albert) active');
+          }
+        }
+      }
+      if (!needLocalMt) {
+        this.models.mt = { stage: 'mt', modelId: 'gemini-api', status: 'ready', progress: 100 };
+      }
+      if (!needLocalTts && this.shouldDub()) {
+        this.models.tts = { stage: 'tts', modelId: 'gemini-api', status: 'ready', progress: 100 };
+      }
       this.storage = await inspectModelCache();
       this.modelsReadyForRun = true;
       this.loadedSignature = sig;
@@ -631,8 +672,9 @@ class OffscreenPipelineController {
         this.chunker.reset();
         this.applyDuckingVolume();
 
-        // Give YouTube transcript bridge up to 2.2s to deliver full timed captions before resuming
-        if (!this.scheduler.isActive) {
+        // Only use YouTube SRT Look-Ahead when user chose 'srt-lookahead' mode!
+        const wantsSrt = settings.translationSourceMode !== 'live-audio';
+        if (wantsSrt && !this.scheduler.isActive) {
           this.setStatus('processing', 'Checking for video transcript...');
           const waitStart = Date.now();
           while (
@@ -647,7 +689,7 @@ class OffscreenPipelineController {
 
         if (!this.isRunning || sessionToken !== this.activeSessionToken) return;
 
-        if (this.scheduler.isActive) {
+        if (wantsSrt && this.scheduler.isActive) {
           this.waitingForInitialBuffer = settings.autoPauseVideo;
           if (settings.autoPauseVideo) {
             this.controlVideo('pause');
@@ -655,7 +697,13 @@ class OffscreenPipelineController {
           this.setStatus('processing', 'Preparing first 30s of Persian dub...');
           void this.lookAheadLoop(sessionToken);
         } else {
-          this.log('info', 'lookahead', 'No transcript detected — using live Silero VAD + Whisper audio');
+          this.log(
+            'info',
+            'session',
+            wantsSrt
+              ? 'No SRT transcript on this video — falling back to live audio'
+              : 'Live Audio mode active (Silero VAD + real-time ASR)'
+          );
           this.setStatus('listening', '');
           if (settings.autoPauseVideo) {
             this.controlVideo('play');
@@ -899,6 +947,8 @@ class OffscreenPipelineController {
 
   handleVideoTranscript(pack: VideoContextPack): void {
     if (!this.isRunning) return;
+    // Respect explicit user choice: if user selected Live Audio mode, ignore SRT transcript!
+    if (this.settings.translationSourceMode === 'live-audio') return;
     const prev = this.scheduler.getPack();
     if (prev && prev.videoId === pack.videoId && prev.cues.length === pack.cues.length) {
       return;
@@ -1030,12 +1080,109 @@ class OffscreenPipelineController {
     }
   }
 
+  private async runTranslate(
+    text: string,
+    sourceLang: Exclude<LanguageCode, 'auto'>,
+    targetLang: Exclude<LanguageCode, 'auto'>,
+    videoContext?: { title?: string; glossary?: string[] }
+  ): Promise<string> {
+    if (this.settings.mtProvider === 'gemini') {
+      return geminiTranslateText(
+        this.settings.geminiApiKey,
+        text,
+        sourceLang,
+        targetLang,
+        videoContext
+      );
+    }
+    await this.mtWorker.ensure();
+    return this.mtWorker.call<string>({
+      type: 'TRANSLATE',
+      text,
+      sourceLang,
+      targetLang,
+      videoContext,
+    });
+  }
+
+  private async runSynthesizeWav(
+    translatedText: string,
+    targetLang: Exclude<LanguageCode, 'auto'>,
+    baseRate: number,
+    sourceDurationMs = 0,
+    queueDepth = 0,
+    maxRate = 1.35
+  ): Promise<{ wavBuffer: ArrayBuffer | null; effectiveRate: number }> {
+    if (this.settings.ttsProvider === 'gemini') {
+      const cleanForGemini =
+        targetLang === 'fa' ? stripPersianDiacritics(translatedText) : translatedText;
+      const wav = await geminiSynthesizeSpeech(
+        this.settings.geminiApiKey,
+        cleanForGemini,
+        targetLang,
+        this.settings.geminiVoiceName
+      );
+      return { wavBuffer: wav, effectiveRate: 1.0 };
+    }
+
+    if (this.useWebSpeech) {
+      return { wavBuffer: null, effectiveRate: baseRate };
+    }
+
+    await this.mtWorker.ensure();
+    let prepared = translatedText;
+    if (targetLang === 'fa') {
+      // Layer 1: Real neural Persian Ezafe ONNX (abreza/persian-ezafe-albert, ~75 ms)
+      const withNeuralEzafe = await this.mtWorker.call<string>({
+        type: 'ADD_NEURAL_EZAFE',
+        text: translatedText,
+      });
+      // Layer 2: Short-vowel lexicon, phonetic English loanwords & spoken Persian numbers
+      prepared = preparePersianForTts(withNeuralEzafe);
+    }
+
+    if (!prepared) return { wavBuffer: null, effectiveRate: baseRate };
+    const phonemeIds = await this.phonemizeText(prepared);
+    if (phonemeIds.length === 0) return { wavBuffer: null, effectiveRate: baseRate };
+
+    const effectiveRate =
+      sourceDurationMs > 0
+        ? computeAutoFitRate({
+            baseRate,
+            sourceDurationMs,
+            phonemeCount: phonemeIds.length,
+            avgPhonemesPerSec: this.avgPhonemesPerSec,
+            queueDepth,
+            maxRate,
+          })
+        : baseRate;
+
+    const wavBuffer = await this.mtWorker.call<ArrayBuffer>({
+      type: 'SYNTHESIZE_PHONEMES',
+      phonemeIds,
+      rate: effectiveRate,
+    });
+
+    if (wavBuffer.byteLength > 44) {
+      const view = new DataView(wavBuffer);
+      const wavSampleRate = view.getUint32(24, true) || 22050;
+      const wavSec = (wavBuffer.byteLength - 44) / (2 * wavSampleRate);
+      if (wavSec > 0.2) {
+        const observedBasePps = phonemeIds.length / (wavSec * effectiveRate);
+        if (observedBasePps > 5 && observedBasePps < 30) {
+          this.avgPhonemesPerSec = this.avgPhonemesPerSec * 0.75 + observedBasePps * 0.25;
+        }
+      }
+    }
+
+    return { wavBuffer, effectiveRate };
+  }
+
   private async renderLookAheadCue(
     cue: TimedSentenceCue,
     sessionToken: number
   ): Promise<RenderedLookAheadCue | null> {
     const startedAt = performance.now();
-    await this.ensureWorkers();
     const pack = this.scheduler.getPack();
     const effectiveSource: Exclude<LanguageCode, 'auto'> =
       this.settings.sourceLang === 'auto'
@@ -1045,15 +1192,12 @@ class OffscreenPipelineController {
         : this.settings.sourceLang;
 
     const mtStart = performance.now();
-    const translatedText = await this.mtWorker.call<string>({
-      type: 'TRANSLATE',
-      text: cue.text,
-      sourceLang: effectiveSource,
-      targetLang: this.settings.targetLang,
-      videoContext: pack
-        ? { title: pack.title, glossary: pack.glossary }
-        : undefined,
-    });
+    const translatedText = await this.runTranslate(
+      cue.text,
+      effectiveSource,
+      this.settings.targetLang,
+      pack ? { title: pack.title, glossary: pack.glossary } : undefined
+    );
     const mtMs = Math.round(performance.now() - mtStart);
     if (!translatedText || sessionToken !== this.activeSessionToken) return null;
 
@@ -1061,34 +1205,22 @@ class OffscreenPipelineController {
     let effectiveRate = this.settings.dubRate;
     let ttsMs = 0;
 
-    if (this.shouldDub() && !this.useWebSpeech) {
+    if (this.shouldDub()) {
       const ttsStart = performance.now();
-      const ttsText =
-        this.settings.targetLang === 'fa'
-          ? preparePersianForTts(translatedText)
-          : translatedText;
-      if (ttsText) {
-        const phonemeIds = await this.phonemizeText(ttsText);
-        if (phonemeIds.length > 0) {
-          const scaledWindowMs = Math.round(
-            (cue.endMs - cue.startMs) / this.currentPlaybackRate
-          );
-          effectiveRate = computeAutoFitRate({
-            baseRate: this.settings.dubRate * this.currentPlaybackRate,
-            sourceDurationMs: scaledWindowMs,
-            phonemeCount: phonemeIds.length,
-            avgPhonemesPerSec: this.avgPhonemesPerSec,
-            queueDepth: 0,
-            maxRate: 1.4,
-          });
-          wavBuffer = await this.mtWorker.call<ArrayBuffer>({
-            type: 'SYNTHESIZE_PHONEMES',
-            phonemeIds,
-            rate: effectiveRate,
-          });
-          ttsMs = Math.round(performance.now() - ttsStart);
-        }
-      }
+      const scaledWindowMs = Math.round(
+        (cue.endMs - cue.startMs) / this.currentPlaybackRate
+      );
+      const synth = await this.runSynthesizeWav(
+        translatedText,
+        this.settings.targetLang,
+        this.settings.dubRate * this.currentPlaybackRate,
+        scaledWindowMs,
+        0,
+        1.4
+      );
+      wavBuffer = synth.wavBuffer;
+      effectiveRate = synth.effectiveRate;
+      ttsMs = Math.round(performance.now() - ttsStart);
     }
 
     this.updateTelemetry({ lastMtMs: mtMs, lastTtsMs: ttsMs });
@@ -1204,30 +1336,40 @@ class OffscreenPipelineController {
 
     try {
       const asrStart = performance.now();
-      const copy = new Float32Array(pcm16k);
-      const asrResult = await this.asrWorker.call<{ text: string }>(
-        {
-          type: 'TRANSCRIBE',
-          pcm16k: copy,
-          sourceLang: this.settings.sourceLang,
-        },
-        [copy.buffer]
-      );
+      let heard = '';
+      if (this.settings.asrProvider === 'gemini') {
+        heard = await geminiTranscribeAudio(
+          this.settings.geminiApiKey,
+          pcm16k,
+          this.settings.sourceLang
+        );
+      } else {
+        const copy = new Float32Array(pcm16k);
+        const asrResult = await this.asrWorker.call<{ text: string }>(
+          {
+            type: 'TRANSCRIBE',
+            pcm16k: copy,
+            sourceLang: this.settings.sourceLang,
+          },
+          [copy.buffer]
+        );
+        heard = asrResult.text;
+      }
       const asrMs = Math.round(performance.now() - asrStart);
 
-      if (!asrResult.text || !this.isRunning) return;
-      if (this.isDuplicateRecentPhrase(asrResult.text)) {
+      if (!heard || !this.isRunning) return;
+      if (this.isDuplicateRecentPhrase(heard)) {
         this.log('info', 'pipeline', 'Skipped duplicate phrase', { asrMs });
         return;
       }
 
       this.updateTelemetry({
-        heardText: asrResult.text,
+        heardText: heard,
         lastAsrMs: asrMs,
       });
 
       this.enqueueTranslation({
-        text: asrResult.text,
+        text: heard,
         sourceDurationMs,
         startedAt,
         asrMs,
@@ -1392,15 +1534,12 @@ class OffscreenPipelineController {
       const pack = this.scheduler.getPack();
       const mtStart = performance.now();
       this.updateTelemetry({ step: 'translating', heardText: sourceText });
-      const translatedText = await this.mtWorker.call<string>({
-        type: 'TRANSLATE',
-        text: sourceText,
-        sourceLang: effectiveSource,
-        targetLang: this.settings.targetLang,
-        videoContext: pack
-          ? { title: pack.title, glossary: pack.glossary }
-          : undefined,
-      });
+      const translatedText = await this.runTranslate(
+        sourceText,
+        effectiveSource,
+        this.settings.targetLang,
+        pack ? { title: pack.title, glossary: pack.glossary } : undefined
+      );
       const mtMs = Math.round(performance.now() - mtStart);
 
       if (!translatedText) return null;
@@ -1441,58 +1580,37 @@ class OffscreenPipelineController {
       if (this.shouldDub()) {
         this.updateTelemetry({ step: 'speaking' });
         const ttsStart = performance.now();
-        const ttsText =
-          this.settings.targetLang === 'fa'
-            ? preparePersianForTts(translatedText)
-            : translatedText;
+        const synth = await this.runSynthesizeWav(
+          translatedText,
+          this.settings.targetLang,
+          this.settings.dubRate,
+          sourceDurationMs,
+          this.playbackQueue.pendingCount +
+            this.pendingTranslations.length +
+            (this.isSpeakingDub ? 1 : 0)
+        );
+        effectiveRate = synth.effectiveRate;
 
-        if (!this.useWebSpeech && ttsText) {
-          const phonemeIds = await this.phonemizeText(ttsText);
-          if (phonemeIds.length > 0) {
-            effectiveRate = computeAutoFitRate({
-              baseRate: this.settings.dubRate,
-              sourceDurationMs,
-              phonemeCount: phonemeIds.length,
-              avgPhonemesPerSec: this.avgPhonemesPerSec,
-              queueDepth:
-                this.playbackQueue.pendingCount +
-                this.pendingTranslations.length +
-                (this.isSpeakingDub ? 1 : 0),
+        if (synth.wavBuffer && synth.wavBuffer.byteLength > 44) {
+          audioBytes = synth.wavBuffer.byteLength;
+          ttsMs = Math.round(performance.now() - ttsStart);
+          if (this.isRunning) {
+            this.playbackQueue.enqueue({
+              id: subtitle.id,
+              blob: new Blob([synth.wavBuffer], { type: 'audio/wav' }),
+              rate: 1.0,
+              volume: this.settings.dubVolume,
             });
-
-            const wavBuffer = await this.mtWorker.call<ArrayBuffer>({
-              type: 'SYNTHESIZE_PHONEMES',
-              phonemeIds,
-              rate: effectiveRate,
-            });
-            audioBytes = wavBuffer.byteLength;
-            ttsMs = Math.round(performance.now() - ttsStart);
-
-            // Live-calibrate phonemes/sec from real Piper WAV duration (22050 Hz, 16-bit mono)
-            if (audioBytes > 44) {
-              const view = new DataView(wavBuffer);
-              const wavSampleRate = view.getUint32(24, true) || 22050;
-              const wavSec = (audioBytes - 44) / (2 * wavSampleRate);
-              if (wavSec > 0.2) {
-                const observedBasePps = phonemeIds.length / (wavSec * effectiveRate);
-                if (observedBasePps > 5 && observedBasePps < 30) {
-                  this.avgPhonemesPerSec =
-                    this.avgPhonemesPerSec * 0.75 + observedBasePps * 0.25;
-                }
-              }
-            }
-
-            if (this.isRunning && audioBytes > 44) {
-              this.playbackQueue.enqueue({
-                id: subtitle.id,
-                blob: new Blob([wavBuffer], { type: 'audio/wav' }),
-                // Play at native 1.0x pitch since Piper already applied length_scale tempo!
-                rate: 1.0,
-                volume: this.settings.dubVolume,
-              });
-            }
           }
-        } else if (ttsText && typeof speechSynthesis !== 'undefined') {
+        } else if (
+          this.settings.ttsProvider !== 'gemini' &&
+          this.useWebSpeech &&
+          typeof speechSynthesis !== 'undefined'
+        ) {
+          const ttsText =
+            this.settings.targetLang === 'fa'
+              ? preparePersianForTts(translatedText)
+              : translatedText;
           await new Promise<void>((resolve) => {
             const utt = new SpeechSynthesisUtterance(ttsText);
             utt.lang = this.settings.targetLang === 'fa' ? 'fa-IR' : 'en-US';
@@ -1533,19 +1651,41 @@ class OffscreenPipelineController {
     rate = 1.0,
     volume = 1.0
   ): Promise<void> {
-    const sampleText =
+    const rawSample =
       targetLang === 'fa'
-        ? preparePersianForTts(
-            'سلام! این پیش‌نمایش صدای آواداب برای دوبله زنده ویدیو به فارسی است.'
-          )
-        : 'Hello! This is a preview of AvaDub local neural voice.';
+        ? 'سلام! این پیش‌نمایش صدای آواداب برای دوبله زنده ویدیو به فارسی محاوره‌ای است.'
+        : 'Hello! This is a preview of AvaDub voice.';
 
-    this.log('info', 'tts', 'Previewing voice', { voiceId, targetLang });
+    this.log('info', 'tts', 'Previewing voice', {
+      provider: this.settings.ttsProvider,
+      voiceId,
+      targetLang,
+    });
+
+    if (this.settings.ttsProvider === 'gemini') {
+      const wavBuffer = await geminiSynthesizeSpeech(
+        this.settings.geminiApiKey,
+        rawSample,
+        targetLang,
+        this.settings.geminiVoiceName
+      );
+      if (wavBuffer.byteLength > 44) {
+        this.playbackQueue.enqueue({
+          id: `preview-${Date.now()}`,
+          blob: new Blob([wavBuffer], { type: 'audio/wav' }),
+          rate: 1.0,
+          volume,
+        });
+      }
+      return;
+    }
 
     if (voiceId === 'browser-speech-synthesis') {
       if (typeof speechSynthesis !== 'undefined') {
         speechSynthesis.cancel();
-        const utt = new SpeechSynthesisUtterance(sampleText);
+        const utt = new SpeechSynthesisUtterance(
+          targetLang === 'fa' ? preparePersianForTts(rawSample) : rawSample
+        );
         utt.lang = targetLang === 'fa' ? 'fa-IR' : 'en-US';
         utt.rate = Math.max(0.75, Math.min(1.5, rate));
         utt.volume = Math.max(0, Math.min(1, volume));
@@ -1561,24 +1701,17 @@ class OffscreenPipelineController {
       targetLang,
     });
     this.espeakVoice = info.espeakVoice || (targetLang === 'fa' ? 'fa' : 'en-us');
+    this.useWebSpeech = Boolean(info.useWebSpeech);
     this.storage = await inspectModelCache();
     this.emitState({ storage: this.storage });
 
     if (info.useWebSpeech) return;
 
-    const phonemeIds = await this.phonemizeText(sampleText);
-    if (phonemeIds.length === 0) return;
-
-    const wavBuffer = await this.mtWorker.call<ArrayBuffer>({
-      type: 'SYNTHESIZE_PHONEMES',
-      phonemeIds,
-      rate,
-    });
-
-    if (wavBuffer.byteLength > 44) {
+    const synth = await this.runSynthesizeWav(rawSample, targetLang, rate);
+    if (synth.wavBuffer && synth.wavBuffer.byteLength > 44) {
       this.playbackQueue.enqueue({
         id: `preview-${Date.now()}`,
-        blob: new Blob([wavBuffer], { type: 'audio/wav' }),
+        blob: new Blob([synth.wavBuffer], { type: 'audio/wav' }),
         rate: 1.0,
         volume,
       });
@@ -1590,41 +1723,49 @@ class OffscreenPipelineController {
     const sampleEn =
       'Welcome to AvaDub. Today we are going to build a Shopify store using Claude AI.';
     const sampleFa =
-      'سلام! به آواداب خوش آمدید. امروز قرار است یک فروشگاه آنلاین بسازیم.';
+      'سلام! به آواداب خوش اومدید. امروز قراره یه فروشگاه آنلاین بسازیم.';
     const sourceText = settings.targetLang === 'fa' ? sampleEn : sampleFa;
     const effectiveSource: Exclude<LanguageCode, 'auto'> =
       settings.targetLang === 'fa' ? 'en' : 'fa';
 
-    this.log('info', 'demo', 'Running built-in 3s local pipeline demo');
-    const hw = this.hardware ?? (await this.detectHardware());
-    await this.ensureWorkers();
-
-    const info = await this.mtWorker.call<{ espeakVoice: string; useWebSpeech: boolean }>({
-      type: 'PRELOAD_MT_TTS',
-      tier: settings.tier,
-      hasWebGPU: hw.hasWebGPU,
-      mtModelId: settings.mtModelId,
-      ttsModelId: settings.ttsModelId,
-      targetLang: settings.targetLang,
-      needTts: true,
+    this.log('info', 'demo', 'Running built-in 3s pipeline demo', {
+      mt: settings.mtProvider,
+      tts: settings.ttsProvider,
     });
-    this.espeakVoice = info.espeakVoice || (settings.targetLang === 'fa' ? 'fa' : 'en-us');
-    this.useWebSpeech = Boolean(info.useWebSpeech);
-    this.storage = await inspectModelCache();
-    this.emitState({ storage: this.storage });
+    const hw = this.hardware ?? (await this.detectHardware());
+    const needLocalMt = settings.mtProvider !== 'gemini';
+    const needLocalTts = settings.ttsProvider !== 'gemini';
+    if (needLocalMt || needLocalTts) {
+      await this.ensureWorkers();
+      const info = await this.mtWorker.call<{ espeakVoice: string; useWebSpeech: boolean }>({
+        type: 'PRELOAD_MT_TTS',
+        tier: settings.tier,
+        hasWebGPU: hw.hasWebGPU,
+        mtModelId: settings.mtModelId,
+        ttsModelId: settings.ttsModelId,
+        targetLang: settings.targetLang,
+        needMt: needLocalMt,
+        needTts: needLocalTts,
+      });
+      if (needLocalTts) {
+        this.espeakVoice = info.espeakVoice || (settings.targetLang === 'fa' ? 'fa' : 'en-us');
+        this.useWebSpeech = Boolean(info.useWebSpeech);
+      }
+      this.storage = await inspectModelCache();
+      this.emitState({ storage: this.storage });
+    }
 
     const mtStart = performance.now();
     this.updateTelemetry({ step: 'translating', heardText: sourceText });
-    const translatedText = await this.mtWorker.call<string>({
-      type: 'TRANSLATE',
-      text: sourceText,
-      sourceLang: effectiveSource,
-      targetLang: settings.targetLang,
-      videoContext: {
+    const translatedText = await this.runTranslate(
+      sourceText,
+      effectiveSource,
+      settings.targetLang,
+      {
         title: 'AvaDub Demo — Build a Shopify Store using Claude AI',
         glossary: ['AvaDub', 'Shopify', 'Claude AI'],
-      },
-    });
+      }
+    );
     const mtMs = Math.round(performance.now() - mtStart);
     const displayText =
       settings.targetLang === 'fa'
@@ -1633,31 +1774,30 @@ class OffscreenPipelineController {
     this.updateTelemetry({ translatedText: displayText, lastMtMs: mtMs, step: 'speaking' });
 
     if (translatedText) {
-      const ttsText =
-        settings.targetLang === 'fa'
-          ? preparePersianForTts(translatedText)
-          : translatedText;
-      if (!this.useWebSpeech && ttsText) {
-        const ttsStart = performance.now();
-        const phonemeIds = await this.phonemizeText(ttsText);
-        if (phonemeIds.length > 0) {
-          const wavBuffer = await this.mtWorker.call<ArrayBuffer>({
-            type: 'SYNTHESIZE_PHONEMES',
-            phonemeIds,
-            rate: settings.dubRate,
-          });
-          this.updateTelemetry({ lastTtsMs: Math.round(performance.now() - ttsStart) });
-          if (wavBuffer.byteLength > 44) {
-            this.playbackQueue.enqueue({
-              id: `demo-${Date.now()}`,
-              blob: new Blob([wavBuffer], { type: 'audio/wav' }),
-              rate: 1.0,
-              volume: settings.dubVolume,
-            });
-          }
-        }
-      } else if (ttsText && typeof speechSynthesis !== 'undefined') {
-        const utt = new SpeechSynthesisUtterance(ttsText);
+      const ttsStart = performance.now();
+      const synth = await this.runSynthesizeWav(
+        translatedText,
+        settings.targetLang,
+        settings.dubRate
+      );
+      if (synth.wavBuffer && synth.wavBuffer.byteLength > 44) {
+        this.updateTelemetry({ lastTtsMs: Math.round(performance.now() - ttsStart) });
+        this.playbackQueue.enqueue({
+          id: `demo-${Date.now()}`,
+          blob: new Blob([synth.wavBuffer], { type: 'audio/wav' }),
+          rate: 1.0,
+          volume: settings.dubVolume,
+        });
+      } else if (
+        settings.ttsProvider !== 'gemini' &&
+        this.useWebSpeech &&
+        typeof speechSynthesis !== 'undefined'
+      ) {
+        const utt = new SpeechSynthesisUtterance(
+          settings.targetLang === 'fa'
+            ? preparePersianForTts(translatedText)
+            : translatedText
+        );
         utt.lang = settings.targetLang === 'fa' ? 'fa-IR' : 'en-US';
         utt.rate = settings.dubRate;
         utt.volume = Math.min(1, settings.dubVolume);
@@ -1666,7 +1806,7 @@ class OffscreenPipelineController {
     }
 
     this.updateTelemetry({ step: 'idle' });
-    return { translatedText };
+    return { translatedText: displayText };
   }
 
   private setStatus(status: SessionStatus, detail = ''): void {

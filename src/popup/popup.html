@@ -52,6 +52,10 @@
             <button id="mode-dub-and-subtitles" class="mode-btn active" type="button"></button>
             <button id="mode-dub-only" class="mode-btn" type="button"></button>
           </div>
+          <div class="src-mode-seg" role="radiogroup">
+            <button id="src-mode-srt" class="mode-btn active" type="button"></button>
+            <button id="src-mode-live" class="mode-btn" type="button"></button>
+          </div>
           <div class="lang-bar">
             <select id="select-source-lang" aria-label="Video language">
               <option value="en">English</option>
@@ -202,7 +206,13 @@
         <div class="model-stack">
           <div class="card model-row">
             <div class="model-top">
-              <label id="lbl-stage-asr" for="select-asr-model"></label>
+              <div class="stage-head">
+                <label id="lbl-stage-asr" for="select-asr-model"></label>
+                <div class="prov-seg">
+                  <button id="prov-asr-local" class="prov-btn active" type="button"></button>
+                  <button id="prov-asr-gemini" class="prov-btn" type="button"></button>
+                </div>
+              </div>
               <span id="badge-asr" class="pill-badge"></span>
             </div>
             <div class="model-ctrl">
@@ -217,7 +227,13 @@
 
           <div class="card model-row">
             <div class="model-top">
-              <label id="lbl-stage-mt" for="select-mt-model"></label>
+              <div class="stage-head">
+                <label id="lbl-stage-mt" for="select-mt-model"></label>
+                <div class="prov-seg">
+                  <button id="prov-mt-local" class="prov-btn active" type="button"></button>
+                  <button id="prov-mt-gemini" class="prov-btn" type="button"></button>
+                </div>
+              </div>
               <span id="badge-mt" class="pill-badge"></span>
             </div>
             <div class="model-ctrl">
@@ -232,7 +248,13 @@
 
           <div class="card model-row">
             <div class="model-top">
-              <label id="lbl-stage-tts" for="select-tts-model"></label>
+              <div class="stage-head">
+                <label id="lbl-stage-tts" for="select-tts-model"></label>
+                <div class="prov-seg">
+                  <button id="prov-tts-local" class="prov-btn active" type="button"></button>
+                  <button id="prov-tts-gemini" class="prov-btn" type="button"></button>
+                </div>
+              </div>
               <span id="badge-tts" class="pill-badge"></span>
             </div>
             <div class="model-ctrl">
@@ -248,6 +270,23 @@
         </div>
 
         <button id="btn-preload" class="dl-btn" type="button"></button>
+
+        <!-- Free Google Gemini API (BYOK — Local Key Only) -->
+        <div class="card api-card">
+          <div class="api-head">
+            <span id="lbl-gemini-title" class="label-sm"></span>
+            <a id="link-gemini-key" class="api-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer"></a>
+          </div>
+          <input id="input-gemini-key" class="api-input" type="password" autocomplete="off" spellcheck="false" />
+          <div class="api-row">
+            <label id="lbl-gemini-voice" for="select-gemini-voice" class="micro-hint"></label>
+            <select id="select-gemini-voice"></select>
+          </div>
+          <div class="api-quick">
+            <button id="btn-all-local" class="mini-btn" type="button"></button>
+            <button id="btn-all-gemini" class="mini-btn accent" type="button"></button>
+          </div>
+        </div>
 
         <div class="card storage-card">
           <div class="storage-top">

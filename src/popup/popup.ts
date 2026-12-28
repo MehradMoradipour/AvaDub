@@ -1,3 +1,4 @@
+import { GEMINI_TTS_VOICES } from '../engines/gemini-engine';
 import { formatBytes } from '../engines/model-cache';
 import { getDirection, getTranslations } from '../shared/i18n';
 import { buildGitHubIssueUrl, formatLogsAsReport } from '../shared/logger';
@@ -80,10 +81,12 @@ function isModelCached(modelId: string): { cached: boolean; bytes: number; built
 }
 
 function getMissingModelStats(): { missingCount: number; missingMB: number } {
-  const needTts = settings.outputMode !== 'subtitles';
+  const needTts = settings.outputMode !== 'subtitles' && settings.ttsProvider !== 'gemini';
+  const needAsr = settings.asrProvider !== 'gemini';
+  const needMt = settings.mtProvider !== 'gemini';
   const selectedIds = [
-    settings.asrModelId,
-    settings.mtModelId,
+    ...(needAsr ? [settings.asrModelId] : []),
+    ...(needMt ? [settings.mtModelId] : []),
     ...(needTts ? [settings.ttsModelId] : []),
   ];
   let missingCount = 0;
@@ -142,6 +145,16 @@ function populateModelSelects(): void {
   fill('select-asr-model', ASR_MODEL_OPTIONS, settings.asrModelId);
   fill('select-mt-model', MT_MODEL_OPTIONS, settings.mtModelId);
   fill('select-tts-model', TTS_MODEL_OPTIONS, settings.ttsModelId);
+
+  const gVoice = byId<HTMLSelectElement>('select-gemini-voice');
+  gVoice.innerHTML = '';
+  for (const v of GEMINI_TTS_VOICES) {
+    const opt = document.createElement('option');
+    opt.value = v.id;
+    opt.textContent = isFa ? v.labelFa : v.labelEn;
+    gVoice.appendChild(opt);
+  }
+  gVoice.value = settings.geminiVoiceName || 'Aoede';
 }
 
 function renderWaveform(level: number, step: LiveStep): void {
@@ -228,6 +241,26 @@ function renderStageRow(stage: PipelineStage, modelId: string): void {
   const progWrap = byId(`prog-wrap-${stage}`);
   const bar = byId(`bar-${stage}`);
   const pctEl = byId(`pct-${stage}`);
+  const sel = byId<HTMLSelectElement>(`select-${stage}-model`);
+
+  const provider =
+    stage === 'asr'
+      ? settings.asrProvider
+      : stage === 'mt'
+        ? settings.mtProvider
+        : settings.ttsProvider;
+
+  byId(`prov-${stage}-local`).classList.toggle('active', provider !== 'gemini');
+  byId(`prov-${stage}-gemini`).classList.toggle('active', provider === 'gemini');
+  sel.disabled = provider === 'gemini';
+
+  if (provider === 'gemini') {
+    badge.className = 'pill-badge cached';
+    badge.textContent = t.geminiBadgeActive;
+    progWrap.classList.add('hidden');
+    delBtn.classList.add('hidden');
+    return;
+  }
 
   const live = state?.models[stage];
   const isLiveForThis = live && live.modelId === modelId;
@@ -352,6 +385,26 @@ function renderI18n(): void {
     btn.textContent = t.modeLabels[mode];
     btn.classList.toggle('active', settings.outputMode === mode);
   }
+
+  const srtBtn = byId('src-mode-srt');
+  const liveBtn = byId('src-mode-live');
+  srtBtn.textContent = t.sourceModeSrt;
+  liveBtn.textContent = t.sourceModeLiveAudio;
+  srtBtn.classList.toggle('active', settings.translationSourceMode !== 'live-audio');
+  liveBtn.classList.toggle('active', settings.translationSourceMode === 'live-audio');
+
+  for (const st of ['asr', 'mt', 'tts'] as const) {
+    byId(`prov-${st}-local`).textContent = t.providerLocal;
+    byId(`prov-${st}-gemini`).textContent = t.providerGemini;
+  }
+
+  byId('lbl-gemini-title').textContent = t.geminiCardTitle;
+  byId<HTMLInputElement>('input-gemini-key').placeholder = t.geminiKeyPlaceholder;
+  byId<HTMLInputElement>('input-gemini-key').value = settings.geminiApiKey || '';
+  byId('link-gemini-key').textContent = t.geminiGetKeyLink;
+  byId('lbl-gemini-voice').textContent = t.geminiVoiceLabel;
+  byId('btn-all-local').textContent = t.geminiAllLocalBtn;
+  byId('btn-all-gemini').textContent = t.geminiAllCloudBtn;
 
   byId('lbl-step-hear').textContent = t.stepHear;
   byId('lbl-step-text').textContent = t.stepText;
@@ -652,6 +705,45 @@ function bindEvents(): void {
   bindMode('subtitles');
   bindMode('dub-and-subtitles');
   bindMode('dub-only');
+
+  byId('src-mode-srt').addEventListener('click', () => {
+    void updateSettings({ translationSourceMode: 'srt-lookahead' });
+  });
+  byId('src-mode-live').addEventListener('click', () => {
+    void updateSettings({ translationSourceMode: 'live-audio' });
+  });
+
+  byId('prov-asr-local').addEventListener('click', () => void updateSettings({ asrProvider: 'local' }));
+  byId('prov-asr-gemini').addEventListener('click', () => void updateSettings({ asrProvider: 'gemini' }));
+  byId('prov-mt-local').addEventListener('click', () => void updateSettings({ mtProvider: 'local' }));
+  byId('prov-mt-gemini').addEventListener('click', () => void updateSettings({ mtProvider: 'gemini' }));
+  byId('prov-tts-local').addEventListener('click', () => void updateSettings({ ttsProvider: 'local' }));
+  byId('prov-tts-gemini').addEventListener('click', () => void updateSettings({ ttsProvider: 'gemini' }));
+
+  byId<HTMLInputElement>('input-gemini-key').addEventListener('change', (e) => {
+    void updateSettings({
+      geminiApiKey: (e.target as HTMLInputElement).value.trim(),
+    });
+  });
+  byId<HTMLSelectElement>('select-gemini-voice').addEventListener('change', (e) => {
+    void updateSettings({ geminiVoiceName: (e.target as HTMLSelectElement).value });
+  });
+  byId('btn-all-local').addEventListener('click', () => {
+    void updateSettings({
+      engineMode: 'local',
+      asrProvider: 'local',
+      mtProvider: 'local',
+      ttsProvider: 'local',
+    });
+  });
+  byId('btn-all-gemini').addEventListener('click', () => {
+    void updateSettings({
+      engineMode: 'byok',
+      asrProvider: 'gemini',
+      mtProvider: 'gemini',
+      ttsProvider: 'gemini',
+    });
+  });
 
   byId<HTMLSelectElement>('select-source-lang').addEventListener('change', (e) => {
     void updateSettings({ sourceLang: (e.target as HTMLSelectElement).value as LanguageCode });

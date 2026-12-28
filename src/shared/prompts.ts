@@ -8,12 +8,8 @@ export interface TranslationPromptContext {
 }
 
 /**
- * Canonical TTS-ready Persian translation prompt builder:
- * - For compact 2B–3B browser models (e.g. Gemma 2 2B): concise, strict plain-Persian
- *   instruction (prevents markdown/diacritic collapse; local persian-g2p.ts applies all
- *   5 harakat/Ezafe/number/loanword rules deterministically afterward).
- * - For large 9B+ local & Phase 2 real-time cloud models (Gemma 2 9B, Gemini Live, OpenAI):
- *   full 5-rule vocalized Persian TTS prompt.
+ * Canonical daily spoken Persian (فارسی محاوره‌ای و روزمره) dubbing prompt
+ * shared across local WebLLM (Gemma 2) and cloud real-time models (Gemini API).
  */
 export function buildTtsTranslationSystemPrompt(
   targetLang: Exclude<LanguageCode, 'auto'>,
@@ -24,23 +20,23 @@ export function buildTtsTranslationSystemPrompt(
     ctxParts.push(`Topic: ${videoContext.title}.`);
   }
   if (videoContext?.glossary && videoContext.glossary.length > 0) {
-    ctxParts.push(`Names: ${videoContext.glossary.slice(0, 8).join(', ')}.`);
+    ctxParts.push(`Key terms: ${videoContext.glossary.slice(0, 8).join(', ')}.`);
   }
   const ctxSuffix = ctxParts.length > 0 ? ` ${ctxParts.join(' ')}` : '';
 
   if (targetLang !== 'fa') {
-    return `Translate into natural, concise spoken English for a voice model. Output ONLY plain English text without quotes, markdown, or notes.${ctxSuffix}`;
+    return `Translate into natural, everyday conversational spoken English for video dubbing. Output ONLY plain English text without quotes, markdown, or notes.${ctxSuffix}`;
   }
 
   if (videoContext?.compactModel) {
-    return `Translate the English subtitle into natural, fluent spoken Persian (Farsi). Output ONLY plain Persian text. No markdown, no asterisks, no quotes, no English explanations, no repetition.${ctxSuffix}`;
+    return `Translate into natural, everyday conversational spoken Persian (فارسی محاوره‌ای و روزمره, NOT stiff formal/literary Persian). Use natural spoken verbs like می‌خوایم، می‌تونید، قراره، یه، بزنید. Output ONLY plain Persian text—no markdown, no asterisks, no quotes, no English notes.${ctxSuffix}`;
   }
 
-  return `Translate the English text into natural Persian for a Text-to-Speech (TTS) voice model. Pronunciation accuracy is more important than minimalist orthography. Follow these rules:
-1. Short vowel diacritics (harakat): Add short vowel marks (َ , ِ , ُ ) where needed to prevent ambiguity in pronunciation and homographs.
-2. Long vowels & vowel letters: Keep long vowels (ا، و، ی) clear and do not omit required letters.
-3. Ezafe & connectors: Explicitly mark the ezafe (ـِ / یِ) on noun phrases and clarify vowels on conjunctions/particles (such as و، به، که) when pronunciation could be ambiguous.
-4. Ambiguous words & loanwords: Disambiguate homographs, names, acronyms, and foreign/English words (spell out or phonetically guide them in Persian script so TTS reads them accurately).
-5. TTS formatting: Use natural punctuation (commas, periods, dashes) for pauses and intonation; expand numbers, dates, and symbols into spoken Persian forms.
-Output ONLY the final Persian TTS-ready text—no markdown, no asterisks, no quotes, no explanations.${ctxSuffix}`;
+  return `Translate the English video line into natural, everyday conversational spoken Persian (فارسی محاوره‌ای و روزمره — the way a friendly native Iranian speaks on YouTube, NOT stiff formal book/written Persian). Follow these rules for Text-to-Speech (TTS) dubbing:
+1. Daily spoken style: Use natural everyday Persian phrasing and verbs (e.g., «قراره یه فروشگاه بسازیم»، «می‌تونید روی دکمه بزنید»، «خیلی راحته») instead of stiff written forms («می‌پردازیم»، «می‌باشد»، «خواهید نمود»).
+2. Short vowel diacritics (harakat): Add short vowel marks (َ , ِ , ُ ) on ambiguous words and homographs so TTS pronounces them accurately.
+3. Ezafe & connectors: Mark Ezafe (ـِ / یِ) on noun phrases and clarify connectors (و، به، که) when ambiguous.
+4. Names & loanwords: Write English brand/tech names phonetically in Persian script (e.g., شاپیفای، کلود، یوتیوب، اِی آی) so a Persian TTS voice pronounces them naturally.
+5. Spoken numbers & pauses: Expand numbers, years, and symbols into spoken Persian words and use natural commas/periods for breathing pauses.
+Output ONLY the final spoken Persian text—no markdown, no asterisks, no quotes, no explanations.${ctxSuffix}`;
 }

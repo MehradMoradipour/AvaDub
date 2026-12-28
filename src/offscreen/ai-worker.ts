@@ -2,6 +2,7 @@ import {
   LocalWhisperASR,
   setTransformersWasmBaseUrl,
 } from '../engines/local-asr';
+import { LocalPersianEzafe } from '../engines/local-ezafe';
 import { LocalTranslator } from '../engines/local-translator';
 import { LocalTTS, setOrtWasmBaseUrl } from '../engines/local-tts';
 import type {
@@ -27,8 +28,10 @@ export type WorkerRequest =
       mtModelId: string;
       ttsModelId: string;
       targetLang: Exclude<LanguageCode, 'auto'>;
+      needMt?: boolean;
       needTts: boolean;
     }
+  | { id: number; type: 'ADD_NEURAL_EZAFE'; text: string }
   | {
       id: number;
       type: 'TRANSCRIBE';
@@ -65,6 +68,8 @@ export type WorkerResponse =
 const asr = new LocalWhisperASR();
 const translator = new LocalTranslator();
 const tts = new LocalTTS();
+const ezafe = new LocalPersianEzafe();
+let workerWasmBaseUrl = '';
 
 const emitProgress = (progress: ModelProgress) => {
   self.postMessage({ type: 'PROGRESS', progress } satisfies WorkerResponse);
@@ -75,6 +80,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   try {
     switch (req.type) {
       case 'INIT_ENV': {
+        workerWasmBaseUrl = req.wasmBaseUrl;
         setTransformersWasmBaseUrl(req.wasmBaseUrl);
         setOrtWasmBaseUrl(req.wasmBaseUrl);
         self.postMessage({ id: req.id, type: 'RESULT', ok: true, data: true } satisfies WorkerResponse);
@@ -86,20 +92,34 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         break;
       }
       case 'PRELOAD_MT_TTS': {
-        await translator.init(req.mtModelId, req.tier, req.hasWebGPU, emitProgress);
+        if (req.needMt !== false) {
+          await translator.init(req.mtModelId, req.tier, req.hasWebGPU, emitProgress);
+        }
         let espeakVoice = 'fa';
         let useWebSpeech = true;
+        let neuralEzafeReady = false;
         if (req.needTts) {
           await tts.init(req.ttsModelId, req.targetLang, emitProgress);
           espeakVoice = tts.getEspeakVoice();
           useWebSpeech = tts.isUsingWebSpeech();
+          if (req.targetLang === 'fa' && !useWebSpeech) {
+            neuralEzafeReady = await ezafe.init(workerWasmBaseUrl);
+          }
         }
         self.postMessage({
           id: req.id,
           type: 'RESULT',
           ok: true,
-          data: { espeakVoice, useWebSpeech },
+          data: { espeakVoice, useWebSpeech, neuralEzafeReady },
         } satisfies WorkerResponse);
+        break;
+      }
+      case 'ADD_NEURAL_EZAFE': {
+        if (!ezafe.isReady) {
+          await ezafe.init(workerWasmBaseUrl);
+        }
+        const out = ezafe.isReady ? await ezafe.addNeuralEzafe(req.text) : req.text;
+        self.postMessage({ id: req.id, type: 'RESULT', ok: true, data: out } satisfies WorkerResponse);
         break;
       }
       case 'TRANSCRIBE': {
@@ -124,6 +144,9 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       }
       case 'INIT_TTS_ONLY': {
         await tts.init(req.ttsModelId, req.targetLang, emitProgress);
+        if (req.targetLang === 'fa' && !tts.isUsingWebSpeech()) {
+          await ezafe.init(workerWasmBaseUrl);
+        }
         self.postMessage({
           id: req.id,
           type: 'RESULT',
@@ -131,6 +154,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
           data: {
             espeakVoice: tts.getEspeakVoice(),
             useWebSpeech: tts.isUsingWebSpeech(),
+            neuralEzafeReady: ezafe.isReady,
           },
         } satisfies WorkerResponse);
         break;
@@ -146,7 +170,10 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       case 'DISPOSE_STAGE': {
         if (req.stage === 'asr' || req.stage === 'all') await asr.dispose();
         if (req.stage === 'mt' || req.stage === 'all') await translator.dispose();
-        if (req.stage === 'tts' || req.stage === 'all') await tts.dispose();
+        if (req.stage === 'tts' || req.stage === 'all') {
+          await tts.dispose();
+          await ezafe.dispose();
+        }
         self.postMessage({ id: req.id, type: 'RESULT', ok: true, data: true } satisfies WorkerResponse);
         break;
       }

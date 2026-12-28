@@ -22,6 +22,8 @@ export type HardwareTierId =
 export type OutputMode = 'subtitles' | 'dub-and-subtitles' | 'dub-only';
 
 export type EngineMode = 'local' | 'byok';
+export type StageProvider = 'local' | 'gemini';
+export type TranslationSourceMode = 'srt-lookahead' | 'live-audio';
 
 export type AudioSourceMode = 'tab' | 'mic';
 
@@ -119,6 +121,12 @@ export interface AvaDubSettings {
   mtModelId: string;
   ttsModelId: string;
   engineMode: EngineMode;
+  translationSourceMode: TranslationSourceMode;
+  asrProvider: StageProvider;
+  mtProvider: StageProvider;
+  ttsProvider: StageProvider;
+  geminiApiKey: string;
+  geminiVoiceName: string;
   audioSource: AudioSourceMode;
   enableDubbing: boolean;
   enableSubtitles: boolean;
@@ -148,6 +156,12 @@ export const DEFAULT_SETTINGS: AvaDubSettings = {
   mtModelId: 'Xenova/nllb-200-distilled-600M',
   ttsModelId: 'fa_IR-mana-medium',
   engineMode: 'local',
+  translationSourceMode: 'srt-lookahead',
+  asrProvider: 'local',
+  mtProvider: 'local',
+  ttsProvider: 'local',
+  geminiApiKey: '',
+  geminiVoiceName: 'Aoede',
   audioSource: 'tab',
   enableDubbing: true,
   enableSubtitles: true,
