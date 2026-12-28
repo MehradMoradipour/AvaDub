@@ -136,6 +136,24 @@ export interface Translations {
   apiUsageLimitNote: string;
   genderFemale: string;
   genderMale: string;
+  monitorTitle: string;
+  monitorHwLabel: string;
+  monitorSpeedLabel: string;
+  monitorApiLabel: string;
+  monitorIdle: string;
+  monitorLocalMode: string;
+  appearanceTitle: string;
+  uiFontFamilyLabel: string;
+  uiFontSizeLabel: string;
+  uiFontOptions: Record<'system' | 'vazirmatn' | 'tahoma' | 'inter' | 'mono', string>;
+  uiFontSizeOptions: Record<'compact' | 'normal' | 'large', string>;
+  glossaryTitle: string;
+  glossaryHint: string;
+  glossaryPlaceholder: string;
+  glossaryCountSuffix: string;
+  voiceProfilesLabel: string;
+  femaleVoiceLabel: string;
+  maleVoiceLabel: string;
   updateAvailablePrefix: string;
   updateDownloadBtn: string;
   checkUpdatesBtn: string;
@@ -338,6 +356,34 @@ export const I18N: Record<UiLanguage, Translations> = {
     apiUsageLimitNote: 'نکته: صدای Gemini رایگان فقط ۱۰ خط در روز دارد؛ برای استفاده نامحدود «ترکیبی رایگان ★» را انتخاب کنید.',
     genderFemale: 'گوینده: زن',
     genderMale: 'گوینده: مرد',
+    monitorTitle: 'مانیتور زنده سیستم و API',
+    monitorHwLabel: 'سخت‌افزار / رم',
+    monitorSpeedLabel: 'سرعت پردازش',
+    monitorApiLabel: 'مصرف API',
+    monitorIdle: 'آماده',
+    monitorLocalMode: '۱۰۰٪ محلی',
+    appearanceTitle: 'ظاهر، فونت و واژه‌نامه اختصاصی',
+    uiFontFamilyLabel: 'فونت رابط کاربری',
+    uiFontSizeLabel: 'اندازه فونت',
+    uiFontOptions: {
+      system: 'پیش‌فرض سیستم',
+      vazirmatn: 'وزیرمتن (فارسی مدرن)',
+      tahoma: 'تاهوما (کلاسیک)',
+      inter: 'Inter (لاتین خوانا)',
+      mono: 'Monospace (فنی)',
+    },
+    uiFontSizeOptions: {
+      compact: 'فشرده',
+      normal: 'معمولی',
+      large: 'بزرگ',
+    },
+    glossaryTitle: 'واژه‌نامه و تلفظ اختصاصی',
+    glossaryHint: 'هر خط یک عبارت: مثلاً Shopify = شاپیفای (برای حفظ نام برند و تلفظ دقیق)',
+    glossaryPlaceholder: 'Shopify = شاپیفای\nClaude = کلود\nAvaDub = آواداب',
+    glossaryCountSuffix: 'مورد',
+    voiceProfilesLabel: 'پروفایل صدای زن / مرد (تشخیص خودکار)',
+    femaleVoiceLabel: 'صدای زن',
+    maleVoiceLabel: 'صدای مرد',
     updateAvailablePrefix: 'نسخه جدید منتشر شد:',
     updateDownloadBtn: 'دانلود ZIP ↗',
     checkUpdatesBtn: 'بررسی آپدیت',
@@ -538,6 +584,34 @@ export const I18N: Record<UiLanguage, Translations> = {
     apiUsageLimitNote: 'Tip: Free Gemini TTS is capped at 10 lines/day by Google. Use "Hybrid Free ★" for unlimited dubbing.',
     genderFemale: 'Speaker: Female',
     genderMale: 'Speaker: Male',
+    monitorTitle: 'Live Hardware & API Monitor',
+    monitorHwLabel: 'Hardware / RAM',
+    monitorSpeedLabel: 'Stage Speed',
+    monitorApiLabel: 'API Usage',
+    monitorIdle: 'Idle',
+    monitorLocalMode: '100% Local',
+    appearanceTitle: 'UI Font, Voice Profiles & Glossary',
+    uiFontFamilyLabel: 'UI Font Family',
+    uiFontSizeLabel: 'UI Font Size',
+    uiFontOptions: {
+      system: 'System Default',
+      vazirmatn: 'Vazirmatn (Modern FA)',
+      tahoma: 'Tahoma (Classic)',
+      inter: 'Inter (Clean Sans)',
+      mono: 'Monospace',
+    },
+    uiFontSizeOptions: {
+      compact: 'Compact',
+      normal: 'Normal',
+      large: 'Large',
+    },
+    glossaryTitle: 'Custom Glossary & Pronunciation',
+    glossaryHint: 'One per line: e.g. Shopify = شاپیفای (guides translation & TTS pronunciation)',
+    glossaryPlaceholder: 'Shopify = شاپیفای\nClaude = کلود\nAvaDub = آواداب',
+    glossaryCountSuffix: 'terms',
+    voiceProfilesLabel: 'Speaker Gender Voice Profiles (Local)',
+    femaleVoiceLabel: 'Female Voice',
+    maleVoiceLabel: 'Male Voice',
     updateAvailablePrefix: 'New version available:',
     updateDownloadBtn: 'Download ZIP ↗',
     checkUpdatesBtn: 'Check updates',

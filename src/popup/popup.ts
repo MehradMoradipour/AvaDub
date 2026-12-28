@@ -6,6 +6,7 @@ import {
   OPENAI_TTS_VOICES,
 } from '../shared/cloud-catalog';
 import { formatBytes } from '../shared/format';
+import { parseCustomGlossary } from '../shared/glossary';
 import { getDirection, getTranslations } from '../shared/i18n';
 import { buildGitHubIssueUrl, formatLogsAsReport } from '../shared/logger';
 import { isRtlLanguage } from '../shared/persian';
@@ -36,6 +37,8 @@ import {
   type RuntimeMessage,
   type TargetLanguageCode,
   type TtsProvider,
+  type UiFontFamily,
+  type UiFontSize,
   type UiLanguage,
 } from '../shared/types';
 import {
@@ -61,6 +64,82 @@ let activeTab: PopupTab = isFullSettingsPage ? 'models' : 'live';
 let onboardingDismissed = false;
 let updateDismissed = false;
 let latestReleaseInfo: ReleaseUpdateInfo | null = null;
+
+const UI_FONT_STACKS: Record<UiFontFamily, string> = {
+  system:
+    "'Vazirmatn', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Tahoma, sans-serif",
+  vazirmatn: "'Vazirmatn', 'Vazir', Tahoma, system-ui, sans-serif",
+  tahoma: "Tahoma, 'Segoe UI', Arial, sans-serif",
+  inter: "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+  mono: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+};
+
+function applyTypographySettings(): void {
+  const family: UiFontFamily = settings.uiFontFamily || 'system';
+  const size: UiFontSize = settings.uiFontSize || 'normal';
+  document.documentElement.style.setProperty(
+    '--ui-font',
+    UI_FONT_STACKS[family] || UI_FONT_STACKS.system
+  );
+  document.documentElement.classList.toggle('ui-size-compact', size === 'compact');
+  document.documentElement.classList.toggle('ui-size-large', size === 'large');
+}
+
+function renderHardwareAndApiMonitor(): void {
+  const t = getTranslations(settings.uiLanguage);
+  const hw = state?.hardware;
+  const tel = state?.telemetry;
+  const usage = state?.apiUsage;
+
+  byId('lbl-mon-hw').textContent = t.monitorHwLabel;
+  byId('lbl-mon-speed').textContent = t.monitorSpeedLabel;
+  byId('lbl-mon-api').textContent = t.monitorApiLabel;
+
+  // Tile 1: Hardware + Live RAM
+  const compute = hw ? (hw.hasWebGPU ? 'WebGPU' : 'CPU') : '...';
+  const cores = hw?.hardwareConcurrency ? `${hw.hardwareConcurrency}c` : '';
+  byId('val-mon-hw').textContent = cores ? `${compute} · ${cores}` : compute;
+  const memMB = tel?.memoryUsedMB;
+  const memLabel = memMB ? `${memMB} MB RAM` : t.memoryStateLabels[tel?.modelsMemoryState ?? 'unloaded'];
+  byId('sub-mon-hw').textContent = memLabel;
+
+  // Tile 2: Real-Time Stage Latency
+  const totalStageMs = (tel?.lastAsrMs ?? 0) + (tel?.lastMtMs ?? 0) + (tel?.lastTtsMs ?? 0);
+  if (totalStageMs > 0) {
+    byId('val-mon-speed').textContent = formatMs(totalStageMs);
+    const parts = [
+      tel?.lastAsrMs ? `A:${formatMs(tel.lastAsrMs)}` : '',
+      tel?.lastMtMs ? `T:${formatMs(tel.lastMtMs)}` : '',
+      tel?.lastTtsMs ? `V:${formatMs(tel.lastTtsMs)}` : '',
+    ].filter(Boolean);
+    byId('sub-mon-speed').textContent = parts.join(' ');
+  } else {
+    byId('val-mon-speed').textContent = state?.isRunning ? 'Live' : '—';
+    byId('sub-mon-speed').textContent = t.monitorIdle;
+  }
+
+  // Tile 3: Live API Usage
+  const allLocal =
+    settings.asrProvider === 'local' &&
+    settings.mtProvider === 'local' &&
+    (settings.outputMode === 'subtitles' || settings.ttsProvider === 'local');
+  const reqSess = usage?.requestsSession ?? 0;
+  const reqMin = usage?.requestsLastMin ?? 0;
+  if (allLocal && reqSess === 0) {
+    byId('val-mon-api').textContent = '0 req';
+    byId('sub-mon-api').textContent = t.monitorLocalMode;
+  } else {
+    byId('val-mon-api').textContent = `${reqSess} · ${reqMin}/m`;
+    const activeProv = usage?.model || (
+      settings.mtProvider !== 'local'
+        ? settings.mtProvider
+        : settings.ttsProvider !== 'local'
+          ? settings.ttsProvider
+          : settings.asrProvider
+    );
+    byId('sub-mon-api').textContent = usage?.dailyLimitHit ? 'Cap hit' : activeProv;
+  }
+}
 
 function renderUpdateBanner(): void {
   const t = getTranslations(settings.uiLanguage);
@@ -705,6 +784,62 @@ function renderI18n(): void {
   byId('btn-clear-cache').textContent = t.clearCache;
 
   byId('lbl-logs-title').textContent = t.logsTitle;
+  byId('lbl-appearance-title').textContent = t.appearanceTitle;
+  byId('lbl-ui-font-family').textContent = t.uiFontFamilyLabel;
+  byId('lbl-ui-font-size').textContent = t.uiFontSizeLabel;
+  byId('lbl-voice-profiles').textContent = t.voiceProfilesLabel;
+  byId('lbl-female-voice').textContent = t.femaleVoiceLabel;
+  byId('lbl-male-voice').textContent = t.maleVoiceLabel;
+  byId('lbl-glossary-title').textContent = t.glossaryTitle;
+  byId('lbl-glossary-hint').textContent = t.glossaryHint;
+
+  const fontSel = byId<HTMLSelectElement>('select-ui-font');
+  fontSel.innerHTML = '';
+  for (const key of ['system', 'vazirmatn', 'tahoma', 'inter', 'mono'] as const) {
+    const opt = document.createElement('option');
+    opt.value = key;
+    opt.textContent = t.uiFontOptions[key];
+    fontSel.appendChild(opt);
+  }
+  fontSel.value = settings.uiFontFamily || 'system';
+
+  for (const sz of ['compact', 'normal', 'large'] as const) {
+    const btn = byId(`font-size-${sz}`);
+    btn.textContent = t.uiFontSizeOptions[sz];
+    btn.classList.toggle('active', (settings.uiFontSize || 'normal') === sz);
+  }
+
+  const persianPiperVoices = TTS_MODEL_OPTIONS.filter(
+    (v) => v.lang === 'fa' && v.store === 'opfs'
+  );
+  const fillVoiceProfile = (id: string, selectedVal: string) => {
+    const sel = byId<HTMLSelectElement>(id);
+    sel.innerHTML = '';
+    for (const v of persianPiperVoices) {
+      const opt = document.createElement('option');
+      opt.value = v.id;
+      opt.textContent = settings.uiLanguage === 'fa' ? v.nameFa : v.nameEn;
+      sel.appendChild(opt);
+    }
+    sel.value = selectedVal;
+  };
+  fillVoiceProfile('select-female-voice', settings.femaleVoiceId || 'fa_IR-mana-medium');
+  fillVoiceProfile('select-male-voice', settings.maleVoiceId || 'fa_IR-ganji-medium');
+
+  const glossaryEl = byId<HTMLTextAreaElement>('input-custom-glossary');
+  glossaryEl.placeholder = t.glossaryPlaceholder;
+  if (document.activeElement !== glossaryEl) {
+    glossaryEl.value = settings.customGlossaryText || '';
+  }
+  const glossaryCount = parseCustomGlossary(settings.customGlossaryText || '').length;
+  const gBadge = byId('badge-glossary-count');
+  if (glossaryCount > 0) {
+    gBadge.textContent = `${glossaryCount} ${t.glossaryCountSuffix}`;
+    gBadge.className = 'pill-badge cached';
+  } else {
+    gBadge.className = 'pill-badge subtle hidden';
+  }
+  applyTypographySettings();
   byId('btn-copy-logs').textContent = t.copyLogs;
   byId('btn-report-github').textContent = t.reportGitHub;
   byId('btn-error-report').textContent = t.reportGitHub;
@@ -766,6 +901,7 @@ function renderState(): void {
 
   renderWaveform(state?.audioLevel ?? 0, step);
   renderStepper();
+  renderHardwareAndApiMonitor();
 
   const hwPill = byId('hardware-pill');
   hwPill.textContent = state?.hardware
@@ -1143,6 +1279,36 @@ function bindEvents(): void {
     void updateSettings({ azureSpeechRegion: (e.target as HTMLSelectElement).value });
   });
 
+  byId<HTMLSelectElement>('select-ui-font').addEventListener('change', (e) => {
+    void updateSettings({
+      uiFontFamily: (e.target as HTMLSelectElement).value as UiFontFamily,
+    });
+  });
+  for (const sz of ['compact', 'normal', 'large'] as const) {
+    byId(`font-size-${sz}`).addEventListener('click', () => {
+      void updateSettings({ uiFontSize: sz });
+    });
+  }
+  byId<HTMLSelectElement>('select-female-voice').addEventListener('change', (e) => {
+    void updateSettings({ femaleVoiceId: (e.target as HTMLSelectElement).value });
+  });
+  byId<HTMLSelectElement>('select-male-voice').addEventListener('change', (e) => {
+    void updateSettings({ maleVoiceId: (e.target as HTMLSelectElement).value });
+  });
+  {
+    let glossaryTimer: number | undefined;
+    const gEl = byId<HTMLTextAreaElement>('input-custom-glossary');
+    const saveGlossary = () => {
+      window.clearTimeout(glossaryTimer);
+      void updateSettings({ customGlossaryText: gEl.value });
+    };
+    gEl.addEventListener('input', () => {
+      window.clearTimeout(glossaryTimer);
+      glossaryTimer = window.setTimeout(saveGlossary, 350);
+    });
+    gEl.addEventListener('change', saveGlossary);
+  }
+
   // 1-Click Smart Presets (honest quotas, zero 2-key traps)
   byId('preset-hybrid-free').addEventListener('click', () => {
     void updateSettings({
@@ -1502,9 +1668,10 @@ function applyFullPageLayout(): void {
   if (!isFullSettingsPage) return;
   document.documentElement.classList.add('full-page');
   byId('settings-page-banner').classList.remove('hidden');
-  // Open API keys & Sync/Audio controls by default and balance both columns evenly
+  // Open API keys, Appearance & Sync/Audio controls by default and balance both columns evenly
   const apiCard = byId<HTMLDetailsElement>('api-keys-details');
   apiCard.open = true;
+  byId<HTMLDetailsElement>('appearance-details').open = true;
   const mixerCard = byId<HTMLDetailsElement>('mixer-card');
   mixerCard.open = true;
   apiCard.parentElement?.appendChild(mixerCard);

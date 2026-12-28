@@ -28,6 +28,10 @@ import {
 } from '../engines/model-cache';
 import { checkChromeTranslatorSupport } from '../shared/chrome-translator';
 import { formatBytes } from '../shared/format';
+import {
+  applyGlossaryPronunciation,
+  mergeGlossaryTerms,
+} from '../shared/glossary';
 import { RingLogger } from '../shared/logger';
 import { preparePersianForTts } from '../shared/persian';
 import { stripPersianDiacritics } from '../shared/persian-g2p';
@@ -366,8 +370,21 @@ class OffscreenPipelineController {
     } satisfies RuntimeMessage);
   }
 
+  private readHeapMemory(): { memoryUsedMB?: number; memoryLimitMB?: number } {
+    const perf = performance as Performance & {
+      memory?: { usedJSHeapSize?: number; jsHeapSizeLimit?: number };
+    };
+    if (!perf.memory?.usedJSHeapSize) return {};
+    return {
+      memoryUsedMB: Math.round(perf.memory.usedJSHeapSize / (1024 * 1024)),
+      memoryLimitMB: perf.memory.jsHeapSizeLimit
+        ? Math.round(perf.memory.jsHeapSizeLimit / (1024 * 1024))
+        : undefined,
+    };
+  }
+
   private updateTelemetry(patch: Partial<LiveTelemetry>): void {
-    this.telemetry = { ...this.telemetry, ...patch };
+    this.telemetry = { ...this.telemetry, ...this.readHeapMemory(), ...patch };
     this.emitState({ telemetry: { ...this.telemetry } });
   }
 
@@ -442,7 +459,7 @@ class OffscreenPipelineController {
       storage: this.storage,
       models: { ...this.models },
       logs: this.logger.getAll(),
-      telemetry: { ...this.telemetry },
+      telemetry: { ...this.telemetry, ...this.readHeapMemory() },
       apiUsage: { ...this.apiUsage },
       audioLevel: this.audioLevel,
     };
@@ -535,9 +552,17 @@ class OffscreenPipelineController {
       if (g === 'female') return '21m00Tcm4TlvDq8ikWAM'; // Rachel
       return this.settings.elevenlabsVoiceId || '21m00Tcm4TlvDq8ikWAM';
     }
-    // Local Piper voices
-    if (g === 'male') return isFa ? 'fa_IR-ganji-medium' : 'en_US-lessac-medium';
-    if (g === 'female') return isFa ? 'fa_IR-mana-medium' : 'en_US-hfc_female-medium';
+    // Local Piper voices (honors user's custom Male/Female voice profile selections!)
+    if (g === 'male') {
+      return isFa
+        ? this.settings.maleVoiceId || 'fa_IR-ganji-medium'
+        : 'en_US-lessac-medium';
+    }
+    if (g === 'female') {
+      return isFa
+        ? this.settings.femaleVoiceId || 'fa_IR-mana-medium'
+        : 'en_US-hfc_female-medium';
+    }
     return this.settings.ttsModelId;
   }
 
@@ -1440,7 +1465,13 @@ class OffscreenPipelineController {
                   batchCues.map((c) => c.text),
                   effSrc,
                   this.settings.targetLang,
-                  { title: pack.title, glossary: pack.glossary },
+                  {
+                    title: pack.title,
+                    glossary: mergeGlossaryTerms(
+                      this.settings.customGlossaryText,
+                      pack.glossary
+                    ),
+                  },
                   this.settings.geminiModelId
                 );
                 batchCues.forEach((c, idx) => {
@@ -1530,6 +1561,15 @@ class OffscreenPipelineController {
     targetLang: TargetLanguageCode,
     videoContext?: { title?: string; glossary?: string[] }
   ): Promise<string> {
+    const mergedGlossary = mergeGlossaryTerms(
+      this.settings.customGlossaryText,
+      videoContext?.glossary
+    );
+    const enrichedContext =
+      videoContext?.title || mergedGlossary.length > 0
+        ? { title: videoContext?.title, glossary: mergedGlossary }
+        : undefined;
+
     if (this.settings.mtProvider === 'gemini') {
       if (Date.now() < this.geminiTextCooldownUntil) {
         return '';
@@ -1542,7 +1582,7 @@ class OffscreenPipelineController {
           text,
           sourceLang,
           targetLang,
-          videoContext,
+          enrichedContext,
           model
         );
       } catch (err) {
@@ -1558,7 +1598,7 @@ class OffscreenPipelineController {
         text,
         sourceLang,
         targetLang,
-        videoContext
+        enrichedContext
       );
     }
     await this.mtWorker.ensure();
@@ -1567,7 +1607,7 @@ class OffscreenPipelineController {
       text,
       sourceLang,
       targetLang,
-      videoContext,
+      videoContext: enrichedContext,
     });
   }
 
@@ -1581,9 +1621,13 @@ class OffscreenPipelineController {
   ): Promise<{ wavBuffer: ArrayBuffer | null; effectiveRate: number }> {
     const isPersian = isPersianLanguage(targetLang);
     const persianDialect = targetLang === 'prs' ? 'prs' : 'fa';
+    const textWithGlossary = applyGlossaryPronunciation(
+      translatedText,
+      this.settings.customGlossaryText
+    );
     const cleanForCloud = isPersian
-      ? stripPersianDiacritics(translatedText)
-      : translatedText;
+      ? stripPersianDiacritics(textWithGlossary)
+      : textWithGlossary;
 
     if (this.settings.ttsProvider === 'gemini' && !this.geminiTtsDailyBlocked) {
       const ttsModel = this.settings.geminiTtsModelId || 'gemini-2.5-flash-preview-tts';
@@ -1672,12 +1716,12 @@ class OffscreenPipelineController {
       this.useWebSpeech = Boolean(info.useWebSpeech);
       if (this.useWebSpeech) return { wavBuffer: null, effectiveRate: baseRate };
     }
-    let prepared = translatedText;
+    let prepared = textWithGlossary;
     if (isPersian) {
       // Layer 1: Real neural Persian Ezafe ONNX (abreza/persian-ezafe-albert, ~75 ms)
       const withNeuralEzafe = await this.mtWorker.call<string>({
         type: 'ADD_NEURAL_EZAFE',
-        text: translatedText,
+        text: textWithGlossary,
       });
       // Layer 2: Dialect-aware Iranian/Dari phonology, colloquialization & spoken numbers
       prepared = preparePersianForTts(withNeuralEzafe, persianDialect);

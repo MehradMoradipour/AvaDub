@@ -164,6 +164,27 @@
             </div>
           </section>
 
+          <!-- Simple Real-Time Hardware & API Usage Monitor -->
+          <section class="card monitor-card" aria-label="Live Hardware and API Monitor">
+            <div class="monitor-grid">
+              <div class="mon-tile">
+                <span id="lbl-mon-hw" class="mon-label"></span>
+                <span id="val-mon-hw" class="mon-val mono">...</span>
+                <span id="sub-mon-hw" class="mon-sub"></span>
+              </div>
+              <div class="mon-tile">
+                <span id="lbl-mon-speed" class="mon-label"></span>
+                <span id="val-mon-speed" class="mon-val mono">—</span>
+                <span id="sub-mon-speed" class="mon-sub"></span>
+              </div>
+              <div class="mon-tile">
+                <span id="lbl-mon-api" class="mon-label"></span>
+                <span id="val-mon-api" class="mon-val mono">0 req</span>
+                <span id="sub-mon-api" class="mon-sub"></span>
+              </div>
+            </div>
+          </section>
+
           <!-- Collapsible Sync & Audio Controls -->
           <details id="mixer-card" class="card accordion-card">
             <summary id="lbl-mixer-title" class="accordion-summary"></summary>
@@ -341,6 +362,50 @@
                   <span id="val-api-usage" class="mono">0 req · 0/min</span>
                 </div>
                 <div id="val-api-quota-status" class="usage-status"></div>
+              </div>
+            </div>
+          </details>
+          <!-- Card 2b: UI Typography, Voice Profiles & Custom Glossary -->
+          <details id="appearance-details" class="card accordion-card">
+            <summary class="accordion-summary api-summary">
+              <span id="lbl-appearance-title" class="section-label"></span>
+              <span id="badge-glossary-count" class="pill-badge subtle hidden"></span>
+            </summary>
+            <div class="appearance-body">
+              <div class="typo-row">
+                <label id="lbl-ui-font-family" class="mini-field-label" for="select-ui-font"></label>
+                <select id="select-ui-font" class="ctrl-select"></select>
+              </div>
+              <div class="typo-row">
+                <span id="lbl-ui-font-size" class="mini-field-label"></span>
+                <div class="seg-group cols-3" role="radiogroup">
+                  <button id="font-size-compact" class="seg-btn" type="button"></button>
+                  <button id="font-size-normal" class="seg-btn active" type="button"></button>
+                  <button id="font-size-large" class="seg-btn" type="button"></button>
+                </div>
+              </div>
+              <div class="typo-divider"></div>
+              <span id="lbl-voice-profiles" class="mini-field-label"></span>
+              <div class="profile-grid">
+                <div class="typo-row">
+                  <label id="lbl-female-voice" class="micro-field-label" for="select-female-voice"></label>
+                  <select id="select-female-voice" class="ctrl-select"></select>
+                </div>
+                <div class="typo-row">
+                  <label id="lbl-male-voice" class="micro-field-label" for="select-male-voice"></label>
+                  <select id="select-male-voice" class="ctrl-select"></select>
+                </div>
+              </div>
+              <div class="typo-divider"></div>
+              <div class="typo-row">
+                <label id="lbl-glossary-title" class="mini-field-label" for="input-custom-glossary"></label>
+                <textarea
+                  id="input-custom-glossary"
+                  class="glossary-input"
+                  rows="3"
+                  spellcheck="false"
+                ></textarea>
+                <p id="lbl-glossary-hint" class="micro-hint"></p>
               </div>
             </div>
           </details>

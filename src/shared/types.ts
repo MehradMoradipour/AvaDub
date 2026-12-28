@@ -10,6 +10,8 @@ export interface VideoSyncPayload {
 }
 
 export type UiLanguage = 'fa' | 'en';
+export type UiFontFamily = 'system' | 'vazirmatn' | 'tahoma' | 'inter' | 'mono';
+export type UiFontSize = 'compact' | 'normal' | 'large';
 
 export type LanguageCode =
   | 'auto'
@@ -104,6 +106,8 @@ export interface LiveTelemetry {
   lastTtsMs: number;
   modelsMemoryState: ModelsMemoryState;
   detectedGender?: SpeakerGender;
+  memoryUsedMB?: number;
+  memoryLimitMB?: number;
 }
 
 export interface HardwareCapabilities {
@@ -153,6 +157,8 @@ export interface SubtitlePayload {
 
 export interface AvaDubSettings {
   uiLanguage: UiLanguage;
+  uiFontFamily: UiFontFamily;
+  uiFontSize: UiFontSize;
   sourceLang: LanguageCode;
   targetLang: TargetLanguageCode;
   outputMode: OutputMode;
@@ -178,6 +184,9 @@ export interface AvaDubSettings {
   azureSpeechRegion: string;
   azureVoiceName: string;
   autoGenderVoice: boolean;
+  maleVoiceId: string;
+  femaleVoiceId: string;
+  customGlossaryText: string;
   audioSource: AudioSourceMode;
   enableDubbing: boolean;
   enableSubtitles: boolean;
@@ -199,6 +208,8 @@ export interface AvaDubSettings {
 
 export const DEFAULT_SETTINGS: AvaDubSettings = {
   uiLanguage: 'fa',
+  uiFontFamily: 'system',
+  uiFontSize: 'normal',
   sourceLang: 'en',
   targetLang: 'fa',
   outputMode: 'dub-and-subtitles',
@@ -224,6 +235,9 @@ export const DEFAULT_SETTINGS: AvaDubSettings = {
   azureSpeechRegion: 'eastus',
   azureVoiceName: 'fa-IR-DilaraNeural',
   autoGenderVoice: false,
+  maleVoiceId: 'fa_IR-ganji-medium',
+  femaleVoiceId: 'fa_IR-mana-medium',
+  customGlossaryText: '',
   audioSource: 'tab',
   enableDubbing: true,
   enableSubtitles: true,

@@ -17,6 +17,14 @@ const HOST_ID = 'avadub-subtitle-overlay-host';
 const POS_STORAGE_KEY = 'avadub_overlay_pos_v1';
 const AUTO_HIDE_MS = 10000;
 
+const OVERLAY_FONT_STACKS: Record<string, string> = {
+  system: '"Vazirmatn", "Vazir", "Segoe UI", Tahoma, system-ui, sans-serif',
+  vazirmatn: '"Vazirmatn", "Vazir", "Tahoma", system-ui, sans-serif',
+  tahoma: 'Tahoma, "Segoe UI", Arial, sans-serif',
+  inter: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+  mono: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+};
+
 const STATUS_BADGE_TEXT: Record<SessionStatus, string> = {
   idle: '',
   starting: 'AvaDub • Starting...',
@@ -85,6 +93,11 @@ class SubtitleOverlay {
     if (this.translatedEl && this.currentSettings.subtitleFontSize) {
       this.translatedEl.style.fontSize = `${this.currentSettings.subtitleFontSize}px`;
     }
+    const fontStack =
+      OVERLAY_FONT_STACKS[this.currentSettings.uiFontFamily || 'system'] ||
+      OVERLAY_FONT_STACKS.system;
+    if (this.box) this.box.style.fontFamily = fontStack;
+    if (this.statusPill) this.statusPill.style.fontFamily = fontStack;
   }
 
   private restoreSavedPosition(host: HTMLElement): void {

@@ -22,6 +22,8 @@
   --danger-soft: #fee2e2;
   --radius-card: 13px;
   --radius-ctrl: 8px;
+  --ui-font: 'Vazirmatn', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Tahoma, sans-serif;
+  --ui-base-size: 12px;
 }
 
 *,
@@ -46,10 +48,55 @@ body {
   overflow-x: hidden;
   background: linear-gradient(180deg, var(--bg-top) 0%, var(--bg) 100%);
   color: var(--ink);
-  font-family: 'Vazirmatn', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Tahoma, sans-serif;
-  font-size: 12px;
+  font-family: var(--ui-font);
+  font-size: var(--ui-base-size);
   line-height: 1.4;
   -webkit-font-smoothing: antialiased;
+}
+
+html.ui-size-compact {
+  --ui-base-size: 11px;
+}
+
+html.ui-size-compact .card {
+  padding: 8px 9px;
+}
+
+html.ui-size-compact .seg-btn,
+html.ui-size-compact .nav-tab,
+html.ui-size-compact .ctrl-select,
+html.ui-size-compact .prov-select,
+html.ui-size-compact .tile-title,
+html.ui-size-compact .section-label {
+  font-size: 10.5px;
+}
+
+html.ui-size-large {
+  --ui-base-size: 13.5px;
+}
+
+html.ui-size-large .seg-btn,
+html.ui-size-large .nav-tab,
+html.ui-size-large .ctrl-select,
+html.ui-size-large .prov-select,
+html.ui-size-large .tile-title,
+html.ui-size-large .section-label,
+html.ui-size-large .check-row,
+html.ui-size-large .accordion-summary {
+  font-size: 12.5px;
+}
+
+html.ui-size-large .hero-headline {
+  font-size: 14px;
+}
+
+html.ui-size-large .live-translated {
+  font-size: 13.5px;
+}
+
+html.ui-size-large .cta-btn {
+  font-size: 13px;
+  height: 40px;
 }
 
 .app {
@@ -1580,6 +1627,116 @@ input[type='range'] {
   color: var(--muted);
   direction: ltr;
   unicode-bidi: isolate;
+}
+
+/* Simple Real-Time Hardware & API Monitor */
+.monitor-card {
+  padding: 7px 8px;
+}
+
+.monitor-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.mon-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 6px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  min-width: 0;
+}
+
+.mon-label {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mon-val {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mon-sub {
+  font-size: 9px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* UI Typography, Voice Profiles & Custom Glossary Card */
+.appearance-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 9px;
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.typo-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mini-field-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-2);
+}
+
+.micro-field-label {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.profile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.typo-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 1px 0;
+}
+
+.glossary-input {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+  color: var(--ink);
+  border-radius: var(--radius-ctrl);
+  padding: 6px 8px;
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1.45;
+  resize: vertical;
+  min-height: 62px;
+}
+
+.glossary-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--surface);
 }
 
 .update-bar {
