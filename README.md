@@ -89,9 +89,10 @@ Then load the generated `dist/` folder via **Load unpacked**.
 ## Versioned Roadmap (From `v0.2.0` to `v1.0.0`)
 
 - **`v0.2.0` (Current Stable — Released):** 100% browser-native local AI engine (dual Web Workers, Silero VAD v5, 12 local ASR models, 18 WebLLM + NLLB-200, 10 Iranian Piper voices + Neural Persian Ezafe ONNX), separated Iranian Persian (`fa-IR`) vs Afghan Dari (`fa-AF`), 16 input languages, per-stage BYOK Cloud APIs (Azure Iranian Neural, Gemini, OpenAI, ElevenLabs), Auto Speaker Gender, full-tab Settings, 0-to-100 performance polish, automated 3-OS GitHub Releases + in-app update checker, and single-source-of-truth versioning.
-- **`v0.3.0` — Next-Gen Persian Pronunciation & User Control:**
+- **`v0.3.0` — Next-Gen Persian Pronunciation, UI Personalization & Live Monitor:**
   - In-browser **Pocket-TTS Farsi v2 ONNX** (built-in neural G2P + Flow Matching, zero espeak-ng dependency).
   - Custom user glossary, pronunciation dictionary, and multi-speaker voice profiles.
+  - UI typography settings (**font family & font size** selector) + simple real-time **Hardware (RAM/GPU/latency) & API Usage Monitor**.
 - **`v0.4.0` — True Real-Time Streaming & Two-Way Conversations:**
   - True bidirectional WebSocket streaming (`Gemini Live API` & `OpenAI Realtime`).
   - Two-way live meeting mode (Microphone + Tab Audio).
