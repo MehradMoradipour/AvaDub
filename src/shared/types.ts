@@ -22,7 +22,10 @@ export type HardwareTierId =
 export type OutputMode = 'subtitles' | 'dub-and-subtitles' | 'dub-only';
 
 export type EngineMode = 'local' | 'byok';
-export type StageProvider = 'local' | 'gemini';
+export type AsrProvider = 'local' | 'gemini' | 'openai';
+export type MtProvider = 'local' | 'gemini' | 'openai';
+export type TtsProvider = 'local' | 'gemini' | 'openai' | 'elevenlabs';
+export type StageProvider = 'local' | 'gemini' | 'openai' | 'elevenlabs';
 export type TranslationSourceMode = 'srt-lookahead' | 'live-audio';
 
 export type AudioSourceMode = 'tab' | 'mic';
@@ -122,11 +125,15 @@ export interface AvaDubSettings {
   ttsModelId: string;
   engineMode: EngineMode;
   translationSourceMode: TranslationSourceMode;
-  asrProvider: StageProvider;
-  mtProvider: StageProvider;
-  ttsProvider: StageProvider;
+  asrProvider: AsrProvider;
+  mtProvider: MtProvider;
+  ttsProvider: TtsProvider;
   geminiApiKey: string;
   geminiVoiceName: string;
+  openaiApiKey: string;
+  openaiVoiceName: string;
+  elevenlabsApiKey: string;
+  elevenlabsVoiceId: string;
   audioSource: AudioSourceMode;
   enableDubbing: boolean;
   enableSubtitles: boolean;
@@ -162,6 +169,10 @@ export const DEFAULT_SETTINGS: AvaDubSettings = {
   ttsProvider: 'local',
   geminiApiKey: '',
   geminiVoiceName: 'Aoede',
+  openaiApiKey: '',
+  openaiVoiceName: 'nova',
+  elevenlabsApiKey: '',
+  elevenlabsVoiceId: '21m00Tcm4TlvDq8ikWAM',
   audioSource: 'tab',
   enableDubbing: true,
   enableSubtitles: true,

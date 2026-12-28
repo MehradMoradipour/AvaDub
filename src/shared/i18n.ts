@@ -92,13 +92,20 @@ export interface Translations {
   sourceModeLiveAudio: string;
   providerLocal: string;
   providerGemini: string;
+  providerOpenAi: string;
+  providerElevenLabs: string;
+  apiPresetsTitle: string;
+  presetHybridFree: string;
+  presetGeminiStudio: string;
+  presetProStudio: string;
+  presetAllLocal: string;
   geminiCardTitle: string;
   geminiKeyPlaceholder: string;
   geminiGetKeyLink: string;
-  geminiVoiceLabel: string;
-  geminiAllLocalBtn: string;
-  geminiAllCloudBtn: string;
-  geminiBadgeActive: string;
+  moreKeysTitle: string;
+  openaiKeyPlaceholder: string;
+  elevenlabsKeyPlaceholder: string;
+  apiBadgeActive: string;
   footerPrivacy: string;
 }
 
@@ -238,14 +245,21 @@ export const I18N: Record<UiLanguage, Translations> = {
     sourceModeLiveAudio: 'شنیدن زنده صدا (لحظه‌ای)',
     providerLocal: 'محلی',
     providerGemini: 'Gemini',
-    geminiCardTitle: 'کلید رایگان Google Gemini API (اختیاری)',
-    geminiKeyPlaceholder: 'کلید AIza... را اینجا وارد کنید (فقط روی سیستم شما ذخیره می‌شود)',
-    geminiGetKeyLink: 'دریافت کلید رایگان',
-    geminiVoiceLabel: 'صدای Gemini TTS',
-    geminiAllLocalBtn: 'همه محلی',
-    geminiAllCloudBtn: 'همه Gemini رایگان',
-    geminiBadgeActive: 'Gemini API (۰ MB)',
-    footerPrivacy: 'محلی روی مرورگر یا کلید شخصی Gemini — بدون سرور واسطه',
+    providerOpenAi: 'OpenAI',
+    providerElevenLabs: 'ElevenLabs',
+    apiPresetsTitle: 'پیشنهادهای ترکیبی و API (۱ کلیک)',
+    presetHybridFree: 'ترکیبی رایگان ★',
+    presetGeminiStudio: 'جمنای کامل',
+    presetProStudio: 'استودیو ElevenLabs',
+    presetAllLocal: '۱۰۰٪ محلی',
+    geminiCardTitle: 'کلیدهای API (فقط روی دستگاه شما)',
+    geminiKeyPlaceholder: 'کلید رایگان Google Gemini (AIza...)',
+    geminiGetKeyLink: 'کلید رایگان Gemini',
+    moreKeysTitle: 'کلیدهای بیشتر (OpenAI / ElevenLabs)',
+    openaiKeyPlaceholder: 'کلید OpenAI (sk-...)',
+    elevenlabsKeyPlaceholder: 'کلید ElevenLabs',
+    apiBadgeActive: 'API (۰ MB)',
+    footerPrivacy: 'محلی روی مرورگر یا کلید شخصی شما — بدون سرور واسطه',
   },
   en: {
     appName: 'AvaDub',
@@ -382,14 +396,21 @@ export const I18N: Record<UiLanguage, Translations> = {
     sourceModeLiveAudio: 'Live Audio (Real-Time)',
     providerLocal: 'Local',
     providerGemini: 'Gemini',
-    geminiCardTitle: 'Free Google Gemini API (Optional BYOK)',
-    geminiKeyPlaceholder: 'Paste AIza... key (saved locally on your device only)',
-    geminiGetKeyLink: 'Get Free Key',
-    geminiVoiceLabel: 'Gemini Voice',
-    geminiAllLocalBtn: 'All Local',
-    geminiAllCloudBtn: 'All Gemini Free',
-    geminiBadgeActive: 'Gemini API (0 MB)',
-    footerPrivacy: 'Local in Browser or Your Own Gemini Key — Zero Middleman Server',
+    providerOpenAi: 'OpenAI',
+    providerElevenLabs: 'ElevenLabs',
+    apiPresetsTitle: 'Hybrid & API Presets (1-Click)',
+    presetHybridFree: 'Hybrid Free ★',
+    presetGeminiStudio: 'Gemini Studio',
+    presetProStudio: 'ElevenLabs Pro',
+    presetAllLocal: '100% Local',
+    geminiCardTitle: 'BYOK API Keys (Stored Locally Only)',
+    geminiKeyPlaceholder: 'Free Google Gemini key (AIza...)',
+    geminiGetKeyLink: 'Free Gemini Key',
+    moreKeysTitle: 'More API Keys (OpenAI / ElevenLabs)',
+    openaiKeyPlaceholder: 'OpenAI API key (sk-...)',
+    elevenlabsKeyPlaceholder: 'ElevenLabs API key',
+    apiBadgeActive: 'API (0 MB)',
+    footerPrivacy: 'Local in Browser or Your Own API Keys — Zero Middleman Server',
   },
 };
 

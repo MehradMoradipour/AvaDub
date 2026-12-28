@@ -6,6 +6,12 @@ import {
   VadSpeechChunker,
 } from '../audio/vad-chunker';
 import {
+  elevenlabsSynthesizeSpeech,
+  openaiSynthesizeSpeech,
+  openaiTranscribeAudio,
+  openaiTranslateText,
+} from '../engines/cloud-providers';
+import {
   geminiSynthesizeSpeech,
   geminiTranscribeAudio,
   geminiTranslateText,
@@ -415,12 +421,12 @@ class OffscreenPipelineController {
 
   private getModelSignature(settings: AvaDubSettings): string {
     return [
-      settings.asrProvider === 'gemini' ? 'gemini-asr' : settings.asrModelId,
-      settings.mtProvider === 'gemini' ? 'gemini-mt' : settings.mtModelId,
+      settings.asrProvider === 'local' ? settings.asrModelId : `api-asr:${settings.asrProvider}`,
+      settings.mtProvider === 'local' ? settings.mtModelId : `api-mt:${settings.mtProvider}`,
       this.shouldDub()
-        ? settings.ttsProvider === 'gemini'
-          ? 'gemini-tts'
-          : settings.ttsModelId
+        ? settings.ttsProvider === 'local'
+          ? settings.ttsModelId
+          : `api-tts:${settings.ttsProvider}`
         : 'no-tts',
       settings.targetLang,
     ].join('|');
@@ -454,9 +460,9 @@ class OffscreenPipelineController {
     this.lastError = null;
 
     const hw = this.hardware ?? (await this.detectHardware());
-    const needLocalAsr = settings.asrProvider !== 'gemini';
-    const needLocalMt = settings.mtProvider !== 'gemini';
-    const needLocalTts = this.shouldDub() && settings.ttsProvider !== 'gemini';
+    const needLocalAsr = settings.asrProvider === 'local';
+    const needLocalMt = settings.mtProvider === 'local';
+    const needLocalTts = this.shouldDub() && settings.ttsProvider === 'local';
 
     if (needLocalAsr || needLocalMt || needLocalTts) {
       await this.ensureWorkers();
@@ -476,13 +482,13 @@ class OffscreenPipelineController {
     this.setStatus(anyUncached ? 'downloading' : 'starting', '');
     const t0 = performance.now();
     this.log('info', 'models', 'Loading selected engines', {
-      asr: needLocalAsr ? settings.asrModelId : 'gemini-2.5-flash',
-      mt: needLocalMt ? settings.mtModelId : 'gemini-2.5-flash',
+      asr: needLocalAsr ? settings.asrModelId : `${settings.asrProvider}-api`,
+      mt: needLocalMt ? settings.mtModelId : `${settings.mtProvider}-api`,
       tts: !this.shouldDub()
         ? 'skipped'
         : needLocalTts
           ? settings.ttsModelId
-          : `gemini-tts(${settings.geminiVoiceName})`,
+          : `${settings.ttsProvider}-api`,
     });
 
     try {
@@ -494,7 +500,12 @@ class OffscreenPipelineController {
           asrModelId: settings.asrModelId,
         });
       } else {
-        this.models.asr = { stage: 'asr', modelId: 'gemini-api', status: 'ready', progress: 100 };
+        this.models.asr = {
+          stage: 'asr',
+          modelId: `${settings.asrProvider}-api`,
+          status: 'ready',
+          progress: 100,
+        };
       }
 
       if (needLocalMt || needLocalTts) {
@@ -521,10 +532,20 @@ class OffscreenPipelineController {
         }
       }
       if (!needLocalMt) {
-        this.models.mt = { stage: 'mt', modelId: 'gemini-api', status: 'ready', progress: 100 };
+        this.models.mt = {
+          stage: 'mt',
+          modelId: `${settings.mtProvider}-api`,
+          status: 'ready',
+          progress: 100,
+        };
       }
       if (!needLocalTts && this.shouldDub()) {
-        this.models.tts = { stage: 'tts', modelId: 'gemini-api', status: 'ready', progress: 100 };
+        this.models.tts = {
+          stage: 'tts',
+          modelId: `${settings.ttsProvider}-api`,
+          status: 'ready',
+          progress: 100,
+        };
       }
       this.storage = await inspectModelCache();
       this.modelsReadyForRun = true;
@@ -1095,6 +1116,15 @@ class OffscreenPipelineController {
         videoContext
       );
     }
+    if (this.settings.mtProvider === 'openai') {
+      return openaiTranslateText(
+        this.settings.openaiApiKey,
+        text,
+        sourceLang,
+        targetLang,
+        videoContext
+      );
+    }
     await this.mtWorker.ensure();
     return this.mtWorker.call<string>({
       type: 'TRANSLATE',
@@ -1113,16 +1143,34 @@ class OffscreenPipelineController {
     queueDepth = 0,
     maxRate = 1.35
   ): Promise<{ wavBuffer: ArrayBuffer | null; effectiveRate: number }> {
+    const cleanForCloud =
+      targetLang === 'fa' ? stripPersianDiacritics(translatedText) : translatedText;
+
     if (this.settings.ttsProvider === 'gemini') {
-      const cleanForGemini =
-        targetLang === 'fa' ? stripPersianDiacritics(translatedText) : translatedText;
       const wav = await geminiSynthesizeSpeech(
         this.settings.geminiApiKey,
-        cleanForGemini,
+        cleanForCloud,
         targetLang,
         this.settings.geminiVoiceName
       );
       return { wavBuffer: wav, effectiveRate: 1.0 };
+    }
+    if (this.settings.ttsProvider === 'openai') {
+      const wav = await openaiSynthesizeSpeech(
+        this.settings.openaiApiKey,
+        cleanForCloud,
+        this.settings.openaiVoiceName,
+        baseRate
+      );
+      return { wavBuffer: wav, effectiveRate: 1.0 };
+    }
+    if (this.settings.ttsProvider === 'elevenlabs') {
+      const mp3 = await elevenlabsSynthesizeSpeech(
+        this.settings.elevenlabsApiKey,
+        cleanForCloud,
+        this.settings.elevenlabsVoiceId
+      );
+      return { wavBuffer: mp3, effectiveRate: 1.0 };
     }
 
     if (this.useWebSpeech) {
@@ -1340,6 +1388,12 @@ class OffscreenPipelineController {
       if (this.settings.asrProvider === 'gemini') {
         heard = await geminiTranscribeAudio(
           this.settings.geminiApiKey,
+          pcm16k,
+          this.settings.sourceLang
+        );
+      } else if (this.settings.asrProvider === 'openai') {
+        heard = await openaiTranscribeAudio(
+          this.settings.openaiApiKey,
           pcm16k,
           this.settings.sourceLang
         );
@@ -1603,7 +1657,7 @@ class OffscreenPipelineController {
             });
           }
         } else if (
-          this.settings.ttsProvider !== 'gemini' &&
+          this.settings.ttsProvider === 'local' &&
           this.useWebSpeech &&
           typeof speechSynthesis !== 'undefined'
         ) {
@@ -1662,17 +1716,12 @@ class OffscreenPipelineController {
       targetLang,
     });
 
-    if (this.settings.ttsProvider === 'gemini') {
-      const wavBuffer = await geminiSynthesizeSpeech(
-        this.settings.geminiApiKey,
-        rawSample,
-        targetLang,
-        this.settings.geminiVoiceName
-      );
-      if (wavBuffer.byteLength > 44) {
+    if (this.settings.ttsProvider !== 'local') {
+      const synth = await this.runSynthesizeWav(rawSample, targetLang, rate);
+      if (synth.wavBuffer && synth.wavBuffer.byteLength > 44) {
         this.playbackQueue.enqueue({
           id: `preview-${Date.now()}`,
-          blob: new Blob([wavBuffer], { type: 'audio/wav' }),
+          blob: new Blob([synth.wavBuffer], { type: 'audio/wav' }),
           rate: 1.0,
           volume,
         });
@@ -1733,8 +1782,8 @@ class OffscreenPipelineController {
       tts: settings.ttsProvider,
     });
     const hw = this.hardware ?? (await this.detectHardware());
-    const needLocalMt = settings.mtProvider !== 'gemini';
-    const needLocalTts = settings.ttsProvider !== 'gemini';
+    const needLocalMt = settings.mtProvider === 'local';
+    const needLocalTts = settings.ttsProvider === 'local';
     if (needLocalMt || needLocalTts) {
       await this.ensureWorkers();
       const info = await this.mtWorker.call<{ espeakVoice: string; useWebSpeech: boolean }>({

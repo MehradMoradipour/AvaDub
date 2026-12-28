@@ -1,3 +1,4 @@
+import { ELEVENLABS_VOICES, OPENAI_TTS_VOICES } from '../engines/cloud-providers';
 import { GEMINI_TTS_VOICES } from '../engines/gemini-engine';
 import { formatBytes } from '../engines/model-cache';
 import { getDirection, getTranslations } from '../shared/i18n';
@@ -13,14 +14,17 @@ import {
   TTS_MODEL_OPTIONS,
 } from '../shared/tiers';
 import type {
+  AsrProvider,
   AvaDubSettings,
   ExtensionStateSnapshot,
   HardwareTierId,
   LanguageCode,
   LiveStep,
+  MtProvider,
   OutputMode,
   PipelineStage,
   RuntimeMessage,
+  TtsProvider,
   UiLanguage,
 } from '../shared/types';
 import { DEFAULT_SETTINGS } from '../shared/types';
@@ -81,9 +85,9 @@ function isModelCached(modelId: string): { cached: boolean; bytes: number; built
 }
 
 function getMissingModelStats(): { missingCount: number; missingMB: number } {
-  const needTts = settings.outputMode !== 'subtitles' && settings.ttsProvider !== 'gemini';
-  const needAsr = settings.asrProvider !== 'gemini';
-  const needMt = settings.mtProvider !== 'gemini';
+  const needTts = settings.outputMode !== 'subtitles' && settings.ttsProvider === 'local';
+  const needAsr = settings.asrProvider === 'local';
+  const needMt = settings.mtProvider === 'local';
   const selectedIds = [
     ...(needAsr ? [settings.asrModelId] : []),
     ...(needMt ? [settings.mtModelId] : []),
@@ -144,17 +148,39 @@ function populateModelSelects(): void {
 
   fill('select-asr-model', ASR_MODEL_OPTIONS, settings.asrModelId);
   fill('select-mt-model', MT_MODEL_OPTIONS, settings.mtModelId);
-  fill('select-tts-model', TTS_MODEL_OPTIONS, settings.ttsModelId);
 
-  const gVoice = byId<HTMLSelectElement>('select-gemini-voice');
-  gVoice.innerHTML = '';
-  for (const v of GEMINI_TTS_VOICES) {
-    const opt = document.createElement('option');
-    opt.value = v.id;
-    opt.textContent = isFa ? v.labelFa : v.labelEn;
-    gVoice.appendChild(opt);
+  // Dynamically show either Local Piper voices OR the selected Cloud API's voices!
+  const ttsSel = byId<HTMLSelectElement>('select-tts-model');
+  if (settings.ttsProvider === 'gemini') {
+    ttsSel.innerHTML = '';
+    for (const v of GEMINI_TTS_VOICES) {
+      const el = document.createElement('option');
+      el.value = v.id;
+      el.textContent = `Gemini TTS — ${isFa ? v.labelFa : v.labelEn}`;
+      ttsSel.appendChild(el);
+    }
+    ttsSel.value = settings.geminiVoiceName || 'Aoede';
+  } else if (settings.ttsProvider === 'openai') {
+    ttsSel.innerHTML = '';
+    for (const v of OPENAI_TTS_VOICES) {
+      const el = document.createElement('option');
+      el.value = v.id;
+      el.textContent = `OpenAI TTS — ${isFa ? v.labelFa : v.labelEn}`;
+      ttsSel.appendChild(el);
+    }
+    ttsSel.value = settings.openaiVoiceName || 'nova';
+  } else if (settings.ttsProvider === 'elevenlabs') {
+    ttsSel.innerHTML = '';
+    for (const v of ELEVENLABS_VOICES) {
+      const el = document.createElement('option');
+      el.value = v.id;
+      el.textContent = `ElevenLabs — ${isFa ? v.labelFa : v.labelEn}`;
+      ttsSel.appendChild(el);
+    }
+    ttsSel.value = settings.elevenlabsVoiceId || '21m00Tcm4TlvDq8ikWAM';
+  } else {
+    fill('select-tts-model', TTS_MODEL_OPTIONS, settings.ttsModelId);
   }
-  gVoice.value = settings.geminiVoiceName || 'Aoede';
 }
 
 function renderWaveform(level: number, step: LiveStep): void {
@@ -250,13 +276,19 @@ function renderStageRow(stage: PipelineStage, modelId: string): void {
         ? settings.mtProvider
         : settings.ttsProvider;
 
-  byId(`prov-${stage}-local`).classList.toggle('active', provider !== 'gemini');
-  byId(`prov-${stage}-gemini`).classList.toggle('active', provider === 'gemini');
-  sel.disabled = provider === 'gemini';
+  const provSel = byId<HTMLSelectElement>(`select-${stage}-provider`);
+  provSel.value = provider;
+  // TTS dropdown stays enabled for cloud voices; ASR/MT dropdown disabled when using cloud API
+  sel.disabled = stage !== 'tts' && provider !== 'local';
 
-  if (provider === 'gemini') {
+  if (provider !== 'local') {
+    const labelMap: Record<string, string> = {
+      gemini: `Gemini ${t.apiBadgeActive}`,
+      openai: `OpenAI ${t.apiBadgeActive}`,
+      elevenlabs: `ElevenLabs ${t.apiBadgeActive}`,
+    };
     badge.className = 'pill-badge cached';
-    badge.textContent = t.geminiBadgeActive;
+    badge.textContent = labelMap[provider] || t.apiBadgeActive;
     progWrap.classList.add('hidden');
     delBtn.classList.add('hidden');
     return;
@@ -393,18 +425,56 @@ function renderI18n(): void {
   srtBtn.classList.toggle('active', settings.translationSourceMode !== 'live-audio');
   liveBtn.classList.toggle('active', settings.translationSourceMode === 'live-audio');
 
-  for (const st of ['asr', 'mt', 'tts'] as const) {
-    byId(`prov-${st}-local`).textContent = t.providerLocal;
-    byId(`prov-${st}-gemini`).textContent = t.providerGemini;
-  }
+  const asrProv = byId<HTMLSelectElement>('select-asr-provider');
+  asrProv.options[0].textContent = t.providerLocal;
+  asrProv.options[1].textContent = t.providerGemini;
+  asrProv.options[2].textContent = t.providerOpenAi;
+
+  const mtProv = byId<HTMLSelectElement>('select-mt-provider');
+  mtProv.options[0].textContent = t.providerLocal;
+  mtProv.options[1].textContent = t.providerGemini;
+  mtProv.options[2].textContent = t.providerOpenAi;
+
+  const ttsProv = byId<HTMLSelectElement>('select-tts-provider');
+  ttsProv.options[0].textContent = t.providerLocal;
+  ttsProv.options[1].textContent = t.providerGemini;
+  ttsProv.options[2].textContent = t.providerElevenLabs;
+  ttsProv.options[3].textContent = t.providerOpenAi;
+
+  byId('lbl-api-presets-title').textContent = t.apiPresetsTitle;
+  byId('preset-hybrid-free').textContent = t.presetHybridFree;
+  byId('preset-gemini-studio').textContent = t.presetGeminiStudio;
+  byId('preset-pro-studio').textContent = t.presetProStudio;
+  byId('preset-all-local').textContent = t.presetAllLocal;
+
+  const isHybridFree =
+    settings.asrProvider === 'local' &&
+    settings.mtProvider === 'gemini' &&
+    settings.ttsProvider === 'local';
+  const isGeminiStudio =
+    settings.asrProvider === 'gemini' &&
+    settings.mtProvider === 'gemini' &&
+    settings.ttsProvider === 'gemini';
+  const isProStudio = settings.ttsProvider === 'elevenlabs';
+  const isAllLocal =
+    settings.asrProvider === 'local' &&
+    settings.mtProvider === 'local' &&
+    settings.ttsProvider === 'local';
+
+  byId('preset-hybrid-free').classList.toggle('active', isHybridFree);
+  byId('preset-gemini-studio').classList.toggle('active', isGeminiStudio);
+  byId('preset-pro-studio').classList.toggle('active', isProStudio);
+  byId('preset-all-local').classList.toggle('active', isAllLocal);
 
   byId('lbl-gemini-title').textContent = t.geminiCardTitle;
   byId<HTMLInputElement>('input-gemini-key').placeholder = t.geminiKeyPlaceholder;
   byId<HTMLInputElement>('input-gemini-key').value = settings.geminiApiKey || '';
   byId('link-gemini-key').textContent = t.geminiGetKeyLink;
-  byId('lbl-gemini-voice').textContent = t.geminiVoiceLabel;
-  byId('btn-all-local').textContent = t.geminiAllLocalBtn;
-  byId('btn-all-gemini').textContent = t.geminiAllCloudBtn;
+  byId('lbl-more-keys').textContent = t.moreKeysTitle;
+  byId<HTMLInputElement>('input-openai-key').placeholder = t.openaiKeyPlaceholder;
+  byId<HTMLInputElement>('input-openai-key').value = settings.openaiApiKey || '';
+  byId<HTMLInputElement>('input-elevenlabs-key').placeholder = t.elevenlabsKeyPlaceholder;
+  byId<HTMLInputElement>('input-elevenlabs-key').value = settings.elevenlabsApiKey || '';
 
   byId('lbl-step-hear').textContent = t.stepHear;
   byId('lbl-step-text').textContent = t.stepText;
@@ -713,35 +783,73 @@ function bindEvents(): void {
     void updateSettings({ translationSourceMode: 'live-audio' });
   });
 
-  byId('prov-asr-local').addEventListener('click', () => void updateSettings({ asrProvider: 'local' }));
-  byId('prov-asr-gemini').addEventListener('click', () => void updateSettings({ asrProvider: 'gemini' }));
-  byId('prov-mt-local').addEventListener('click', () => void updateSettings({ mtProvider: 'local' }));
-  byId('prov-mt-gemini').addEventListener('click', () => void updateSettings({ mtProvider: 'gemini' }));
-  byId('prov-tts-local').addEventListener('click', () => void updateSettings({ ttsProvider: 'local' }));
-  byId('prov-tts-gemini').addEventListener('click', () => void updateSettings({ ttsProvider: 'gemini' }));
+  byId<HTMLSelectElement>('select-asr-provider').addEventListener('change', (e) => {
+    void updateSettings({
+      asrProvider: (e.target as HTMLSelectElement).value as AsrProvider,
+    });
+  });
+  byId<HTMLSelectElement>('select-mt-provider').addEventListener('change', (e) => {
+    void updateSettings({
+      mtProvider: (e.target as HTMLSelectElement).value as MtProvider,
+    });
+  });
+  byId<HTMLSelectElement>('select-tts-provider').addEventListener('change', (e) => {
+    void updateSettings({
+      ttsProvider: (e.target as HTMLSelectElement).value as TtsProvider,
+    });
+  });
 
   byId<HTMLInputElement>('input-gemini-key').addEventListener('change', (e) => {
     void updateSettings({
       geminiApiKey: (e.target as HTMLInputElement).value.trim(),
     });
   });
-  byId<HTMLSelectElement>('select-gemini-voice').addEventListener('change', (e) => {
-    void updateSettings({ geminiVoiceName: (e.target as HTMLSelectElement).value });
+  byId<HTMLInputElement>('input-openai-key').addEventListener('change', (e) => {
+    void updateSettings({
+      openaiApiKey: (e.target as HTMLInputElement).value.trim(),
+    });
   });
-  byId('btn-all-local').addEventListener('click', () => {
+  byId<HTMLInputElement>('input-elevenlabs-key').addEventListener('change', (e) => {
+    void updateSettings({
+      elevenlabsApiKey: (e.target as HTMLInputElement).value.trim(),
+    });
+  });
+
+  // 1-Click Hybrid & API Presets
+  byId('preset-hybrid-free').addEventListener('click', () => {
+    void updateSettings({
+      engineMode: 'byok',
+      translationSourceMode: 'srt-lookahead',
+      asrProvider: 'local',
+      mtProvider: 'gemini',
+      ttsProvider: 'local',
+      ttsModelId: settings.targetLang === 'fa' ? 'fa_IR-mana-medium' : 'en_US-hfc_female-medium',
+    });
+  });
+  byId('preset-gemini-studio').addEventListener('click', () => {
+    void updateSettings({
+      engineMode: 'byok',
+      translationSourceMode: 'srt-lookahead',
+      asrProvider: 'gemini',
+      mtProvider: 'gemini',
+      ttsProvider: 'gemini',
+    });
+  });
+  byId('preset-pro-studio').addEventListener('click', () => {
+    void updateSettings({
+      engineMode: 'byok',
+      translationSourceMode: 'srt-lookahead',
+      asrProvider: 'local',
+      mtProvider: 'gemini',
+      ttsProvider: 'elevenlabs',
+    });
+  });
+  byId('preset-all-local').addEventListener('click', () => {
     void updateSettings({
       engineMode: 'local',
       asrProvider: 'local',
       mtProvider: 'local',
       ttsProvider: 'local',
-    });
-  });
-  byId('btn-all-gemini').addEventListener('click', () => {
-    void updateSettings({
-      engineMode: 'byok',
-      asrProvider: 'gemini',
-      mtProvider: 'gemini',
-      ttsProvider: 'gemini',
     });
   });
 
@@ -849,7 +957,16 @@ function bindEvents(): void {
     void updateSettings({ mtModelId: (e.target as HTMLSelectElement).value });
   });
   byId<HTMLSelectElement>('select-tts-model').addEventListener('change', (e) => {
-    void updateSettings({ ttsModelId: (e.target as HTMLSelectElement).value });
+    const val = (e.target as HTMLSelectElement).value;
+    if (settings.ttsProvider === 'gemini') {
+      void updateSettings({ geminiVoiceName: val });
+    } else if (settings.ttsProvider === 'openai') {
+      void updateSettings({ openaiVoiceName: val });
+    } else if (settings.ttsProvider === 'elevenlabs') {
+      void updateSettings({ elevenlabsVoiceId: val });
+    } else {
+      void updateSettings({ ttsModelId: val });
+    }
   });
 
   const bindDelete = (stage: PipelineStage, getModelId: () => string) => {
