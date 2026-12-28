@@ -1,10 +1,15 @@
-/** What all panes of the settings page share. */
+/** What the popup and the panes of the settings page share. */
 import { getTranslations, type Translations } from '../shared/i18n';
+import { buildGitHubIssueUrl, formatLogsAsReport } from '../shared/logger';
 import type { RuntimeMessage } from '../shared/types';
+import { getAppVersion } from '../shared/version';
 import { redraw, send, store, sync } from './store';
 import { byId } from './ui';
 
+const NOTE_MS = 3500;
+
 let pageError: string | null = null;
+let noteTimer: number | undefined;
 let closedEngineError: string | null = null;
 
 export function text(): Translations['settings'] {
@@ -61,6 +66,24 @@ export function confirmDelete(title: string, hint = text().deleteHint): Promise<
   });
 }
 
+/** Shows a short message at the bottom of the page, such as "The model was deleted". */
+export function showNote(message: string): void {
+  const note = byId('note');
+  note.textContent = message;
+  note.classList.add('shown');
+  window.clearTimeout(noteTimer);
+  noteTimer = window.setTimeout(() => note.classList.remove('shown'), NOTE_MS);
+}
+
+export function showProblem(message: string): void {
+  pageError = message;
+  redraw();
+}
+
+export function getPageError(): string | null {
+  return pageError;
+}
+
 export function getProblem(): string | null {
   const engineError = store.state?.lastError ?? null;
   if (!engineError) closedEngineError = null;
@@ -73,8 +96,8 @@ export function closeProblem(): void {
   redraw();
 }
 
-/** Sends a request, shows its error if it fails and reads the new state. */
-export async function run(message: RuntimeMessage): Promise<void> {
+/** Sends a request, shows its error if it fails and reads the new state. True when it worked. */
+export async function run(message: RuntimeMessage): Promise<boolean> {
   closeProblem();
   try {
     const res = await send<{ ok?: boolean; error?: string }>(message);
@@ -84,5 +107,33 @@ export async function run(message: RuntimeMessage): Promise<void> {
   } catch (err) {
     pageError = err instanceof Error ? err.message : String(err);
   }
+  const hasWorked = pageError === null;
   await sync();
+  return hasWorked;
+}
+
+function getReport(): string {
+  const { settings, state } = store;
+  return formatLogsAsReport({
+    version: getAppVersion(),
+    browserUA: navigator.userAgent,
+    webgpu: Boolean(state?.hardware?.hasWebGPU),
+    autoMode: settings.autoMode,
+    asrModel: settings.asrModelId,
+    mtModel: settings.mtModelId,
+    ttsModel: settings.ttsModelId,
+    logs: state?.logs ?? [],
+  });
+}
+
+export function copyReport(): Promise<void> {
+  return navigator.clipboard.writeText(getReport());
+}
+
+/** Opens a new issue on GitHub with the log. The person reads it there before sending it. */
+export function reportProblem(): void {
+  void copyReport().catch(() => {});
+  const problem = getProblem();
+  const title = problem ? `[Bug]: ${problem.slice(0, 72)}` : '[Bug]: ';
+  void chrome.tabs.create({ url: buildGitHubIssueUrl(title, getReport()) });
 }

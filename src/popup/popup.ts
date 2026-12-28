@@ -7,22 +7,30 @@ import {
 } from '../shared/cloud-catalog';
 import { parseCustomGlossary } from '../shared/glossary';
 import { getTranslations } from '../shared/i18n';
-import { buildGitHubIssueUrl, formatLogsAsReport } from '../shared/logger';
 import {
+  getDownloadMB,
   getMissingModels,
   getStageModelIds,
   isModelInstalled,
   lacksGraphicsCard,
 } from '../shared/model-needs';
-import { isRtlLanguage } from '../shared/persian';
-import { findPreset, PRESETS, type ModelPreset } from '../shared/presets';
+import {
+  ALL_LOCAL,
+  findPreset,
+  isAllLocal,
+  PRESETS,
+  recommendLevel,
+  type ModelPreset,
+} from '../shared/presets';
 import { SESSION_LOG_STORAGE_KEY, type SessionRecord } from '../shared/session-log';
 import { describeStatus, getDownloadPercent } from '../shared/status-text';
-import { exportSubtitlesToSrt } from '../shared/subtitles-export';
 import {
   findModelOption,
   GEMINI_TEXT_MODEL_OPTIONS,
+  GEMINI_TTS_MODEL_OPTIONS,
+  getFilesId,
   getModelOptions,
+  getRunningModelId,
   SOURCE_LANGUAGE_LIST,
   TARGET_LANGUAGE_LIST,
   TTS_MODEL_OPTIONS,
@@ -30,41 +38,47 @@ import {
 } from '../shared/tiers';
 import {
   isPersianLanguage,
+  pickSetup,
   type AvaDubSettings,
-  type LanguageCode,
+  type ModelProgress,
   type PipelineStage,
   type RuntimeMessage,
   type StageProvider,
-  type SubtitlePayload,
-  type TargetLanguageCode,
 } from '../shared/types';
-import {
-  acknowledgeCurrentVersion,
-  checkJustUpdated,
-  checkLatestGitHubRelease,
-  GITHUB_RELEASE_TAG_BASE,
-  triggerExtensionUpdate,
-  type ReleaseUpdateInfo,
-} from '../shared/update-checker';
+import { GITHUB_RELEASE_TAG_BASE } from '../shared/update-checker';
 import { getAppVersion } from '../shared/version';
-import { bindAutoCard, renderAutoCard } from './auto-card';
+import { bindAutoCard, renderAutoCard, startTest } from './auto-card';
+import {
+  bindBanners,
+  getRelease,
+  installUpdate,
+  loadBanners,
+  loadRelease,
+  renderBanners,
+} from './banners';
 import { bindDeveloper, renderDeveloper } from './developer';
+import { bindLive, getToday, renderLive, renderSoundLevel, saveFile } from './live';
 import { bindOwnModels, renderOwnModels } from './own-models';
 import {
   closeProblem,
   confirmDelete,
+  copyReport,
+  createButton,
   element,
   getLabel,
   getProblem,
   hasChanged,
+  reportProblem,
   run,
+  showNote,
   text,
 } from './page';
-import { connect, isAutoRunning, save, send, store, sync } from './store';
+import { connect, isAutoRunning, save, send, store, swapLanguages, sync } from './store';
 import {
   bindSettings,
   byId,
   fillSelect,
+  formatPercent,
   formatSize,
   hasKey,
   isKeyMissing,
@@ -83,14 +97,17 @@ const STAGE_PROVIDERS: Record<PipelineStage, StageProvider[]> = {
   mt: ['local', 'gemini', 'openai'],
   tts: ['local', 'azure', 'gemini', 'openai', 'elevenlabs'],
 };
+const PRESET_LISTS: Record<ModelPreset['group'], string> = {
+  simple: 'local-presets',
+  level: 'level-presets',
+  online: 'online-presets',
+};
 const LOG_LINES = 60;
 const BUTTON_NOTE_MS = 2500;
+const EXPERIMENTAL_KEY = 'avadub-show-experimental';
 
-let release: ReleaseUpdateInfo | null = null;
-let wasUpdated = false;
-let isUpdateDownloaded = false;
 /** The model lists stay short until someone asks for the experimental ones. */
-let showsExperimental = false;
+let showsExperimental = localStorage.getItem(EXPERIMENTAL_KEY) !== null;
 /** Texts that a button shows for a moment instead of its own, such as "Copied". */
 const buttonNotes = new Map<string, string>();
 
@@ -151,9 +168,12 @@ function getModelChoice(stage: PipelineStage): {
   return { field: null, options: [{ value: '', label: stage === 'asr' ? 'Whisper' : 'GPT-4o mini' }] };
 }
 
-function toModelChoice({ approxMB, store: place, ...model }: SelectableModelOption): SelectOption {
+function toModelChoice(model: SelectableModelOption): SelectOption {
+  const megabytes = getDownloadMB(model.id, store.state?.hardware);
   const size =
-    place === 'built-in' ? '' : ` · ${formatSize(approxMB * 1e6, store.settings.uiLanguage)}`;
+    model.store === 'built-in'
+      ? ''
+      : ` · ${formatSize(megabytes * 1e6, store.settings.uiLanguage)}`;
   return {
     value: model.id,
     label: `${getLabel(model)}${size}`,
@@ -174,6 +194,16 @@ function getLocalModels(stage: PipelineStage): SelectableModelOption[] {
   });
 }
 
+function describeDownload({ progress, loadedBytes, totalBytes }: ModelProgress): string {
+  const { uiLanguage } = store.settings;
+  const percent = formatPercent(Math.round(progress) / 100, uiLanguage);
+  if (!loadedBytes || !totalBytes) return percent;
+  return text()
+    .downloadBytes.replace('{percent}', percent)
+    .replace('{loaded}', formatSize(loadedBytes, uiLanguage))
+    .replace('{total}', formatSize(totalBytes, uiLanguage));
+}
+
 function getStageStatus(stage: PipelineStage): { label: string; tone: '' | 'good' | 'warning' } {
   const t = text();
   const provider = getProvider(stage);
@@ -182,21 +212,20 @@ function getStageStatus(stage: PipelineStage): { label: string; tone: '' | 'good
       ? { label: t.keyReady, tone: 'good' }
       : { label: t.keyMissing, tone: 'warning' };
   }
+  const hardware = store.state?.hardware;
   const modelId = store.settings[`${stage}ModelId`];
+  if (lacksGraphicsCard(modelId, hardware)) {
+    const model = findModelOption(getRunningModelId(modelId, false))!;
+    return { label: t.standIn.replace('{model}', getLabel(model)), tone: 'warning' };
+  }
   const live = store.state?.models[stage];
   if (live?.modelId === modelId) {
     if (live.status === 'error') return { label: t.failed, tone: 'warning' };
     if (live.status === 'loading') return { label: t.preparing, tone: '' };
-    if (live.status === 'downloading') {
-      const percent = (live.progress / 100).toLocaleString(store.settings.uiLanguage, {
-        style: 'percent',
-        maximumFractionDigits: 0,
-      });
-      return { label: `${t.download} ${percent}`, tone: '' };
-    }
+    if (live.status === 'downloading') return { label: describeDownload(live), tone: '' };
     if (live.status === 'ready') return { label: t.inMemory, tone: 'good' };
   }
-  const isInstalled = getStageModelIds(store.settings, stage).every((id) =>
+  const isInstalled = getStageModelIds(store.settings, stage, hardware).every((id) =>
     isModelInstalled(id, store.state?.storage)
   );
   if (!isInstalled) return { label: t.notInstalled, tone: '' };
@@ -209,7 +238,12 @@ function createStages(): void {
     const group = document.querySelector(`[data-stage="${stage}"]`) as HTMLElement;
     group.append(byId<HTMLTemplateElement>('stage-template').content.cloneNode(true));
     (group.querySelector('.provider') as HTMLSelectElement).dataset.setting = `${stage}Provider`;
-    if (stage !== 'tts') group.querySelector('.custom-voice')?.remove();
+    if (stage !== 'tts') {
+      for (const row of group.querySelectorAll('.custom-voice, .gemini-voice')) row.remove();
+    }
+    group.querySelector('.delete')?.addEventListener('click', () => {
+      void deleteModel(getFilesId(store.settings[`${stage}ModelId`]));
+    });
   }
 }
 
@@ -238,18 +272,40 @@ function renderStages(): void {
     status.textContent = label;
     status.className = `value status ${tone}`;
     find('.add-key').hidden = hasKey(provider);
+
+    const modelId = store.settings[`${stage}ModelId`];
+    const live = store.state?.models[stage];
+    const isDownloading =
+      provider === 'local' && live?.modelId === modelId && live.status === 'downloading';
+    const progress = find<HTMLProgressElement>('progress');
+    progress.hidden = !isDownloading;
+    progress.value = isDownloading ? live.progress : 0;
+    find('.delete').hidden =
+      provider !== 'local' ||
+      isDownloading ||
+      findModelOption(modelId)?.store === 'built-in' ||
+      !isModelInstalled(modelId, store.state?.storage);
   }
+  const voiceModel = document.querySelector('.gemini-voice select') as HTMLSelectElement;
+  (voiceModel.closest('.row') as HTMLElement).hidden = getProvider('tts') !== 'gemini';
+  fillSelect(
+    voiceModel,
+    GEMINI_TTS_MODEL_OPTIONS.map((model) => ({ value: model.id, label: getLabel(model) })),
+    store.settings.geminiTtsModelId
+  );
   (document.querySelector('.custom-voice') as HTMLElement).hidden =
     getProvider('tts') !== 'elevenlabs' || store.settings.elevenlabsVoiceId !== 'custom';
 }
 
 function choosePreset(preset: ModelPreset): void {
-  const hardware = store.state?.hardware ?? null;
+  const { settings, state } = store;
+  const before = pickSetup(settings);
   const isAuto = preset.id === 'auto';
-  const result = store.state?.auto?.result;
-  // Auto goes back to what its last test found
-  const setup = isAuto && result ? findPreset(result.presetId) : preset;
-  save({ ...setup.apply(store.settings, hardware), autoMode: isAuto });
+  // Until the new test is done, Auto goes back to what the last one found
+  const known = isAuto ? state?.auto?.result?.presetId : undefined;
+  const setup = known ? findPreset(known) : preset;
+  save({ ...setup.apply(settings, state?.hardware ?? null), autoMode: isAuto });
+  if (isAuto) startTest(false, before);
 }
 
 function createPresets(): void {
@@ -263,7 +319,7 @@ function createPresets(): void {
     const label = element('span', 'text');
     label.append(element('span', 'name'), element('small', 'detail'));
     row.append(input, label, element('span', 'value note'));
-    byId(preset.needsKey ? 'online-presets' : 'local-presets').append(row);
+    byId(PRESET_LISTS[preset.group]).append(row);
   }
 }
 
@@ -272,12 +328,14 @@ function renderPresets(): void {
   const t = text();
   const hardware = state?.hardware ?? null;
   const active = PRESETS.find((preset) => preset.isActive(settings, hardware));
+  const level = hardware && recommendLevel(hardware, store.memory);
   for (const preset of PRESETS) {
     const row = document.querySelector(`[data-preset="${preset.id}"]`) as HTMLElement;
     (row.querySelector('input') as HTMLInputElement).checked = preset === active;
     const name = row.querySelector('.name') as HTMLElement;
     name.textContent = preset.name[settings.uiLanguage];
-    if (preset.isRecommended?.(hardware)) name.append(element('span', 'tag', t.recommended));
+    if (preset.id === 'auto') name.append(element('span', 'tag', t.recommended));
+    if (preset.id === level) name.append(element('span', 'tag', `★ ${t.levelFits}`));
     (row.querySelector('.detail') as HTMLElement).textContent = preset.detail[settings.uiLanguage];
     // The row in use can have other models than it starts with
     const setup =
@@ -285,21 +343,30 @@ function renderPresets(): void {
     const needsGraphicsCard =
       setup.mtProvider === 'local' && lacksGraphicsCard(setup.mtModelId, hardware);
     (row.querySelector('input') as HTMLInputElement).disabled = needsGraphicsCard;
-    const { missingMB } = getMissingModels(setup, state?.storage);
+    const { missingMB } = getMissingModels(setup, state?.storage, true, hardware);
     (row.querySelector('.note') as HTMLElement).textContent = needsGraphicsCard
       ? t.needsGraphicsCard
       : missingMB > 0
         ? t.toDownload.replace('{size}', formatSize(missingMB * 1e6, settings.uiLanguage))
-        : preset.needsKey
+        : preset.group === 'online'
           ? ''
           : t.installed;
   }
+
+  const allLocal = byId<HTMLButtonElement>('all-local');
+  allLocal.disabled = isAllLocal(settings);
+  allLocal.textContent = isAllLocal(settings) ? t.allLocalOn : t.allLocalUse;
 }
 
 function renderDownload(): void {
   const { settings, state } = store;
   const t = text();
-  const { missingCount, missingMB } = getMissingModels(settings, state?.storage);
+  const { missingCount, missingMB } = getMissingModels(
+    settings,
+    state?.storage,
+    true,
+    state?.hardware
+  );
   const isLoading = Boolean(state?.isDownloading);
   const hasFailed = STAGES.some((stage) => state?.models[stage].status === 'error');
   const usesLocal = STAGES.some((stage) => getProvider(stage) === 'local');
@@ -327,6 +394,13 @@ function renderDownload(): void {
         : t.downloadNone;
 }
 
+async function deleteModel(modelId: string): Promise<void> {
+  const option = findModelOption(modelId);
+  const name = option ? getLabel(option) : modelId;
+  if (!(await confirmDelete(text().deleteTitle.replace('{name}', name)))) return;
+  if (await run({ type: 'AVADUB_DELETE_MODEL', modelId })) showNote(text().deleted);
+}
+
 function renderInstalled(): void {
   const { settings, state } = store;
   const t = text();
@@ -342,14 +416,8 @@ function renderInstalled(): void {
       const option = findModelOption(modelId);
       const name = option ? getLabel(option) : modelId;
       const row = element('div', 'row');
-      const remove = element('button', 'button destructive', t.delete) as HTMLButtonElement;
-      remove.type = 'button';
+      const remove = createButton(t.delete, 'destructive', () => void deleteModel(modelId));
       remove.setAttribute('aria-label', `${t.delete} ${name}`);
-      remove.addEventListener('click', () => {
-        void confirmDelete(t.deleteTitle.replace('{name}', name)).then((isConfirmed) => {
-          if (isConfirmed) void run({ type: 'AVADUB_DELETE_MODEL', modelId });
-        });
-      });
       const size = element('span', 'value', formatSize(bytes, settings.uiLanguage));
       row.append(element('span', 'text', name), size, remove);
       return row;
@@ -367,25 +435,6 @@ function renderInstalled(): void {
 
 // Activity, usage and log
 
-function formatTime(ms: number | undefined): string {
-  if (!ms) return '–';
-  return new Intl.NumberFormat(store.settings.uiLanguage, {
-    style: 'unit',
-    unit: 'second',
-    maximumFractionDigits: 2,
-  }).format(ms / 1000);
-}
-
-function createLine(source: string, translated: string, languages: [string, string]): Node[] {
-  const lines = [
-    element('span', '', translated),
-    element('small', '', source),
-  ];
-  lines[0].dir = isRtlLanguage(languages[1] as LanguageCode) ? 'rtl' : 'ltr';
-  lines[1].dir = isRtlLanguage(languages[0] as LanguageCode) ? 'rtl' : 'ltr';
-  return lines;
-}
-
 function renderActivity(): void {
   const { settings, state } = store;
   const t = text();
@@ -398,52 +447,24 @@ function renderActivity(): void {
     : t.idle;
   byId('stop').hidden = !isWorking;
   byId('play-example').hidden = isWorking;
-  renderSoundLevel();
+  renderLive();
 
-  const last = byId('last-line');
-  last.hidden = !telemetry?.translatedText && !telemetry?.heardText;
-  last.replaceChildren(
-    ...createLine(telemetry?.heardText ?? '', telemetry?.translatedText ?? '', [
-      settings.sourceLang,
-      settings.targetLang,
-    ])
-  );
-
-  byId('time-asr').textContent = formatTime(telemetry?.lastAsrMs);
-  byId('time-mt').textContent = formatTime(telemetry?.lastMtMs);
-  byId('time-tts').textContent = formatTime(telemetry?.lastTtsMs);
-  byId('graphics').textContent = state?.hardware
-    ? state.hardware.hasWebGPU
-      ? t.graphicsYes
-      : t.graphicsNo
-    : '–';
-  byId('memory').textContent = telemetry?.memoryUsedMB
-    ? formatSize(telemetry.memoryUsedMB * 1e6, language)
-    : '–';
   const speaker = telemetry?.detectedGender;
-  byId('speaker-row').hidden = !settings.autoGenderVoice || !speaker || speaker === 'unknown';
-  byId('speaker').textContent = speaker === 'male' ? t.male : t.female;
-
-  renderRecentLines(state?.recentSubtitles ?? []);
+  const isHeard = isWorking && (speaker === 'male' || speaker === 'female');
+  byId('speaker-row').hidden = !settings.autoGenderVoice;
+  byId('speaker').textContent = !isHeard ? '–' : speaker === 'male' ? t.male : t.female;
 }
 
-function renderRecentLines(lines: SubtitlePayload[]): void {
-  const list = byId('recent');
-  byId('export').hidden = lines.length === 0;
-  if (!hasChanged(list, lines.map(({ id }) => id))) return;
-  const rows = lines.map((line) => {
-    const row = element('div', 'row line');
-    row.append(
-      ...createLine(line.sourceText, line.translatedText, [line.sourceLang, line.targetLang])
-    );
-    return row;
-  });
-  list.replaceChildren(...(rows.length > 0 ? rows : [element('div', 'row value', text().recentEmpty)]));
-}
-
-function renderSoundLevel(): void {
-  const level = store.state?.isRunning ? Math.min(1, store.state.audioLevel) : 0;
-  byId('sound-level').style.setProperty('--level', level.toFixed(2));
+/** Says next to each key whether it is saved and whether the current setup needs it. */
+function renderKeys(): void {
+  const { asrProvider, mtProvider, ttsProvider } = store.settings;
+  const t = text();
+  for (const status of document.querySelectorAll<HTMLElement>('[data-key-status]')) {
+    const provider = status.dataset.keyStatus as StageProvider;
+    const isNeeded = [asrProvider, mtProvider, ttsProvider].includes(provider as never);
+    status.textContent = hasKey(provider) ? t.keySaved : isNeeded ? t.keyNeeded : t.keyUnused;
+    status.classList.toggle('warning', isNeeded && !hasKey(provider));
+  }
 }
 
 function renderUsage(): void {
@@ -488,10 +509,11 @@ function renderLog(): void {
 function render(): void {
   const { settings } = store;
   const translations = getTranslations(settings.uiLanguage);
-  const { langNames, quick, settings: t } = translations;
+  const { banners, langNames, quick, settings: t } = translations;
   const toOptions = (labels: Record<string, string>, ids = Object.keys(labels)): SelectOption[] =>
     ids.map((value) => ({ value, label: labels[value] }));
   const version = getAppVersion();
+  const release = getRelease();
 
   translatePage(translations, settings.uiLanguage);
   showPane();
@@ -525,6 +547,7 @@ function render(): void {
     : (voice.options.find(({ value }) => value === voiceId)?.label ?? voiceId);
   byId('voice-provider').textContent = t.providers[settings.ttsProvider];
 
+  renderBanners(translations);
   renderPresets();
   renderAutoCard();
   renderDownload();
@@ -533,10 +556,11 @@ function render(): void {
   renderInstalled();
   renderActivity();
   renderDeveloper(getLocalModels('mt'));
+  renderKeys();
   renderUsage();
   renderLog();
 
-  byId<HTMLTextAreaElement>('words').placeholder = t.wordsPlaceholder;
+  byId<HTMLTextAreaElement>('word-list').placeholder = t.wordsPlaceholder;
   for (const input of document.querySelectorAll<HTMLInputElement>('input[type="password"]')) {
     input.placeholder = t.keyPlaceholder;
     input.autocomplete = 'off';
@@ -552,11 +576,9 @@ function render(): void {
   byId('problem-detail').textContent = problem;
 
   byId('version').textContent = t.version.replace('{version}', version);
-  byId('updated').textContent = wasUpdated ? t.updated.replace('{version}', version) : '';
   byId('help-badge').hidden = !release?.updateAvailable;
-  byId('update-steps').hidden = !isUpdateDownloaded;
   byId('check-updates').textContent = release?.updateAvailable
-    ? quick.update.replace('{version}', release.latestVersion)
+    ? `${banners.updateNow} ${release.latestVersion}`
     : t.checkUpdates;
   byId('check-updates').classList.toggle('primary', Boolean(release?.updateAvailable));
   byId<HTMLAnchorElement>('whats-new').href = `${GITHUB_RELEASE_TAG_BASE}${
@@ -587,79 +609,25 @@ async function play(id: string, message: RuntimeMessage): Promise<void> {
   render();
 }
 
-function saveFile(content: string, type: string, name: string): void {
-  const url = URL.createObjectURL(new Blob([content], { type }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = name;
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function getToday(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function getReport(): string {
-  const { settings, state } = store;
-  return formatLogsAsReport({
-    version: getAppVersion(),
-    browserUA: navigator.userAgent,
-    webgpu: Boolean(state?.hardware?.hasWebGPU),
-    autoMode: settings.autoMode,
-    asrModel: settings.asrModelId,
-    mtModel: settings.mtModelId,
-    ttsModel: settings.ttsModelId,
-    logs: state?.logs ?? [],
-  });
-}
-
-function copyReport(): Promise<void> {
-  return navigator.clipboard.writeText(getReport());
-}
-
-function reportProblem(): void {
-  void copyReport().catch(() => {});
-  const problem = getProblem();
-  const title = problem ? `[Bug]: ${problem.slice(0, 72)}` : '[Bug]: ';
-  void chrome.tabs.create({ url: buildGitHubIssueUrl(title, getReport()) });
-}
-
 async function saveSessions(): Promise<void> {
   const stored = await chrome.storage.local.get(SESSION_LOG_STORAGE_KEY);
   const sessions = (stored[SESSION_LOG_STORAGE_KEY] as SessionRecord[] | undefined) ?? [];
   if (sessions.length === 0) {
-    noteOnButton('save-sessions', text().noSessions);
+    showNote(text().noSessions);
     return;
   }
   const content = JSON.stringify(sessions, null, 2);
   saveFile(content, 'application/json', `avadub-sessions-${getToday()}.json`);
 }
 
-async function exportSubtitles(): Promise<void> {
-  const res = await send<{ subtitles?: SubtitlePayload[] }>({ type: 'AVADUB_EXPORT_SUBTITLES' });
-  const lines = res?.subtitles?.length ? res.subtitles : (store.state?.recentSubtitles ?? []);
-  const content = exportSubtitlesToSrt(lines, store.settings.showSourceSubtitle);
-  saveFile(content, 'text/plain;charset=utf-8', `avadub-subtitles-${getToday()}.srt`);
-}
-
-function swapLanguages(): void {
-  const { sourceLang, targetLang } = store.settings;
-  let newTarget: TargetLanguageCode =
-    TARGET_LANGUAGE_LIST.find((language) => language === sourceLang) ?? 'en';
-  if (newTarget === targetLang) newTarget = isPersianLanguage(targetLang) ? 'en' : 'fa';
-  save({ sourceLang: targetLang, targetLang: newTarget });
-}
-
 async function checkUpdates(): Promise<void> {
-  if (release?.updateAvailable) {
-    isUpdateDownloaded = (await triggerExtensionUpdate(release)) === 'zip-download';
-    render();
+  if (getRelease()?.updateAvailable) {
+    await installUpdate();
     return;
   }
   buttonNotes.set('check-updates', text().checking);
   render();
-  release = await checkLatestGitHubRelease(getAppVersion(), true);
+  const release = await loadRelease(true);
   buttonNotes.delete('check-updates');
   if (release?.updateAvailable) render();
   else noteOnButton('check-updates', release ? text().upToDate : text().updateFailed);
@@ -695,18 +663,23 @@ function bindEvents(): void {
     if (store.state?.isDownloading) await run({ type: 'AVADUB_CANCEL_DOWNLOAD' });
     await run({ type: 'AVADUB_STOP' });
   });
-  onClick('export', exportSubtitles);
 
   byId<HTMLInputElement>('experimental').addEventListener('change', () => {
     showsExperimental = !showsExperimental;
+    if (showsExperimental) localStorage.setItem(EXPERIMENTAL_KEY, 'yes');
+    else localStorage.removeItem(EXPERIMENTAL_KEY);
     render();
   });
   onClick('download-start', () =>
     run({ type: 'AVADUB_PRELOAD_MODELS', settings: store.settings })
   );
-  onClick('download-cancel', () => run({ type: 'AVADUB_CANCEL_DOWNLOAD' }));
+  onClick('download-cancel', async () => {
+    if (await run({ type: 'AVADUB_CANCEL_DOWNLOAD' })) showNote(text().cancelled);
+  });
+  onClick('all-local', () => save(ALL_LOCAL));
   onClick('delete-all', async () => {
-    if (await confirmDelete(text().deleteAllTitle)) await run({ type: 'AVADUB_CLEAR_CACHE' });
+    if (!(await confirmDelete(text().deleteAllTitle))) return;
+    if (await run({ type: 'AVADUB_CLEAR_CACHE' })) showNote(text().allDeleted);
   });
 
   onClick('check-updates', checkUpdates);
@@ -717,13 +690,17 @@ function bindEvents(): void {
   onClick('problem-close', closeProblem);
   onClick('save-sessions', saveSessions);
   onClick('copy-log', () => copyReport().then(() => noteOnButton('copy-log', text().copied)));
-  onClick('clear-log', () => run({ type: 'AVADUB_CLEAR_LOGS' }));
+  onClick('clear-log', async () => {
+    if (await run({ type: 'AVADUB_CLEAR_LOGS' })) showNote(text().logCleared);
+  });
 }
 
 async function init(): Promise<void> {
   createStages();
   createPresets();
   bindEvents();
+  bindBanners();
+  bindLive();
   bindAutoCard();
   bindOwnModels();
   await bindDeveloper(() => getLocalModels('mt'));
@@ -734,11 +711,7 @@ async function init(): Promise<void> {
   });
   await sync();
 
-  const version = getAppVersion();
-  wasUpdated = Boolean(await checkJustUpdated(version));
-  if (wasUpdated) void acknowledgeCurrentVersion(version);
-  release = await checkLatestGitHubRelease(version);
-  render();
+  await loadBanners();
 }
 
 void init();

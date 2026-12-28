@@ -1,6 +1,7 @@
 import * as ort from 'onnxruntime-web/wasm';
 import { pcmToWavBuffer } from '../audio/wav';
 import { preparePersianForTts } from '../shared/persian';
+import { toMimicSounds } from './mimic-voice';
 export { pcmToWavBuffer };
 import type {
   ProgressCallback,
@@ -16,6 +17,7 @@ import {
   DEFAULT_PERSIAN_VOICE,
   findCustomModel,
   isAvaVoice,
+  OLD_MANA_VOICE,
 } from '../shared/tiers';
 import { AvaVoice } from './ava-voice';
 import { PIPER_OPFS_DIR } from './model-cache';
@@ -25,6 +27,8 @@ const HF_RHASSPY_PIPER_BASE =
   'https://huggingface.co/rhasspy/piper-voices/resolve/main';
 
 export const PIPER_VOICE_URLS: Record<string, string> = {
+  [OLD_MANA_VOICE]:
+    'https://huggingface.co/MahtaFetrat/Mana-Persian-Piper/resolve/main/fa_IR-mana-medium.onnx',
   'fa_IR-magnoliasis-medium': `${HF_RHASSPY_PIPER_BASE}/fa/fa_IR/magnoliasis/medium/fa_IR-magnoliasis-medium.onnx`,
   'fa_IR-mantatts-par': 'https://huggingface.co/kiarashQ/fa-ir-tts-piper-ar-mantatts-v1/resolve/main/fa_IR-mantatts-par.onnx',
   'fa-haaniye_low': 'https://huggingface.co/csukuangfj/vits-piper-fa-haaniye_low/resolve/main/fa-haaniye_low.onnx',
@@ -55,7 +59,9 @@ export function resolveVoiceId(voiceId: string, targetLang: TargetLanguageCode):
 
 export interface PiperVoiceConfig {
   audio: { sample_rate: number };
-  espeak: { voice: string };
+  espeak?: { voice: string };
+  /** Every Piper voice has this table. A voice from Mimic 3 has none. */
+  phoneme_id_map?: Record<string, number[]>;
   inference: {
     noise_scale: number;
     length_scale: number;
@@ -259,15 +265,10 @@ export class LocalTTS implements TTSEngine {
     rate: number
   ): Promise<ArrayBuffer> {
     const scaledLength = config.inference.length_scale / clampRate(rate);
-    const bigIds = BigInt64Array.from(phonemeIds.map((id) => BigInt(id)));
-
+    const sounds = config.phoneme_id_map ? phonemeIds : toMimicSounds(phonemeIds);
     const feeds: Record<string, ort.Tensor> = {
-      input: new ort.Tensor('int64', bigIds, [1, phonemeIds.length]),
-      input_lengths: new ort.Tensor(
-        'int64',
-        BigInt64Array.from([BigInt(phonemeIds.length)]),
-        [1]
-      ),
+      input: new ort.Tensor('int64', BigInt64Array.from(sounds.map(BigInt)), [1, sounds.length]),
+      input_lengths: new ort.Tensor('int64', BigInt64Array.from([BigInt(sounds.length)]), [1]),
       scales: new ort.Tensor('float32', [
         config.inference.noise_scale,
         scaledLength,

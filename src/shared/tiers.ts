@@ -13,9 +13,15 @@ export const NLLB_MODEL_ID = 'Xenova/nllb-200-distilled-600M';
 /** Writes the most natural spoken Persian. The second one is for graphics cards without 16-bit numbers. */
 export const GEMMA_MODEL_ID = 'gemma-4-E2B-it-q4f16_1-MLC';
 export const GEMMA_OLDER_GPU_MODEL_ID = 'gemma-4-E2B-it-q4f32_1-MLC';
+export const GEMMA_2_MODEL_ID = 'gemma-2-2b-it-q4f16_1-MLC-1k';
 /** Hears all languages. It is loaded only for videos without captions. */
 export const LISTENING_MODEL_ID = 'onnx-community/whisper-base';
+export const TINY_LISTENING_MODEL_ID = 'onnx-community/whisper-tiny';
+export const ACCURATE_LISTENING_MODEL_ID = 'onnx-community/whisper-small';
+export const BEST_LISTENING_MODEL_ID = 'onnx-community/whisper-large-v3-turbo';
 export const DEFAULT_PERSIAN_VOICE = 'ava-parisa';
+/** The standard voice up to version 0.3.0. */
+export const OLD_MANA_VOICE = 'fa_IR-mana-medium';
 /** The model that Parisa, Mana and the man share. */
 export const AVA_MODEL_ID = 'tiny-ava-v2';
 export const DEFAULT_ENGLISH_VOICE = 'en_US-hfc_female-medium';
@@ -32,12 +38,17 @@ export interface SelectableModelOption {
   id: string;
   nameEn: string;
   nameFa: string;
+  /** Size of the download. */
   approxMB: number;
+  /** The same without a graphics card, where some models use smaller files. */
+  processorMB?: number;
   store: 'cache-api' | 'opfs' | 'built-in';
   sourceLabel: string;
   preferredDevice?: ComputeDevice;
   dtype?: QuantizationDtype;
   mtKind?: 'firefox' | 'nllb' | 'webllm';
+  /** On the processor it would need more memory than a browser gives to one program. */
+  graphicsCardOnly?: boolean;
   lang?: Exclude<LanguageCode, 'auto'> | 'multi';
   /** The model whose files this one uses, when several share one download. */
   filesId?: string;
@@ -49,48 +60,48 @@ export interface CloudModelOption {
   id: string;
   nameEn: string;
   nameFa: string;
-  freeQuotaNoteEn: string;
-  freeQuotaNoteFa: string;
 }
 
+/** Google serves the 2.5 models only to accounts that used them before. */
 export const GEMINI_TEXT_MODEL_OPTIONS: CloudModelOption[] = [
   {
+    id: 'gemini-3.5-flash-lite',
+    nameEn: 'Gemini 3.5 Flash-Lite · Fast ★',
+    nameFa: 'Gemini 3.5 Flash-Lite · سریع ★',
+  },
+  {
+    id: 'gemini-3.8-flash',
+    nameEn: 'Gemini 3.8 Flash · Better Quality',
+    nameFa: 'Gemini 3.8 Flash · کیفیت بهتر',
+  },
+  {
     id: 'gemini-2.5-flash-lite',
-    nameEn: 'Gemini 2.5 Flash-Lite · Free ★',
-    nameFa: 'Gemini 2.5 Flash-Lite · رایگان ★',
-    freeQuotaNoteEn: 'Highest free quota (~15–30 RPM / 1,000/day)',
-    freeQuotaNoteFa: 'بیشترین سهمیه رایگان (~۱۰۰۰ درخواست روزانه)',
+    nameEn: 'Gemini 2.5 Flash-Lite · Older Accounts',
+    nameFa: 'Gemini 2.5 Flash-Lite · حساب‌های قدیمی',
   },
   {
     id: 'gemini-2.5-flash',
-    nameEn: 'Gemini 2.5 Flash · Balanced',
-    nameFa: 'Gemini 2.5 Flash · متعادل',
-    freeQuotaNoteEn: 'Great quality (~10–15 RPM / 250/day free)',
-    freeQuotaNoteFa: 'کیفیت عالی (~۲۵۰ درخواست روزانه رایگان)',
+    nameEn: 'Gemini 2.5 Flash · Older Accounts',
+    nameFa: 'Gemini 2.5 Flash · حساب‌های قدیمی',
   },
   {
     id: 'gemini-2.5-pro',
-    nameEn: 'Gemini 2.5 Pro · Best (Paid)',
-    nameFa: 'Gemini 2.5 Pro · بهترین (پولی)',
-    freeQuotaNoteEn: 'Best translation quality — Paid tier recommended',
-    freeQuotaNoteFa: 'بالاترین کیفیت ترجمه — مناسب اکانت پولی',
+    nameEn: 'Gemini 2.5 Pro · Older Accounts, Paid',
+    nameFa: 'Gemini 2.5 Pro · حساب‌های قدیمی، پولی',
   },
 ];
 
+/** The 2.5 voices ended on 17 November 2026. These two took their place. */
 export const GEMINI_TTS_MODEL_OPTIONS: CloudModelOption[] = [
   {
-    id: 'gemini-2.5-flash-preview-tts',
-    nameEn: 'Flash TTS (10/day Free)',
-    nameFa: 'Flash TTS (۱۰ تا رایگان روزانه)',
-    freeQuotaNoteEn: 'Free tier capped at 10 req/day; unlimited on Paid',
-    freeQuotaNoteFa: 'سقف رایگان: ۱۰ درخواست در روز؛ نامحدود در پولی',
+    id: 'gemini-3.8-flash-tts',
+    nameEn: 'Gemini 3.8 Flash TTS',
+    nameFa: 'Gemini 3.8 Flash TTS',
   },
   {
-    id: 'gemini-2.5-pro-preview-tts',
-    nameEn: 'Pro TTS (Paid)',
-    nameFa: 'Pro TTS (پولی)',
-    freeQuotaNoteEn: 'Studio Pro voice — requires Paid Billing',
-    freeQuotaNoteFa: 'صدای استودیویی — نیازمند اکانت پولی',
+    id: 'gemini-3.8-flash-lite-tts',
+    nameEn: 'Gemini 3.8 Flash-Lite TTS · Lighter',
+    nameFa: 'Gemini 3.8 Flash-Lite TTS · سبک‌تر',
   },
 ];
 
@@ -99,7 +110,8 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
     id: 'onnx-community/moonshine-tiny-ONNX',
     nameEn: 'Moonshine Tiny · Ultra-Fast EN',
     nameFa: 'Moonshine Tiny · بسیار سریع EN',
-    approxMB: 65,
+    approxMB: 80,
+    processorMB: 32,
     store: 'cache-api',
     sourceLabel: 'Useful Sensors / HF (Non-Whisper ONNX)',
     preferredDevice: 'webgpu',
@@ -111,7 +123,8 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
     id: 'onnx-community/moonshine-base-ONNX',
     nameEn: 'Moonshine Base · Fast EN',
     nameFa: 'Moonshine Base · سریع و دقیق EN',
-    approxMB: 130,
+    approxMB: 158,
+    processorMB: 67,
     store: 'cache-api',
     sourceLabel: 'Useful Sensors / HF (Non-Whisper ONNX)',
     preferredDevice: 'webgpu',
@@ -122,7 +135,8 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
     id: 'onnx-community/distil-small.en',
     nameEn: 'Distil-Whisper Small · Fast EN',
     nameFa: 'Distil-Whisper Small · سریع EN',
-    approxMB: 240,
+    approxMB: 542,
+    processorMB: 176,
     store: 'cache-api',
     sourceLabel: 'Hugging Face Distil-Whisper (ONNX)',
     preferredDevice: 'webgpu',
@@ -131,10 +145,10 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
     experimental: true,
   },
   {
-    id: 'onnx-community/whisper-tiny',
+    id: TINY_LISTENING_MODEL_ID,
     nameEn: 'Whisper Tiny · Fast CPU',
     nameFa: 'Whisper Tiny · سبک و سریع',
-    approxMB: 95,
+    approxMB: 45,
     store: 'cache-api',
     sourceLabel: 'Hugging Face (ONNX)',
     preferredDevice: 'wasm',
@@ -146,7 +160,8 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
     id: LISTENING_MODEL_ID,
     nameEn: 'Whisper Base · Balanced',
     nameFa: 'Whisper Base · متعادل',
-    approxMB: 165,
+    approxMB: 210,
+    processorMB: 81,
     store: 'cache-api',
     sourceLabel: 'Hugging Face (ONNX)',
     preferredDevice: 'webgpu',
@@ -154,10 +169,11 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
     lang: 'multi',
   },
   {
-    id: 'onnx-community/whisper-small',
+    id: ACCURATE_LISTENING_MODEL_ID,
     nameEn: 'Whisper Small · Accurate',
     nameFa: 'Whisper Small · دقت بالا',
-    approxMB: 586,
+    approxMB: 590,
+    processorMB: 253,
     store: 'cache-api',
     sourceLabel: 'Hugging Face (ONNX)',
     preferredDevice: 'webgpu',
@@ -168,19 +184,20 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
     id: 'Xenova/whisper-medium',
     nameEn: 'Whisper Medium · Multilingual',
     nameFa: 'Whisper Medium · چندزبانه قوی',
-    approxMB: 760,
+    approxMB: 684,
     store: 'cache-api',
     sourceLabel: 'Hugging Face (ONNX)',
     preferredDevice: 'webgpu',
     dtype: 'q4',
+    graphicsCardOnly: true,
     lang: 'multi',
     experimental: true,
   },
   {
-    id: 'onnx-community/whisper-large-v3-turbo',
+    id: BEST_LISTENING_MODEL_ID,
     nameEn: 'Whisper Large v3 · Best GPU',
     nameFa: 'Whisper Large v3 · بهترین GPU',
-    approxMB: 759,
+    approxMB: 763,
     store: 'cache-api',
     sourceLabel: 'Hugging Face (ONNX)',
     preferredDevice: 'webgpu',
@@ -191,7 +208,8 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
     id: 'onnx-community/moonshine-tiny-ar-ONNX',
     nameEn: 'Moonshine Tiny · Arabic',
     nameFa: 'Moonshine Tiny · عربی',
-    approxMB: 65,
+    approxMB: 80,
+    processorMB: 32,
     store: 'cache-api',
     sourceLabel: 'Useful Sensors / HF (Non-Whisper ONNX)',
     preferredDevice: 'webgpu',
@@ -200,10 +218,12 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
     experimental: true,
   },
   {
-    id: 'onnx-community/moonshine-tiny-ja-ONNX',
-    nameEn: 'Moonshine Tiny · Japanese',
-    nameFa: 'Moonshine Tiny · ژاپنی',
-    approxMB: 65,
+    // The tiny model of this language lacks a file that the browser needs
+    id: 'onnx-community/moonshine-base-ja-ONNX',
+    nameEn: 'Moonshine Base · Japanese',
+    nameFa: 'Moonshine Base · ژاپنی',
+    approxMB: 155,
+    processorMB: 65,
     store: 'cache-api',
     sourceLabel: 'Useful Sensors / HF (Non-Whisper ONNX)',
     preferredDevice: 'webgpu',
@@ -215,7 +235,8 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
     id: 'onnx-community/moonshine-tiny-ko-ONNX',
     nameEn: 'Moonshine Tiny · Korean',
     nameFa: 'Moonshine Tiny · کره‌ای',
-    approxMB: 65,
+    approxMB: 80,
+    processorMB: 32,
     store: 'cache-api',
     sourceLabel: 'Useful Sensors / HF (Non-Whisper ONNX)',
     preferredDevice: 'webgpu',
@@ -224,10 +245,12 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
     experimental: true,
   },
   {
-    id: 'onnx-community/moonshine-tiny-zh-ONNX',
-    nameEn: 'Moonshine Tiny · Chinese',
-    nameFa: 'Moonshine Tiny · چینی',
-    approxMB: 65,
+    // The tiny model of this language lacks a file that the browser needs
+    id: 'onnx-community/moonshine-base-zh-ONNX',
+    nameEn: 'Moonshine Base · Chinese',
+    nameFa: 'Moonshine Base · چینی',
+    approxMB: 155,
+    processorMB: 65,
     store: 'cache-api',
     sourceLabel: 'Useful Sensors / HF (Non-Whisper ONNX)',
     preferredDevice: 'webgpu',
@@ -236,6 +259,29 @@ export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
     experimental: true,
   },
 ];
+
+/** Language models that WebLLM runs on the graphics card. */
+function createGraphicsCardModel(
+  id: string,
+  nameEn: string,
+  nameFa: string,
+  approxMB: number,
+  isTested = false
+): SelectableModelOption {
+  return {
+    id,
+    nameEn,
+    nameFa,
+    approxMB,
+    store: 'cache-api',
+    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
+    preferredDevice: 'webgpu',
+    dtype: id.includes('q4f16') ? 'q4f16' : 'q4',
+    mtKind: 'webllm',
+    lang: 'multi',
+    experimental: !isTested,
+  };
+}
 
 export const MT_MODEL_OPTIONS: SelectableModelOption[] = [
   {
@@ -249,18 +295,13 @@ export const MT_MODEL_OPTIONS: SelectableModelOption[] = [
     mtKind: 'firefox',
     lang: 'multi',
   },
-  {
-    id: GEMMA_MODEL_ID,
-    nameEn: 'Gemma 4 E2B · Graphics Card',
-    nameFa: 'Gemma 4 E2B · کارت گرافیک',
-    approxMB: 2830,
-    store: 'cache-api',
-    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4f16',
-    mtKind: 'webllm',
-    lang: 'multi',
-  },
+  createGraphicsCardModel(
+    GEMMA_MODEL_ID,
+    'Gemma 4 E2B · Graphics Card',
+    'Gemma 4 E2B · کارت گرافیک',
+    2831,
+    true
+  ),
   {
     id: NLLB_MODEL_ID,
     nameEn: 'NLLB-200 600M · Processor',
@@ -273,45 +314,109 @@ export const MT_MODEL_OPTIONS: SelectableModelOption[] = [
     mtKind: 'nllb',
     lang: 'multi',
   },
-  {
-    id: GEMMA_OLDER_GPU_MODEL_ID,
-    nameEn: 'Gemma 4 E2B · Older Graphics Card',
-    nameFa: 'Gemma 4 E2B · کارت گرافیک قدیمی‌تر',
-    approxMB: 2830,
-    store: 'cache-api',
-    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4',
-    mtKind: 'webllm',
-    lang: 'multi',
-    experimental: true,
-  },
-  {
-    id: 'gemma-2-2b-it-q4f16_1-MLC-1k',
-    nameEn: 'Gemma 2 2B · Smaller Download',
-    nameFa: 'Gemma 2 2B · دانلود کمتر',
-    approxMB: 1500,
-    store: 'cache-api',
-    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4f16',
-    mtKind: 'webllm',
-    lang: 'multi',
-    experimental: true,
-  },
-  {
-    id: 'gemma-2-9b-it-q4f16_1-MLC',
-    nameEn: 'Gemma 2 9B · 16 GB Graphics Card',
-    nameFa: 'Gemma 2 9B · کارت گرافیک ۱۶ گیگ',
-    approxMB: 5200,
-    store: 'cache-api',
-    sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
-    preferredDevice: 'webgpu',
-    dtype: 'q4f16',
-    mtKind: 'webllm',
-    lang: 'multi',
-    experimental: true,
-  },
+  createGraphicsCardModel(
+    GEMMA_OLDER_GPU_MODEL_ID,
+    'Gemma 4 E2B · Older Graphics Card',
+    'Gemma 4 E2B · کارت گرافیک قدیمی‌تر',
+    2831
+  ),
+  createGraphicsCardModel(
+    GEMMA_2_MODEL_ID,
+    'Gemma 2 2B · Smaller Download',
+    'Gemma 2 2B · دانلود کمتر',
+    1493
+  ),
+  createGraphicsCardModel(
+    'gemma-2-9b-it-q4f16_1-MLC',
+    'Gemma 2 9B · 16 GB Graphics Card',
+    'Gemma 2 9B · کارت گرافیک ۱۶ گیگ',
+    5222
+  ),
+  createGraphicsCardModel(
+    'gemma3-1b-it-q4f16_1-MLC',
+    'Gemma 3 1B · Light',
+    'Gemma 3 1B · سبک',
+    602
+  ),
+  createGraphicsCardModel(
+    'Qwen3.5-0.8B-q4f16_1-MLC',
+    'Qwen 3.5 0.8B · Ultra-Light',
+    'Qwen 3.5 0.8B · خیلی سبک',
+    447
+  ),
+  createGraphicsCardModel(
+    'Qwen3.5-2B-q4f16_1-MLC',
+    'Qwen 3.5 2B · Balanced',
+    'Qwen 3.5 2B · متعادل',
+    1083
+  ),
+  createGraphicsCardModel(
+    'Qwen3.5-4B-q4f16_1-MLC',
+    'Qwen 3.5 4B · Strong',
+    'Qwen 3.5 4B · قوی',
+    2390
+  ),
+  createGraphicsCardModel(
+    'Qwen3-0.6B-q4f16_1-MLC',
+    'Qwen 3 0.6B · Tiny',
+    'Qwen 3 0.6B · بسیار سبک',
+    352
+  ),
+  createGraphicsCardModel(
+    'Qwen3-1.7B-q4f16_1-MLC',
+    'Qwen 3 1.7B · Fast',
+    'Qwen 3 1.7B · سریع',
+    984
+  ),
+  createGraphicsCardModel(
+    'Qwen3-4B-q4f16_1-MLC',
+    'Qwen 3 4B · High Quality',
+    'Qwen 3 4B · دقت بالا',
+    2279
+  ),
+  createGraphicsCardModel(
+    'Qwen3-8B-q4f16_1-MLC',
+    'Qwen 3 8B · 16 GB Graphics Card',
+    'Qwen 3 8B · کارت گرافیک ۱۶ گیگ',
+    4624
+  ),
+  createGraphicsCardModel(
+    'Qwen2.5-0.5B-Instruct-q4f16_1-MLC',
+    'Qwen 2.5 0.5B · Tiny',
+    'Qwen 2.5 0.5B · خیلی سبک',
+    290
+  ),
+  createGraphicsCardModel(
+    'Qwen2.5-1.5B-Instruct-q4f16_1-MLC',
+    'Qwen 2.5 1.5B · Light',
+    'Qwen 2.5 1.5B · سبک',
+    880
+  ),
+  createGraphicsCardModel(
+    'Qwen2.5-3B-Instruct-q4f16_1-MLC',
+    'Qwen 2.5 3B · Balanced',
+    'Qwen 2.5 3B · متعادل',
+    1748
+  ),
+  createGraphicsCardModel(
+    'Qwen2.5-7B-Instruct-q4f16_1-MLC',
+    'Qwen 2.5 7B · 16 GB Graphics Card',
+    'Qwen 2.5 7B · کارت گرافیک ۱۶ گیگ',
+    4296
+  ),
+  createGraphicsCardModel(
+    'Llama-3.2-1B-Instruct-q4f16_1-MLC',
+    'Llama 3.2 1B · Fast',
+    'Llama 3.2 1B · سریع',
+    705
+  ),
+  createGraphicsCardModel(
+    'Llama-3.2-3B-Instruct-q4f16_1-MLC',
+    'Llama 3.2 3B · Balanced',
+    'Llama 3.2 3B · متعادل',
+    1817
+  ),
+  createGraphicsCardModel('SmolLM3-3B-q4f16_1-MLC', 'SmolLM3 3B', 'SmolLM3 3B', 1747),
 ];
 
 /** Extra models that turn other spoken languages into English for the Mozilla translator. */
@@ -364,6 +469,16 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
     lang: 'fa' as const,
     filesId: AVA_MODEL_ID,
   })),
+  {
+    id: OLD_MANA_VOICE,
+    nameEn: 'Mana · First Version',
+    nameFa: 'مانا · نسخه اول',
+    approxMB: 63,
+    store: 'opfs',
+    sourceLabel: 'Hugging Face (MahtaFetrat/Mana-Persian-Piper)',
+    lang: 'fa',
+    experimental: true,
+  },
   {
     id: 'fa_IR-magnoliasis-medium',
     nameEn: 'Magnoliasis · Iranian Female',
@@ -656,6 +771,14 @@ export function getVoiceForLanguage(voiceId: string, targetLang: TargetLanguageC
   const lang = findModelOption(voiceId)?.lang;
   if (lang === wanted || lang === 'multi') return voiceId;
   return wanted === 'fa' ? DEFAULT_PERSIAN_VOICE : DEFAULT_ENGLISH_VOICE;
+}
+
+/** The model that really runs. Without a graphics card, a smaller one stands in for some models. */
+export function getRunningModelId(modelId: string, hasWebGPU: boolean): string {
+  const option = findModelOption(modelId);
+  if (hasWebGPU) return modelId;
+  if (option?.mtKind === 'webllm') return FIREFOX_MODEL_ID;
+  return option?.graphicsCardOnly ? ACCURATE_LISTENING_MODEL_ID : modelId;
 }
 
 export function resolveEffectiveDevice(

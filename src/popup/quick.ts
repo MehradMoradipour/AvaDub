@@ -3,9 +3,10 @@ import { getMissingModels } from '../shared/model-needs';
 import { describeStatus, getDownloadPercent } from '../shared/status-text';
 import { SOURCE_LANGUAGE_LIST, TARGET_LANGUAGE_LIST } from '../shared/tiers';
 import { isYouTubeUrl } from '../shared/transcript';
-import { checkLatestGitHubRelease, type ReleaseUpdateInfo } from '../shared/update-checker';
-import { getAppVersion } from '../shared/version';
-import { connect, save, send, store, sync } from './store';
+import { bindBanners, isSetupShown, loadBanners, renderBanners } from './banners';
+import { bindLive, renderLive, renderSoundLevel } from './live';
+import { closeProblem, getPageError, reportProblem, run, showProblem } from './page';
+import { connect, save, send, store, swapLanguages, sync } from './store';
 import {
   bindSettings,
   byId,
@@ -18,9 +19,8 @@ import {
 } from './ui';
 
 let currentTab: chrome.tabs.Tab | undefined;
-let startError: string | null = null;
 let busy = false;
-let release: ReleaseUpdateInfo | null = null;
+let isExamplePlaying = false;
 
 /** Pages where the browser lets no extension listen, such as its own settings and the store. */
 function isProtectedPage(url: string | undefined): boolean {
@@ -60,8 +60,15 @@ function render(): void {
       : t.quick.start;
   toggle.classList.toggle('running', working);
   toggle.disabled = busy || state === null;
+  const example = byId<HTMLButtonElement>('play-example');
+  example.hidden = working && !isExamplePlaying;
+  example.disabled = isExamplePlaying;
+  example.textContent = isExamplePlaying ? t.settings.playing : t.quick.example;
 
-  const problem = startError ?? (state?.status === 'error' ? state.lastError : null);
+  renderBanners(t, needsListening());
+  renderLive();
+
+  const problem = getPageError() ?? (state?.status === 'error' ? state.lastError : null);
   byId('problem').hidden = !problem;
   byId('problem-detail').textContent = problem;
   byId('status').hidden = Boolean(problem);
@@ -72,10 +79,6 @@ function render(): void {
   const download = byId<HTMLProgressElement>('download');
   download.hidden = percent === null;
   download.value = percent ?? 0;
-
-  const update = byId('update');
-  update.hidden = !release?.updateAvailable || Boolean(problem);
-  update.textContent = t.quick.update.replace('{version}', release?.latestVersion ?? '');
 }
 
 /** Lets the person correct how many people speak, and join one person heard as two. */
@@ -112,8 +115,13 @@ function getStatusText(t: Translations): string {
   if (state && !state.isRunning && !state.isDownloading) {
     if (isKeyMissing(needsListening())) return t.quick.needsKey;
     if (isProtectedPage(currentTab?.url)) return t.quick.openVideoFirst;
-    const { missingMB } = getMissingModels(settings, state.storage, needsListening());
-    if (state.storage && missingMB > 0) {
+    const { missingMB } = getMissingModels(
+      settings,
+      state.storage,
+      needsListening(),
+      state.hardware
+    );
+    if (state.storage && missingMB > 0 && !isSetupShown(needsListening())) {
       const size = formatSize(missingMB * 1e6, settings.uiLanguage);
       return t.quick.firstDownload.replace('{size}', size);
     }
@@ -123,7 +131,7 @@ function getStatusText(t: Translations): string {
 
 async function toggleDub(): Promise<void> {
   const { settings, state } = store;
-  startError = null;
+  closeProblem();
   if (state?.isRunning || state?.isDownloading) {
     if (state.isDownloading) await send({ type: 'AVADUB_CANCEL_DOWNLOAD' });
     await send({ type: 'AVADUB_STOP' });
@@ -132,11 +140,11 @@ async function toggleDub(): Promise<void> {
 
   const { quick } = getTranslations(settings.uiLanguage);
   if (currentTab?.id === undefined) {
-    startError = quick.noTab;
+    showProblem(quick.noTab);
     return;
   }
   if (isProtectedPage(currentTab.url)) {
-    startError = quick.protectedPage;
+    showProblem(quick.protectedPage);
     return;
   }
   const res = await send<{ ok?: boolean; error?: string }>({
@@ -144,7 +152,16 @@ async function toggleDub(): Promise<void> {
     tabId: currentTab.id,
     settings,
   });
-  if (!res?.ok) startError = res?.error || quick.problem;
+  if (!res?.ok) showProblem(res?.error || quick.problem);
+}
+
+/** Speaks two sample lines with the current setup, without a video. */
+async function playExample(): Promise<void> {
+  isExamplePlaying = true;
+  render();
+  await run({ type: 'AVADUB_RUN_DEMO', settings: store.settings });
+  isExamplePlaying = false;
+  render();
 }
 
 function openSettings(pane?: string): void {
@@ -159,7 +176,20 @@ function bindEvents(): void {
   });
   byId('open-settings').addEventListener('click', () => openSettings());
   byId('open-keys').addEventListener('click', () => openSettings('keys'));
-  byId('update').addEventListener('click', () => openSettings('help'));
+  byId('open-models').addEventListener('click', () => openSettings('models'));
+  byId('swap').addEventListener('click', swapLanguages);
+  byId('report').addEventListener('click', reportProblem);
+  byId('play-example').addEventListener('click', () => void playExample());
+  // The popup opens with the parts that the person left open
+  for (const id of ['options', 'live']) {
+    const details = byId<HTMLDetailsElement>(id);
+    const key = `avadub-popup-${id}`;
+    details.open = localStorage.getItem(key) !== null;
+    details.addEventListener('toggle', () => {
+      if (details.open) localStorage.setItem(key, 'open');
+      else localStorage.removeItem(key);
+    });
+  }
 
   byId<HTMLSelectElement>('same-person').addEventListener('change', ({ target }) => {
     const [first, second] = (target as HTMLSelectElement).value.split(' ').map(Number);
@@ -173,7 +203,7 @@ function bindEvents(): void {
     render();
     void toggleDub()
       .catch((err: unknown) => {
-        startError = err instanceof Error ? err.message : String(err);
+        showProblem(err instanceof Error ? err.message : String(err));
       })
       .then(() => {
         busy = false;
@@ -184,12 +214,15 @@ function bindEvents(): void {
 
 async function init(): Promise<void> {
   bindEvents();
+  bindBanners();
+  bindLive();
   [currentTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  await connect(render);
-  await send({ type: 'AVADUB_INSPECT_STORAGE' });
+  await connect(render, renderSoundLevel);
+  await send({
+    type: store.state?.hardware ? 'AVADUB_INSPECT_STORAGE' : 'AVADUB_DETECT_HARDWARE',
+  });
   await sync();
-  release = await checkLatestGitHubRelease(getAppVersion());
-  render();
+  await loadBanners();
 }
 
 void init();

@@ -1,3 +1,4 @@
+import { readDeviceMemory } from '../shared/device-memory';
 import {
   SESSION_LOG_STORAGE_KEY,
   type SessionRecord,
@@ -9,6 +10,7 @@ import {
   GEMINI_TTS_MODEL_OPTIONS,
   getVoiceForLanguage,
   NLLB_MODEL_ID,
+  OLD_MANA_VOICE,
   setCustomModels,
 } from '../shared/tiers';
 import { isYouTubeUrl } from '../shared/transcript';
@@ -20,18 +22,15 @@ import {
 } from '../shared/translation-log';
 import type {
   AutoResult,
-  AutoState,
   AvaDubSettings,
-  DeviceMemory,
   ExtensionStateSnapshot,
   RuntimeMessage,
   SubtitlePayload,
 } from '../shared/types';
-import { DEFAULT_SETTINGS } from '../shared/types';
+import { DEFAULT_SETTINGS, mergeAuto, pickSetup, SETTINGS_STORAGE_KEY } from '../shared/types';
 
-const STORAGE_KEY = 'avadub_settings_v1';
 /** Last result of Auto, kept over a restart of the browser. */
-const AUTO_RESULT_KEY = 'avadub_auto_result_v1';
+const AUTO_RESULT_KEY = 'avadub_auto_result_v2';
 const SUBTITLES_KEY = 'avadub_session_subtitles_v1';
 const OFFSCREEN_PATH = 'offscreen.html';
 const OLD_DEFAULT_MT_MODEL_ID = NLLB_MODEL_ID;
@@ -68,6 +67,7 @@ let state: ExtensionStateSnapshot = {
   },
   auto: { phase: 'idle', result: null },
   comparison: NO_COMPARISON,
+  isMemoryLow: false,
   audioLevel: 0,
 };
 
@@ -83,14 +83,17 @@ function migrateSettings(stored: Partial<AvaDubSettings>): Partial<AvaDubSetting
     if (keptDefaults) migrated.mtModelId = DEFAULT_SETTINGS.mtModelId;
   }
   setCustomModels(migrated.customModels ?? []);
-  if (migrated.mtModelId && !findModelOption(migrated.mtModelId)) {
-    migrated.mtModelId = DEFAULT_SETTINGS.mtModelId;
+  // Better Persian voices took the place of the first Mana voice, which was the standard then.
+  // Who picks it again since Auto exists wants it.
+  if (stored.autoMode === undefined) {
+    if (stored.ttsModelId === OLD_MANA_VOICE) migrated.ttsModelId = DEFAULT_SETTINGS.ttsModelId;
+    if (stored.femaleVoiceId === OLD_MANA_VOICE && stored.maleVoiceId === 'fa_IR-ganji-medium') {
+      migrated.femaleVoiceId = DEFAULT_SETTINGS.femaleVoiceId;
+      migrated.maleVoiceId = DEFAULT_SETTINGS.maleVoiceId;
+    }
   }
-  // Better Persian voices took the place of the first Mana voice and the man next to it
-  if (stored.femaleVoiceId === 'fa_IR-mana-medium' && stored.maleVoiceId === 'fa_IR-ganji-medium') {
-    migrated.maleVoiceId = DEFAULT_SETTINGS.maleVoiceId;
-  }
-  for (const name of ['maleVoiceId', 'femaleVoiceId'] as const) {
+  // Models that are no longer offered give way to the standard ones
+  for (const name of ['asrModelId', 'mtModelId', 'maleVoiceId', 'femaleVoiceId'] as const) {
     if (!findModelOption(migrated[name] ?? '')) delete migrated[name];
   }
   if (migrated.ttsModelId && !findModelOption(migrated.ttsModelId)) {
@@ -105,25 +108,17 @@ function migrateSettings(stored: Partial<AvaDubSettings>): Partial<AvaDubSetting
   ] as const) {
     if (!options.some(({ id }) => id === migrated[name])) delete migrated[name];
   }
-  return migrated;
-}
-
-async function readMemory(): Promise<DeviceMemory | null> {
-  try {
-    const { capacity, availableCapacity } = await chrome.system.memory.getInfo();
-    return {
-      totalMB: Math.round(capacity / 1048576),
-      freeMB: Math.round(availableCapacity / 1048576),
-    };
-  } catch {
-    return null;
+  // Google opens the old standard model only to accounts that used it before
+  if (!stored.geminiApiKey?.trim() && stored.geminiModelId === 'gemini-2.5-flash-lite') {
+    delete migrated.geminiModelId;
   }
+  return migrated;
 }
 
 async function loadSettings(): Promise<AvaDubSettings> {
   if (settingsLoaded) return currentSettings;
-  const stored = await chrome.storage.local.get(STORAGE_KEY);
-  const raw = stored[STORAGE_KEY] as Partial<AvaDubSettings> | undefined;
+  const stored = await chrome.storage.local.get(SETTINGS_STORAGE_KEY);
+  const raw = stored[SETTINGS_STORAGE_KEY] as Partial<AvaDubSettings> | undefined;
   currentSettings = { ...DEFAULT_SETTINGS, ...(raw && migrateSettings(raw)) };
   // Disable obsolete legacy DOM CC scraper (replaced by 45s Look-Ahead Transcript Engine)
   currentSettings.useYoutubeCaptions = false;
@@ -136,12 +131,13 @@ async function saveSettings(patch: Partial<AvaDubSettings>): Promise<AvaDubSetti
   currentSettings = { ...currentSettings, ...patch };
   // Disable obsolete legacy DOM CC scraper (replaced by 45s Look-Ahead Transcript Engine)
   currentSettings.useYoutubeCaptions = false;
-  await chrome.storage.local.set({ [STORAGE_KEY]: currentSettings });
+  await chrome.storage.local.set({ [SETTINGS_STORAGE_KEY]: currentSettings });
   return currentSettings;
 }
 
 /** Saves changed settings and tells the running dub and the page about them. */
 async function applySettings(patch: Partial<AvaDubSettings>): Promise<void> {
+  const previous = await loadSettings();
   currentSettings = await saveSettings(patch);
   if (await hasOffscreenDocument()) {
     try {
@@ -153,11 +149,17 @@ async function applySettings(patch: Partial<AvaDubSettings>): Promise<void> {
       // Ignore
     }
   }
-  if (state.activeTabId !== null) {
-    await notifyContentTab(state.activeTabId, {
-      type: 'CONTENT_UPDATE_SETTINGS',
-      settings: currentSettings,
-    });
+  if (state.activeTabId === null) return;
+  await notifyContentTab(state.activeTabId, {
+    type: 'CONTENT_UPDATE_SETTINGS',
+    settings: currentSettings,
+  });
+  const { sourceLang, translationSourceMode } = currentSettings;
+  if (
+    sourceLang !== previous.sourceLang ||
+    translationSourceMode !== previous.translationSourceMode
+  ) {
+    await requestCaptions(state.activeTabId);
   }
 }
 
@@ -209,11 +211,6 @@ async function createOffscreenDocument(): Promise<void> {
  * Syncs authoritative live state from the persistent Offscreen Document
  * in case the MV3 Service Worker woke up from idle sleep.
  */
-/** A running or cancelled Auto test keeps the last result until there is a new one. */
-function mergeAuto(next: AutoState | undefined): AutoState {
-  return next ? { ...next, result: next.result ?? state.auto.result } : state.auto;
-}
-
 async function syncStateFromOffscreen(): Promise<void> {
   if (!(await hasOffscreenDocument())) {
     if (state.isRunning || state.isDownloading) {
@@ -241,7 +238,7 @@ async function syncStateFromOffscreen(): Promise<void> {
       state = {
         ...state,
         ...res.state,
-        auto: mergeAuto(res.state.auto),
+        auto: mergeAuto(state.auto, res.state.auto),
         models: res.state.models
           ? { ...state.models, ...res.state.models }
           : state.models,
@@ -411,6 +408,11 @@ async function startTabDubbing(
   };
   updateBadge(true, false);
 
+  // The buttons on the video show and change these settings
+  await notifyContentTab(tabId, {
+    type: 'CONTENT_UPDATE_SETTINGS',
+    settings: currentSettings,
+  });
   await notifyContentTab(tabId, {
     type: 'CONTENT_SHOW_STATUS',
     status: 'starting',
@@ -425,7 +427,7 @@ async function startTabDubbing(
     tabId,
     settings: currentSettings,
     captionsPossible,
-    memory: await readMemory(),
+    memory: await readDeviceMemory(),
   } satisfies RuntimeMessage)) as { ok?: boolean; error?: string };
 
   if (!response?.ok) {
@@ -441,25 +443,27 @@ async function startTabDubbing(
     throw new Error(state.lastError ?? 'Start failed');
   }
 
-  // Request YouTube transcript ONLY when user selected 'srt-lookahead' mode!
-  if (currentSettings.translationSourceMode !== 'live-audio') {
-    try {
-      if (captionsPossible) {
-        await chrome.scripting.executeScript({
-          target: { tabId },
-          files: ['yt-bridge.js'],
-          world: 'MAIN',
-        });
-      }
-    } catch {
-      // Ignore on non-YouTube or restricted tabs
-    }
+  await requestCaptions(tabId);
+}
 
-    await notifyContentTab(tabId, {
-      type: 'CONTENT_REQUEST_TRANSCRIPT',
-      sourceLang: currentSettings.sourceLang,
-    });
+/** Asks the video page for its captions, unless the person wants the app to listen. */
+async function requestCaptions(tabId: number): Promise<void> {
+  if (currentSettings.translationSourceMode === 'live-audio') return;
+  if (await isYouTubeTab(tabId)) {
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        files: ['yt-bridge.js'],
+        world: 'MAIN',
+      });
+    } catch {
+      // Ignore restricted tabs
+    }
   }
+  await notifyContentTab(tabId, {
+    type: 'CONTENT_REQUEST_TRANSCRIPT',
+    sourceLang: currentSettings.sourceLang,
+  });
 }
 
 async function stopDubbing(): Promise<void> {
@@ -607,7 +611,8 @@ function handleMessage(
         await chrome.runtime.sendMessage({
           type: 'OFFSCREEN_RUN_AUTO',
           settings: currentSettings,
-          memory: await readMemory(),
+          before: message.before ?? pickSetup(currentSettings),
+          memory: await readDeviceMemory(),
           allowLargeDownload: Boolean(message.allowLargeDownload),
         } satisfies RuntimeMessage);
         sendResponse({ ok: true });
@@ -760,7 +765,7 @@ function handleMessage(
       state = {
         ...state,
         ...message.state,
-        auto: mergeAuto(message.state.auto),
+        auto: mergeAuto(state.auto, message.state.auto),
         models: message.state.models
           ? { ...state.models, ...message.state.models }
           : state.models,
@@ -799,7 +804,8 @@ function handleMessage(
       ].slice(0, 8);
       state = { ...state, recentSubtitles: nextSubtitles };
 
-      if (currentSettings.enableSubtitles) {
+      // Without subtitles on the video, the lines still belong to the export and the recent lines
+      if (currentSettings.enableSubtitles && currentSettings.outputMode !== 'dub-only') {
         void notifyContentTab(message.tabId, {
           type: 'CONTENT_SHOW_SUBTITLE',
           subtitle: message.subtitle,
@@ -830,7 +836,7 @@ function handleMessage(
         senderTabId === state.activeTabId
       ) {
         void (async () => {
-          const memory = message.sync.event === 'navigate' ? await readMemory() : undefined;
+          const memory = message.sync.event === 'navigate' ? await readDeviceMemory() : undefined;
           await chrome.runtime.sendMessage({
             type: 'OFFSCREEN_VIDEO_SYNC',
             sync: message.sync,

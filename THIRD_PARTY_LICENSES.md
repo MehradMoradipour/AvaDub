@@ -37,7 +37,7 @@ Apart from the small translation model above, AvaDub does **not** bundle or redi
 | **OpenAI Whisper** (`tiny`, `base`, `small`, `medium`, `large-v3-turbo`) | `onnx-community/whisper-*`, `Xenova/whisper-medium` (from `openai/whisper`) | **MIT** |
 | **Distil-Whisper** (`distil-small.en`) | `onnx-community/distil-small.en` (Hugging Face) | **MIT** |
 | **Moonshine** (`tiny-ONNX`, `base-ONNX` EN) | `onnx-community/moonshine-*-ONNX` (Useful Sensors) | **MIT** |
-| **Moonshine Multilingual** (`tiny-{ar,ja,ko,zh}-ONNX`) | `onnx-community/moonshine-tiny-*-ONNX` (Useful Sensors) | **Moonshine Community License** (see upstream model card for commercial restrictions) |
+| **Moonshine Multilingual** (`tiny-{ar,ko}-ONNX`, `base-{ja,zh}-ONNX`) | `onnx-community/moonshine-*-ONNX` (Useful Sensors) | **Moonshine Community License** (see upstream model card for commercial restrictions) |
 
 ### Machine Translation (MT)
 | Model Family | Upstream Origin / MLC Builds | License |

@@ -1,18 +1,29 @@
+import { readDeviceMemory } from '../shared/device-memory';
 import {
   DEFAULT_SETTINGS,
+  isPersianLanguage,
+  mergeAuto,
+  SETTINGS_STORAGE_KEY,
   type AvaDubSettings,
+  type DeviceMemory,
   type ExtensionStateSnapshot,
   type RuntimeMessage,
+  type TargetLanguageCode,
 } from '../shared/types';
-import { getVoiceForLanguage, setCustomModels } from '../shared/tiers';
+import { getVoiceForLanguage, setCustomModels, TARGET_LANGUAGE_LIST } from '../shared/tiers';
 
 const FALLBACK_SYNC_MS = 1500;
 const RECENT_LINES = 8;
 
 /** Settings and engine state as the popup and the settings page see them. */
-export const store: { settings: AvaDubSettings; state: ExtensionStateSnapshot | null } = {
+export const store: {
+  settings: AvaDubSettings;
+  state: ExtensionStateSnapshot | null;
+  memory: DeviceMemory | null;
+} = {
   settings: { ...DEFAULT_SETTINGS },
   state: null,
+  memory: null,
 };
 
 /** Settings that Auto decides. A choice by hand switches it off. */
@@ -40,15 +51,21 @@ export function isAutoRunning(): boolean {
   return ['checking', 'downloading', 'testing'].includes(store.state?.auto?.phase ?? 'idle');
 }
 
+/** What the person just typed wins over saved settings that are a moment older. */
+function takeOver(saved: Partial<AvaDubSettings>): void {
+  store.settings = { ...DEFAULT_SETTINGS, ...saved, ...unsaved };
+  setCustomModels(store.settings.customModels);
+}
+
 export async function sync(): Promise<void> {
-  const res = await send<{ state?: ExtensionStateSnapshot; settings?: AvaDubSettings }>({
-    type: 'AVADUB_GET_STATE',
-  });
-  // What the person just typed wins over an answer that is a moment older
-  if (res?.settings) {
-    store.settings = { ...DEFAULT_SETTINGS, ...res.settings, ...unsaved };
-    setCustomModels(store.settings.customModels);
-  }
+  const [res, memory] = await Promise.all([
+    send<{ state?: ExtensionStateSnapshot; settings?: AvaDubSettings }>({
+      type: 'AVADUB_GET_STATE',
+    }),
+    readDeviceMemory(),
+  ]);
+  store.memory = memory;
+  if (res?.settings) takeOver(res.settings);
   if (res?.state) store.state = res.state;
   onChange();
 }
@@ -88,6 +105,15 @@ export function save(patch: Partial<AvaDubSettings>, delayMs = 0): void {
   onChange();
 }
 
+/** Exchanges both languages. The dub speaks only a few, so the other side can need another one. */
+export function swapLanguages(): void {
+  const { sourceLang, targetLang } = store.settings;
+  let newTarget: TargetLanguageCode =
+    TARGET_LANGUAGE_LIST.find((language) => language === sourceLang) ?? 'en';
+  if (newTarget === targetLang) newTarget = isPersianLanguage(targetLang) ? 'en' : 'fa';
+  save({ sourceLang: targetLang, targetLang: newTarget });
+}
+
 function flush(): void {
   const sent = unsaved;
   void send({ type: 'AVADUB_UPDATE_SETTINGS', settings: sent }).then(() => {
@@ -107,6 +133,7 @@ export async function connect(render: () => void, renderSoundLevel?: () => void)
         ...state,
         ...message.state,
         models: { ...state.models, ...message.state.models },
+        auto: mergeAuto(state.auto, message.state.auto),
       };
       // The sound level changes several times a second, so it does not redraw the page
       const levelOnly = Object.keys(message.state).every((key) => key === 'audioLevel');
@@ -119,6 +146,14 @@ export async function connect(render: () => void, renderSoundLevel?: () => void)
       store.state = { ...state, recentSubtitles };
       render();
     }
+  });
+
+  // The buttons on the video and the other page change the same settings
+  chrome.storage.onChanged.addListener((changes, area) => {
+    const saved = changes[SETTINGS_STORAGE_KEY]?.newValue as AvaDubSettings | undefined;
+    if (area !== 'local' || !saved) return;
+    takeOver(saved);
+    onChange();
   });
 
   // The browser can drop a pushed update, so ask again now and then while something runs

@@ -1,9 +1,12 @@
 import { LocalSpeakerModel } from '../engines/local-speaker';
+import { makePatient } from '../engines/patient-fetch';
 import type { WorkerResponse } from './ai-worker';
 
 export type SpeakerWorkerRequest =
   | { id: number; type: 'INIT_ENV'; wasmBaseUrl: string }
   | { id: number; type: 'MAKE_VOICE_PRINT'; pcm16k: Float32Array };
+
+self.fetch = makePatient(self.fetch.bind(self));
 
 const model = new LocalSpeakerModel();
 

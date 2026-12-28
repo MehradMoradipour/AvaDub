@@ -6,7 +6,11 @@ import {
   buildTtsTranslationSystemPrompt,
   type TranslationPromptContext,
 } from '../shared/prompts';
-import { ENGLISH_LANG_LABELS } from '../shared/tiers';
+import {
+  ENGLISH_LANG_LABELS,
+  GEMINI_TEXT_MODEL_OPTIONS,
+  GEMINI_TTS_MODEL_OPTIONS,
+} from '../shared/tiers';
 import {
   isPersianLanguage,
   type LanguageCode,
@@ -14,9 +18,9 @@ import {
 } from '../shared/types';
 export { GEMINI_TTS_VOICES, wrapPcm16ToWav };
 
-const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
-const DEFAULT_GEMINI_TEXT_MODEL = 'gemini-2.5-flash-lite';
-const DEFAULT_GEMINI_TTS_MODEL = 'gemini-2.5-flash-preview-tts';
+const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+const DEFAULT_GEMINI_TEXT_MODEL = GEMINI_TEXT_MODEL_OPTIONS[0].id;
+const DEFAULT_GEMINI_TTS_MODEL = GEMINI_TTS_MODEL_OPTIONS[0].id;
 
 export interface ParsedRateLimit {
   isRateLimit: boolean;
@@ -102,55 +106,34 @@ function parseSampleRateFromMime(mimeType?: string): number {
   return match ? Number(match[1]) || 24000 : 24000;
 }
 
-async function callGeminiJson(
-  model: string,
-  apiKey: string,
-  body: Record<string, unknown>
-): Promise<{
-  candidates?: Array<{
-    content?: {
-      parts?: Array<{
-        text?: string;
-        inlineData?: { mimeType?: string; data?: string };
-      }>;
-    };
-  }>;
-  error?: { message?: string };
-}> {
+async function postToGemini<T>(path: string, apiKey: string, body: object): Promise<T> {
   const key = apiKey.trim();
   if (!key) {
-    throw new Error('Gemini API key is missing. Add your free key in the Models / API tab.');
+    throw new Error('Gemini API key is missing. Add your key under “API Keys” in the settings.');
   }
 
-  const res = await fetch(
-    `${GEMINI_API_BASE}/${model}:generateContent?key=${encodeURIComponent(key)}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    }
-  );
-
-  const json = (await res.json().catch(() => ({}))) as {
-    candidates?: Array<{
-      content?: {
-        parts?: Array<{
-          text?: string;
-          inlineData?: { mimeType?: string; data?: string };
-        }>;
-      };
-    }>;
-    error?: { message?: string };
-  };
-
+  const res = await fetch(`${GEMINI_API_BASE}/${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+    body: JSON.stringify(body),
+  });
+  const json = (await res.json().catch(() => ({}))) as T & { error?: { message?: string } };
   if (!res.ok) {
     throw new Error(json.error?.message || `Gemini API error (${res.status})`);
   }
   return json;
 }
 
+function callGeminiJson(
+  model: string,
+  apiKey: string,
+  body: Record<string, unknown>
+): Promise<{ candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> }> {
+  return postToGemini(`models/${model}:generateContent`, apiKey, body);
+}
+
 /**
- * Gemini 2.5 Flash multimodal ASR: transcribes 16 kHz mono PCM speech accurately.
+ * Speech recognition with Gemini: transcribes 16 kHz mono PCM speech accurately.
  */
 export async function geminiTranscribeAudio(
   apiKey: string,
@@ -324,10 +307,14 @@ export async function geminiTranslateBatch(
   throw new Error('Batch response format mismatch');
 }
 
-/**
- * Gemini 2.5 Flash Preview TTS: studio-quality voice synthesis with explicit
- * Tehran Iranian Persian (fa-IR) vs Kabul Afghan Dari (fa-AF) accent separation.
- */
+/** How the voice should sound. Without it, Persian can come out with a mixed accent. */
+const SPEAKING_STYLES: Record<TargetLanguageCode, string> = {
+  fa: 'authentic, natural Tehran Iranian Persian (fa-IR) accent, like a native Iranian YouTuber. Iranian pronunciation only, not Dari, Tajik or Arabic',
+  prs: 'authentic, natural Kabul Afghan Dari (fa-AF) accent, like a native Afghan narrator. Dari pronunciation only, not Tehrani',
+  en: 'natural and clear',
+};
+
+/** Reads a line aloud with Gemini. The voice models answer only through the Interactions API. */
 export async function geminiSynthesizeSpeech(
   apiKey: string,
   text: string,
@@ -338,44 +325,31 @@ export async function geminiSynthesizeSpeech(
   const trimmed = text.trim();
   if (!trimmed) return new ArrayBuffer(0);
 
-  const instruction =
-    targetLang === 'fa'
-      ? `Read the following line aloud in an authentic, natural Tehran Iranian Persian (fa-IR) accent — like a native Iranian YouTuber. Strictly use Iranian Persian pronunciation (NOT Afghan Dari, NOT Tajik, NOT Arabic accent). Do not add any extra words:\n${trimmed}`
-      : targetLang === 'prs'
-        ? `Read the following line aloud in an authentic, natural Kabul Afghan Dari (fa-AF) accent — like a native Afghan narrator. Strictly use Afghan Dari pronunciation (NOT Iranian Tehrani accent). Do not add any extra words:\n${trimmed}`
-        : `Say the following sentence naturally and clearly (do not add extra words):\n${trimmed}`;
-
-  const data = await callGeminiJson(ttsModelId || DEFAULT_GEMINI_TTS_MODEL, apiKey, {
-    contents: [
-      {
-        parts: [{ text: instruction }],
-      },
+  const style = { type: 'speech_metadata', style: SPEAKING_STYLES[targetLang] };
+  const { steps = [] } = await postToGemini<{
+    steps?: Array<{
+      type: string;
+      content?: Array<{ type: string; data?: string; mime_type?: string }>;
+    }>;
+  }>('interactions', apiKey, {
+    model: ttsModelId || DEFAULT_GEMINI_TTS_MODEL,
+    input: [
+      { type: 'user_input', content: [{ type: 'text', text: trimmed, annotations: [style] }] },
     ],
-    generationConfig: {
-      responseModalities: ['AUDIO'],
-      speechConfig: {
-        voiceConfig: {
-          prebuiltVoiceConfig: {
-            voiceName: voiceName || 'Aoede',
-          },
-        },
-      },
-    },
+    response_format: { type: 'audio' },
+    generation_config: { speech_config: [{ voice: voiceName || 'Aoede' }] },
   });
 
-  const audioPart = data.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
-  if (!audioPart?.inlineData?.data) {
-    throw new Error('Gemini TTS returned no audio data');
-  }
+  const audio = steps
+    .filter(({ type }) => type === 'model_output')
+    .flatMap(({ content }) => content ?? [])
+    .filter(({ type, data }) => type === 'audio' && data)
+    .at(-1);
+  if (!audio?.data) throw new Error('Gemini TTS returned no audio data');
 
-  const rawBytes = base64ToUint8Array(audioPart.inlineData.data);
-  const mime = audioPart.inlineData.mimeType || '';
-  if (mime.includes('wav')) {
-    return rawBytes.buffer.slice(
-      rawBytes.byteOffset,
-      rawBytes.byteOffset + rawBytes.byteLength
-    ) as ArrayBuffer;
-  }
-  const sampleRate = parseSampleRateFromMime(mime);
-  return wrapPcm16ToWav(rawBytes, sampleRate);
+  const bytes = base64ToUint8Array(audio.data);
+  const isWav = String.fromCharCode(...bytes.subarray(0, 4)) === 'RIFF';
+  return isWav
+    ? (bytes.buffer as ArrayBuffer)
+    : wrapPcm16ToWav(bytes, parseSampleRateFromMime(audio.mime_type));
 }

@@ -157,7 +157,7 @@ describe('Background worker after the browser stopped it', () => {
   });
 
   it('keeps the last Auto result while a new test runs or after it was cancelled', async () => {
-    stores.local.avadub_auto_result_v1 = { presetId: 'light' };
+    stores.local.avadub_auto_result_v2 = { presetId: 'light' };
     const { dispatch } = await wakeWorker(stores);
     for (const phase of ['testing', 'idle'] as const) {
       await dispatch({ type: 'OFFSCREEN_STATE_EVENT', state: { auto: { phase, result: null } } });
@@ -174,7 +174,6 @@ describe('Background worker after the browser stopped it', () => {
 
   it('moves settings from the first Persian voices to the new ones', async () => {
     const old = {
-      autoMode: false,
       targetLang: 'fa',
       ttsModelId: 'fa_IR-mana-medium',
       femaleVoiceId: 'fa_IR-mana-medium',
@@ -197,5 +196,50 @@ describe('Background worker after the browser stopped it', () => {
       femaleVoiceId: 'fa-haaniye_low',
       maleVoiceId: 'fa_IR-ganji-medium',
     });
+    // This listening model never ran, because one of its files is missing
+    const gone = { ...old, asrModelId: 'onnx-community/moonshine-tiny-ja-ONNX' };
+    expect(await read(gone)).toMatchObject({ asrModelId: 'onnx-community/whisper-base' });
+    // Since the app has Auto, the first Mana voice is in the list again for those who want it
+    expect(await read({ ...old, autoMode: false })).toMatchObject({
+      ttsModelId: 'fa_IR-mana-medium',
+      femaleVoiceId: 'fa_IR-mana-medium',
+    });
+  });
+
+  it('gives every change to the running dub and to the page with the video', async () => {
+    const { dispatch, sent, toTab } = await wakeWorker(stores);
+    await dispatch({ type: 'AVADUB_GET_STATE' });
+    await dispatch({ type: 'AVADUB_UPDATE_SETTINGS', settings: { dubVolume: 0.3 } });
+    expect(sent).toContainEqual({
+      type: 'OFFSCREEN_UPDATE_SETTINGS',
+      settings: expect.objectContaining({ dubVolume: 0.3 }),
+    });
+    expect(toTab.map(({ type }) => type)).toEqual(['CONTENT_UPDATE_SETTINGS']);
+
+    // Another language or source needs other captions
+    for (const settings of [
+      { sourceLang: 'de' },
+      { translationSourceMode: 'live-audio' },
+      { translationSourceMode: 'srt-lookahead' },
+    ] as const) {
+      toTab.length = 0;
+      await dispatch({ type: 'AVADUB_UPDATE_SETTINGS', settings });
+      const isAsked = toTab.some(({ type }) => type === 'CONTENT_REQUEST_TRANSCRIPT');
+      expect(isAsked, JSON.stringify(settings)).toBe(
+        !('translationSourceMode' in settings && settings.translationSourceMode === 'live-audio')
+      );
+    }
+  });
+
+  it('keeps the lines for the export when no subtitles are shown', async () => {
+    stores.local.avadub_settings_v1 = { outputMode: 'dub-only', enableSubtitles: false };
+    const { dispatch, toTab } = await wakeWorker(stores);
+    await dispatch(subtitle('a'));
+    await flush();
+    expect(toTab).toEqual([]);
+    const { subtitles } = (await dispatch({ type: 'AVADUB_EXPORT_SUBTITLES' })) as {
+      subtitles: object[];
+    };
+    expect(subtitles).toHaveLength(1);
   });
 });

@@ -60,6 +60,21 @@
     </nav>
 
     <main>
+      <section id="update-banner" class="banner" role="status" hidden>
+        <span id="update-text" class="text"></span>
+        <a id="update-notes" class="button" target="_blank" rel="noopener" data-t="settings.whatsNew"></a>
+        <button id="update-now" class="button primary" type="button" data-t="banners.updateNow"></button>
+        <button id="update-extensions" class="button primary" type="button" data-t="settings.openExtensions"></button>
+        <button id="update-close" class="close" type="button" data-t-label="banners.close">×</button>
+      </section>
+      <section id="setup-banner" class="banner" hidden>
+        <span class="text">
+          <strong data-t="banners.setup"></strong>
+          <small id="setup-text"></small>
+        </span>
+        <button id="setup-start" class="button primary" type="button" data-t="banners.setupStart"></button>
+        <button id="setup-close" class="close" type="button" data-t-label="banners.close">×</button>
+      </section>
       <h1 id="pane-title"></h1>
 
       <div id="problem" class="alert" role="alert" hidden>
@@ -179,17 +194,17 @@
         <div class="group">
           <label class="row slider">
             <span class="text" data-t="quick.dubVolume"></span>
-            <output class="value"></output>
+            <span class="value"></span>
             <input type="range" min="0" max="150" step="5" data-setting="dubVolume" />
           </label>
           <label class="row slider">
             <span class="text" data-t="quick.originalVolume"></span>
-            <output class="value"></output>
+            <span class="value"></span>
             <input type="range" min="0" max="100" step="5" data-setting="originalVolume" />
           </label>
           <label class="row slider">
             <span class="text" data-t="settings.speed"></span>
-            <output class="value"></output>
+            <span class="value"></span>
             <input type="range" min="75" max="150" step="5" data-setting="dubRate" />
           </label>
         </div>
@@ -232,14 +247,27 @@
             </span>
             <button id="auto-start" class="button" type="button"></button>
             <button id="auto-cancel" class="button" type="button" data-t="settings.cancel"></button>
-            <progress id="auto-progress" max="100" value="0"></progress>
+            <progress id="auto-progress" max="100"></progress>
           </div>
-          <div id="auto-upgrade" class="row"></div>
+          <div id="auto-result"></div>
         </div>
         <p class="hint" data-t="settings.onThisComputerHint"></p>
 
+        <h2 data-t="settings.levels"></h2>
+        <div id="level-presets" class="group" role="radiogroup" data-t-label="settings.levels"></div>
+        <p class="hint" data-t="settings.levelsHint"></p>
+
         <h2 data-t="settings.withKey"></h2>
         <div id="online-presets" class="group" role="radiogroup" data-t-label="settings.withKey"></div>
+        <div class="group single">
+          <div class="row">
+            <span class="text">
+              <span data-t="settings.allLocal"></span>
+              <small data-t="settings.allLocalHint"></small>
+            </span>
+            <button id="all-local" class="button" type="button"></button>
+          </div>
+        </div>
         <p class="hint" data-t="settings.withKeyHint"></p>
 
         <div id="download-section">
@@ -310,7 +338,10 @@
         <h2>Google Gemini</h2>
         <div class="group">
           <label class="row">
-            <span class="text" data-t="settings.key"></span>
+            <span class="text">
+              <span data-t="settings.key"></span>
+              <small data-key-status="gemini"></small>
+            </span>
             <input type="password" data-setting="geminiApiKey" />
           </label>
         </div>
@@ -319,7 +350,10 @@
         <h2>Azure Speech</h2>
         <div class="group">
           <label class="row">
-            <span class="text" data-t="settings.key"></span>
+            <span class="text">
+              <span data-t="settings.key"></span>
+              <small data-key-status="azure"></small>
+            </span>
             <input type="password" data-setting="azureSpeechKey" />
           </label>
           <label class="row">
@@ -332,7 +366,10 @@
         <h2>OpenAI</h2>
         <div class="group">
           <label class="row">
-            <span class="text" data-t="settings.key"></span>
+            <span class="text">
+              <span data-t="settings.key"></span>
+              <small data-key-status="openai"></small>
+            </span>
             <input type="password" data-setting="openaiApiKey" />
           </label>
         </div>
@@ -341,7 +378,10 @@
         <h2>ElevenLabs</h2>
         <div class="group">
           <label class="row">
-            <span class="text" data-t="settings.key"></span>
+            <span class="text">
+              <span data-t="settings.key"></span>
+              <small data-key-status="elevenlabs"></small>
+            </span>
             <input type="password" data-setting="elevenlabsApiKey" />
           </label>
         </div>
@@ -363,8 +403,9 @@
 
       <section id="pane-words">
         <h2 data-t="settings.wordsTitle"></h2>
+        <!-- Not named like its pane, or the address #words would put the cursor into it -->
         <textarea
-          id="words"
+          id="word-list"
           class="group"
           rows="12"
           spellcheck="false"
@@ -380,50 +421,30 @@
         <h2 data-t="settings.now"></h2>
         <div class="group">
           <div class="row">
-            <span id="sound-level" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+            <span id="sound-level" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
             <span id="activity-text" class="text" role="status"></span>
             <button id="play-example" class="button" type="button"></button>
             <button id="stop" class="button destructive" type="button" data-t="quick.stop"></button>
           </div>
-          <div id="last-line" class="row line"></div>
-        </div>
-
-        <h2 data-t="settings.timing"></h2>
-        <div class="group">
-          <div class="row">
-            <span class="text" data-t="settings.stages.asr"></span>
-            <span id="time-asr" class="value"></span>
-          </div>
-          <div class="row">
-            <span class="text" data-t="settings.stages.mt"></span>
-            <span id="time-mt" class="value"></span>
-          </div>
-          <div class="row">
-            <span class="text" data-t="settings.stages.tts"></span>
-            <span id="time-tts" class="value"></span>
-          </div>
+          <ol id="steps"></ol>
+          <div id="last-line"></div>
         </div>
 
         <h2 data-t="settings.computer"></h2>
-        <div class="group">
+        <div id="facts" class="group"></div>
+        <p id="memory-low" class="hint" data-t="live.memoryLow" hidden></p>
+        <div id="speaker-row" class="group single">
           <div class="row">
-            <span class="text" data-t="settings.graphics"></span>
-            <span id="graphics" class="value"></span>
-          </div>
-          <div class="row">
-            <span class="text" data-t="settings.memory"></span>
-            <span id="memory" class="value"></span>
-          </div>
-          <div id="speaker-row" class="row">
             <span class="text" data-t="settings.speaker"></span>
             <span id="speaker" class="value"></span>
           </div>
         </div>
 
-        <h2 data-t="settings.recent"></h2>
+        <h2 data-t="live.recent"></h2>
         <div id="recent" class="group"></div>
         <div class="actions">
-          <button id="export" class="button" type="button" data-t="settings.export"></button>
+          <button id="export-srt" class="button" type="button" data-t="live.exportSrt"></button>
+          <button id="export-vtt" class="button" type="button" data-t="live.exportVtt"></button>
         </div>
 
         <h2 data-t="settings.developer"></h2>
@@ -456,7 +477,6 @@
           <img src="/icons/logo.svg" alt="" width="88" height="88" />
           <strong data-t="appName"></strong>
           <span id="version" class="value"></span>
-          <p id="updated" role="status"></p>
           <div class="actions">
             <button id="check-updates" class="button" type="button"></button>
             <a id="whats-new" class="button" target="_blank" rel="noopener" data-t="settings.whatsNew"></a>
@@ -467,9 +487,9 @@
             (Mehdi Allahyari / OncillaAI)
           </small>
         </div>
-        <div id="update-steps" class="group" hidden>
+        <div class="group">
           <div class="row">
-            <span class="text" data-t="settings.updateSteps"></span>
+            <small class="text" data-t="settings.updateSteps"></small>
             <button id="open-extensions" class="button" type="button" data-t="settings.openExtensions"></button>
           </div>
         </div>
@@ -496,6 +516,8 @@
       </section>
     </main>
 
+    <p id="note" role="status"></p>
+
     <!-- One for each step: speech recognition, translation and voice -->
     <template id="stage-template">
       <label class="row">
@@ -506,6 +528,10 @@
         <span class="text model-label"></span>
         <select class="model"></select>
       </label>
+      <label class="row gemini-voice" hidden>
+        <span class="text" data-t="settings.voiceModel"></span>
+        <select data-setting="geminiTtsModelId"></select>
+      </label>
       <label class="row custom-voice" hidden>
         <span class="text">
           <span data-t="settings.customVoice"></span>
@@ -513,10 +539,12 @@
         </span>
         <input type="text" data-setting="elevenlabsCustomVoiceId" />
       </label>
-      <div class="row">
+      <div class="row slider">
         <span class="text" data-t="settings.status"></span>
         <span class="value status"></span>
         <a class="button add-key" href="#keys" data-t="settings.addKey" hidden></a>
+        <button class="button destructive delete" type="button" data-t="settings.delete" hidden></button>
+        <progress max="100" value="0" hidden></progress>
       </div>
     </template>
 

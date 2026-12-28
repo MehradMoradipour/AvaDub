@@ -7,6 +7,7 @@ import {
 } from '../shared/transcript';
 import type {
   AvaDubSettings,
+  OutputMode,
   RuntimeMessage,
   SessionStatus,
   SubtitlePayload,
@@ -76,6 +77,8 @@ class SubtitleOverlay {
     subtitleFontSize: 20,
   };
   private localSubtitles: SubtitlePayload[] = [];
+  /** What the mute button brings back. */
+  private modeBeforeMute: OutputMode = 'dub-and-subtitles';
 
   private sendSettingPatch(patch: Partial<AvaDubSettings>): void {
     this.currentSettings = { ...this.currentSettings, ...patch };
@@ -308,10 +311,14 @@ class SubtitleOverlay {
     muteBtn.type = 'button';
     muteBtn.textContent = '🔊';
     muteBtn.addEventListener('click', () => {
-      const nextDub = this.currentSettings.enableDubbing === false;
+      const { enableDubbing, outputMode } = this.currentSettings;
+      const isMuted = enableDubbing === false;
+      if (!isMuted && outputMode) this.modeBeforeMute = outputMode;
+      const nextMode = isMuted ? this.modeBeforeMute : 'subtitles';
       this.sendSettingPatch({
-        enableDubbing: nextDub,
-        outputMode: nextDub ? 'dub-and-subtitles' : 'subtitles',
+        enableDubbing: isMuted,
+        enableSubtitles: nextMode !== 'dub-only',
+        outputMode: nextMode,
       });
     });
 
@@ -540,14 +547,12 @@ class SubtitleOverlay {
     this.translatedEl.style.fontSize = `${settings.subtitleFontSize ?? 20}px`;
     this.translatedEl.textContent = subtitle.translatedText;
 
-    if (settings.showSourceSubtitle && subtitle.sourceText) {
-      this.sourceEl.style.display = 'block';
-      this.sourceEl.dir = sourceDir;
-      this.sourceEl.style.textAlign = sourceDir === 'rtl' ? 'right' : 'left';
-      this.sourceEl.textContent = subtitle.sourceText;
-    } else {
-      this.sourceEl.style.display = 'none';
-    }
+    // Also filled while hidden, because it can be switched on during the line
+    this.sourceEl.dir = sourceDir;
+    this.sourceEl.style.textAlign = sourceDir === 'rtl' ? 'right' : 'left';
+    this.sourceEl.textContent = subtitle.sourceText;
+    this.sourceEl.style.display =
+      settings.showSourceSubtitle && subtitle.sourceText ? 'block' : 'none';
 
     this.box.classList.add('visible');
 

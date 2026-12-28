@@ -34,7 +34,7 @@ export async function openaiTranscribeAudio(
 ): Promise<string> {
   const key = apiKey.trim();
   if (!key) {
-    throw new Error('OpenAI API key is missing. Add your key in the Models tab.');
+    throw new Error('OpenAI API key is missing. Add your key under “API Keys” in the settings.');
   }
 
   const wavBuf = pcmToWavBuffer(pcm16k, 16000);
@@ -74,7 +74,7 @@ export async function openaiTranslateText(
 ): Promise<string> {
   const key = apiKey.trim();
   if (!key) {
-    throw new Error('OpenAI API key is missing. Add your key in the Models tab.');
+    throw new Error('OpenAI API key is missing. Add your key under “API Keys” in the settings.');
   }
   const trimmed = text.trim();
   if (!trimmed) return '';
@@ -134,7 +134,7 @@ export async function openaiSynthesizeSpeech(
 ): Promise<ArrayBuffer> {
   const key = apiKey.trim();
   if (!key) {
-    throw new Error('OpenAI API key is missing. Add your key in the Models tab.');
+    throw new Error('OpenAI API key is missing. Add your key under “API Keys” in the settings.');
   }
   const trimmed = text.trim();
   if (!trimmed) return new ArrayBuffer(0);
@@ -205,7 +205,7 @@ export async function azureSynthesizeSpeech(
 ): Promise<ArrayBuffer> {
   const key = apiKey.trim();
   if (!key) {
-    throw new Error('Azure Speech key is missing. Add your free F0 key in the Models tab.');
+    throw new Error('Azure Speech key is missing. Add your key under “API Keys” in the settings.');
   }
   const cleanRegion = (region || 'eastus').trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
   if (!cleanRegion) {
@@ -249,7 +249,7 @@ export async function elevenlabsSynthesizeSpeech(
 ): Promise<ArrayBuffer> {
   const key = apiKey.trim();
   if (!key) {
-    throw new Error('ElevenLabs API key is missing. Add your key in the Models tab.');
+    throw new Error('ElevenLabs API key is missing. Add your key under “API Keys” in the settings.');
   }
   const trimmed = text.trim();
   if (!trimmed) return new ArrayBuffer(0);

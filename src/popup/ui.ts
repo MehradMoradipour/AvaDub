@@ -89,6 +89,11 @@ export function formatSize(bytes: number, language: UiLanguage): string {
   return text.replace(' ', '\u00a0');
 }
 
+/** Memory is counted in steps of 1024, so a computer sold with 16 GB shows 16 GB. */
+export function formatMemory(megabytes: number, language: UiLanguage): string {
+  return formatSize((megabytes / 1024) * 1e9, language);
+}
+
 /** Shows the stored settings in every control that names its setting in `data-setting`. */
 export function showSettings(settings: AvaDubSettings): void {
   applyTypographySettings(settings);
@@ -116,8 +121,8 @@ function showSliderValue(slider: HTMLInputElement, language: UiLanguage): void {
   slider.style.setProperty('--filled', `${((value - min) / (max - min)) * 100}%`);
   const text = formatPercent(value / 100, language);
   slider.setAttribute('aria-valuetext', text);
-  const output = slider.closest('.row')?.querySelector('output');
-  if (output) output.textContent = text;
+  const label = slider.closest('.row')?.querySelector('.value');
+  if (label) label.textContent = text;
 }
 
 function readControl(control: Control): string | number | boolean {

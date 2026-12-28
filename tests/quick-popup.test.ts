@@ -36,6 +36,7 @@ function createState(patch: Partial<ExtensionStateSnapshot>): ExtensionStateSnap
     recentSubtitles: [],
     auto: { phase: 'idle', result: null },
     comparison: NO_COMPARISON,
+    isMemoryLow: false,
     logs: [],
     telemetry: {
       step: 'hearing',
@@ -140,13 +141,17 @@ describe('People in the video', () => {
       runtime: {
         getManifest: () => ({ version: '0.3.0' }),
         onMessage: { addListener: vi.fn() },
+        openOptionsPage: vi.fn(),
         sendMessage: async (message: RuntimeMessage) => {
           sent.push(message);
           return answer;
         },
       },
       tabs: { query: async () => [{ id: 1, url: 'https://www.youtube.com/watch?v=abc' }] },
-      storage: { local: { get: async () => ({}), set: async () => {} } },
+      storage: {
+        local: { get: async () => ({}), set: async () => {} },
+        onChanged: { addListener: vi.fn() },
+      },
     });
     const html = fs.readFileSync('src/popup/quick.html', 'utf8');
     document.body.innerHTML = html.slice(html.indexOf('<body>') + 6, html.indexOf('<script'));

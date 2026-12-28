@@ -1,10 +1,19 @@
-/** The card below the setup list: tests this computer and says what Auto chose and why. */
+/** The card below the setup list: tests this computer and says what Auto found and changed. */
 import { findPreset } from '../shared/presets';
 import { getDownloadPercent } from '../shared/status-text';
-import type { AutoPhase, AutoResult } from '../shared/types';
-import { createButton, createText, hasChanged, run, text } from './page';
+import type { AutoPhase, AutoResult, PipelineStage, Setup } from '../shared/types';
+import { describeStage } from './live';
+import { createButton, createText, element, hasChanged, run, showNote, text } from './page';
 import { isAutoRunning, store } from './store';
-import { byId, formatPercent, formatSize } from './ui';
+import { byId, formatMemory, formatPercent, formatSize } from './ui';
+
+const STAGES: PipelineStage[] = ['asr', 'mt', 'tts'];
+
+function formatNumber(value: number): string {
+  return value.toLocaleString(store.settings.uiLanguage, {
+    maximumFractionDigits: value < 10 ? 1 : 0,
+  });
+}
 
 function describePhase(phase: AutoPhase, percent: number | null): string {
   const t = text();
@@ -21,16 +30,104 @@ function describePhase(phase: AutoPhase, percent: number | null): string {
   return phase === 'error' ? t.autoFailed : t.autoUntested;
 }
 
-function describeResult({ reason, workPerSpeechSecond }: AutoResult): string {
+function describeComputer({ cores, memory, graphicsSpeed }: AutoResult['computer']): string {
+  const t = text();
   const { uiLanguage } = store.settings;
-  if (!workPerSpeechSecond || workPerSpeechSecond >= 1) return reason[uiLanguage];
-  const factor = 1 / workPerSpeechSecond;
-  const speed = factor.toLocaleString(uiLanguage, { maximumFractionDigits: factor < 10 ? 1 : 0 });
-  return `${reason[uiLanguage]} ${text().autoSpeed.replace('{factor}', speed)}`;
+  const parts = [t.autoCores.replace('{count}', formatNumber(cores))];
+  if (memory) {
+    parts.push(
+      t.autoMemory
+        .replace('{total}', formatMemory(memory.totalMB, uiLanguage))
+        .replace('{free}', formatMemory(memory.freeMB, uiLanguage))
+    );
+  }
+  parts.push(
+    graphicsSpeed === null
+      ? t.autoNoGraphics
+      : t.autoGraphics.replace('{speed}', formatNumber(graphicsSpeed))
+  );
+  return parts.join(' · ');
 }
 
-function startTest(allowLargeDownload: boolean): void {
-  void run({ type: 'AVADUB_RUN_AUTO', allowLargeDownload });
+function describeSpeed(work: number | null): string {
+  const t = text();
+  if (!work) return '–';
+  return work < 1
+    ? t.autoSpeed.replace('{factor}', formatNumber(1 / work))
+    : t.autoSlow.replace('{work}', formatNumber(work));
+}
+
+function describeSetup(setup: Setup): string {
+  const stages = STAGES.filter((stage) => stage !== 'tts' || setup.outputMode !== 'subtitles');
+  return stages.map((stage) => `${text().stages[stage]}: ${describeStage(setup, stage)}`).join('\n');
+}
+
+function describeChanges({ before, after }: AutoResult): string {
+  const t = text();
+  const changes = STAGES.filter(
+    // Without a voice, the chosen one does not matter
+    (stage) => stage !== 'tts' || after.outputMode !== 'subtitles'
+  )
+    .map((stage) => ({
+      step: t.stages[stage],
+      before: describeStage(before, stage),
+      after: describeStage(after, stage),
+    }))
+    .filter((change) => change.before !== change.after);
+  const modes = [before.outputMode, after.outputMode].map((mode) => mode === 'subtitles');
+  if (modes[0] !== modes[1]) {
+    const name = (isOff: boolean) => (isOff ? t.voiceOff : t.voiceOn);
+    changes.push({ step: t.voice, before: name(modes[0]), after: name(modes[1]) });
+  }
+  if (changes.length === 0) return t.autoSame;
+  return changes
+    .map((change) =>
+      t.autoFromTo
+        .replace('{step}', change.step)
+        .replace('{before}', change.before)
+        .replace('{after}', change.after)
+    )
+    .join('\n');
+}
+
+/** Starts the test. `before` is the setup to compare with, when the page has just changed it. */
+export function startTest(allowLargeDownload = false, before?: Setup): void {
+  if (store.state?.isRunning) {
+    showNote(text().autoStopFirst);
+    return;
+  }
+  void run({ type: 'AVADUB_RUN_AUTO', allowLargeDownload, before });
+}
+
+function renderResult(result: AutoResult | null): void {
+  const list = byId('auto-result');
+  list.hidden = !result;
+  if (!result || !hasChanged(list, result)) return;
+  const t = text();
+  const { uiLanguage } = store.settings;
+  const rows: Array<[string, string]> = [
+    [t.autoComputer, describeComputer(result.computer)],
+    [t.autoUses, `${result.reason[uiLanguage]}\n${describeSetup(result.after)}`],
+    [t.autoSpeedTitle, describeSpeed(result.workPerSpeechSecond)],
+    [t.autoChange, describeChanges(result)],
+  ];
+  list.replaceChildren(
+    ...rows.map(([name, detail]) => {
+      const row = element('div', 'row');
+      row.append(createText(name, detail));
+      return row;
+    })
+  );
+
+  const next = element('div', 'row next');
+  next.append(createText(t.autoNext, result.nextStep[uiLanguage]));
+  if (result.upgrade) {
+    const size = formatSize(result.upgrade.downloadMB * 1e6, uiLanguage);
+    next.append(
+      createButton(t.downloadSize.replace('{size}', size), 'primary', () => startTest(true))
+    );
+  }
+  list.append(next);
 }
 
 export function renderAutoCard(): void {
@@ -39,44 +136,44 @@ export function renderAutoCard(): void {
   const { phase, result } = state?.auto ?? { phase: 'idle', result: null };
   const isRunning = isAutoRunning();
   const percent = state && isRunning ? getDownloadPercent(state.models) : null;
+  const isAnswered = Boolean(result) && !isRunning && phase !== 'error';
 
   byId('auto-card').hidden = !settings.autoMode && !isRunning;
-  byId('auto-title').textContent = result
-    ? t.autoChose.replace('{name}', findPreset(result.presetId).name[settings.uiLanguage])
-    : describePhase(phase, percent);
-  byId('auto-detail').textContent = result
-    ? describeResult(result)
-    : state?.isRunning
-      ? t.autoStopFirst
-      : isRunning
-        ? ''
+  byId('auto-title').textContent =
+    isAnswered && result
+      ? t.autoChose.replace('{name}', findPreset(result.presetId).name[settings.uiLanguage])
+      : describePhase(phase, percent);
+  byId('auto-detail').textContent = state?.isRunning
+    ? t.autoStopFirst
+    : isRunning
+      ? t.autoWait
+      : isAnswered && result
+        ? t.autoTested.replace(
+            '{time}',
+            new Date(result.testedAt).toLocaleString(settings.uiLanguage, {
+              dateStyle: 'medium',
+              timeStyle: 'short',
+            })
+          )
         : t.autoHint;
 
   const start = byId<HTMLButtonElement>('auto-start');
   start.hidden = isRunning;
   start.disabled = Boolean(state?.isRunning || state?.isDownloading);
-  start.textContent = result ? t.autoAgain : phase === 'error' ? t.tryAgain : t.autoStart;
-  start.classList.toggle('primary', !result);
+  start.textContent = isAnswered ? t.autoAgain : phase === 'error' ? t.tryAgain : t.autoStart;
+  start.classList.toggle('primary', !isAnswered);
   byId('auto-cancel').hidden = !isRunning;
-  const progress = byId<HTMLProgressElement>('auto-progress');
-  progress.hidden = percent === null;
-  progress.value = percent ?? 0;
 
-  const upgrade = result?.upgrade ?? null;
-  const offer = byId('auto-upgrade');
-  offer.hidden = !upgrade;
-  if (!upgrade || !hasChanged(offer, upgrade)) return;
-  const size = formatSize(upgrade.downloadMB * 1e6, settings.uiLanguage);
-  offer.replaceChildren(
-    createText(
-      findPreset(upgrade.presetId).name[settings.uiLanguage],
-      upgrade.reason[settings.uiLanguage]
-    ),
-    createButton(t.downloadSize.replace('{size}', size), 'primary', () => startTest(true))
-  );
+  // Without a percentage, the bar moves to show that the test is still going on
+  const progress = byId<HTMLProgressElement>('auto-progress');
+  progress.hidden = !isRunning;
+  if (percent === null) progress.removeAttribute('value');
+  else progress.value = percent;
+
+  renderResult(isAnswered ? result : null);
 }
 
 export function bindAutoCard(): void {
-  byId('auto-start').addEventListener('click', () => startTest(false));
+  byId('auto-start').addEventListener('click', () => startTest());
   byId('auto-cancel').addEventListener('click', () => void run({ type: 'AVADUB_CANCEL_DOWNLOAD' }));
 }

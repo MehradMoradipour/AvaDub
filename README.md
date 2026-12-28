@@ -35,9 +35,9 @@
   - **Mozilla English → Persian** (`15 MB`, part of the extension): runs on any processor, no download, about 20 ms per sentence in our test. Other spoken languages go through English with one small extra model (`15–38 MB`).
   - **Gemma 4 E2B** (`2.8 GB`, WebLLM): more natural spoken Persian. Needs a good graphics card.
   - **NLLB-200 Distilled 600M** (`895 MB`): accurate on the processor, but slow (a few seconds per sentence).
-  - Experimental: Gemma 2 (`2B`, `9B`).
-- **Speech recognition (ASR):** `Whisper` (`Base`, `Small`, `Large v3 Turbo`) and `Moonshine Base` for English. It is loaded only for videos without captions.
-- **Voice (TTS):** 3 Persian voices in one small model (tiny-ava v2), 9 more Persian and 2 English voices (Piper ONNX), plus the voice of the system.
+  - Experimental (**Show Experimental Models** in the settings): Gemma 2 and 3, Qwen 2.5, 3 and 3.5, for graphics cards of every size.
+- **Speech recognition (ASR):** `Whisper` (`Base`, `Small`, `Large v3 Turbo`) and `Moonshine Base` for English. Experimental: `Whisper Tiny` and `Medium`, `Distil-Whisper`, `Moonshine` for Arabic, Japanese, Korean and Chinese. It is loaded only for videos without captions.
+- **Voice (TTS):** 3 Persian voices in one small model (tiny-ava v2), 10 more Persian and 6 English voices (Piper ONNX), plus the voice of the system.
 - **Add your own model:** paste a Hugging Face link in the settings. No other app is needed. AvaDub checks the files first and says why a model cannot run in a browser. It takes Piper voices, Whisper and Moonshine as ONNX, NLLB-style translators as ONNX, and language models in MLC format.
 - **Clear downloads:** choosing a model never starts a hidden download. The settings show the size of each model on disk, with buttons to delete, cancel and retry.
 - **Translation log for testing models (developer mode):** writes one JSON file per video with the original line, the translation, the model and the time, into `Downloads/AvaDub`. The same lines can be run through other models to compare them. Nothing leaves the computer.
@@ -45,7 +45,7 @@
 ### Mix-and-Match Per-Stage BYOK Cloud APIs & Smart Presets
 Independently combine **Local** and **Cloud API** engines for Speech (ASR), Translator (MT), and Voice (TTS):
 - **Microsoft Azure AI Speech Neural TTS:** Native Iranian voices **`fa-IR-DilaraNeural`** (Female) & **`fa-IR-FaridNeural`** (Male) with **500,000 free characters/month** on Azure Free F0 tier.
-- **Google Gemini:** Selectable `2.5 Flash-Lite` (highest free quota), `2.5 Flash`, `2.5 Pro`, and `Gemini TTS`, with a **Live API Usage & Quota Meter** and **429 Circuit Breaker** (automatically falls back to the local Persian voice if Google's 10/day free TTS cap is hit).
+- **Google Gemini:** Selectable `3.5 Flash-Lite`, `3.8 Flash` and two `3.8 TTS` voice models (`2.5 Flash-Lite`, `Flash` and `Pro` for accounts that used them before), with a **Live API Usage & Quota Meter** and **429 Circuit Breaker** (automatically falls back to the local Persian voice if Google's limit for the voice is reached).
 - **OpenAI:** `Whisper-1`, `GPT-4o Mini`, and `TTS-1`.
 - **ElevenLabs:** `Multilingual v2` built-in voices + **Custom Iranian Voice ID** input.
 
@@ -55,6 +55,10 @@ Independently combine **Local** and **Cloud API** engines for Speech (ASR), Tran
 | **Light** | Mozilla translator + Parisa voice, all on the processor | Any laptop |
 | **Better Translation** | Gemma 4 E2B + Parisa voice | Computers with a good graphics card |
 | **Subtitles Only** | Mozilla translator, no voice | Very old laptops |
+| **Level: Ultra Light** | Whisper Tiny + Mozilla translator + Parisa voice | Old laptops with little memory |
+| **Level: Balanced** | Whisper Base + NLLB-200 + Parisa voice | 8 GB of memory, no graphics card |
+| **Level: High Quality** | Whisper Small + Gemma 2 2B + Parisa voice | Graphics card and 8 GB of memory |
+| **Level: Maximum Quality** | Whisper Large v3 Turbo + Gemma 4 E2B + Parisa voice | Fast graphics card and 16 GB of memory |
 | **Advanced: with an API key** | Gemini for the translation, Gemini for everything, or the ElevenLabs voice | People who already have a key |
 
 ### Performance, UX & Cross-OS Polish

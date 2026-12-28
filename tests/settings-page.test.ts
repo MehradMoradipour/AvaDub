@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { completePatch } from '../src/popup/store';
 import { formatSize, getText } from '../src/popup/ui';
 import { getTranslations, type Translations } from '../src/shared/i18n';
-import { PRESETS } from '../src/shared/presets';
+import { ALL_LOCAL, findPreset, isAllLocal, PRESETS, recommendLevel } from '../src/shared/presets';
 import { NLLB_MODEL_ID } from '../src/shared/tiers';
 import { DEFAULT_SETTINGS, type AvaDubSettings } from '../src/shared/types';
 
@@ -53,6 +53,30 @@ describe('Popup and settings page', () => {
       const active = PRESETS.filter((other) => other.isActive(settings, null));
       expect(active.map(({ id }) => id)).toEqual([preset.id]);
     }
+  });
+
+  it('has four levels and recommends the one that fits the computer', () => {
+    expect(PRESETS.filter(({ group }) => group === 'level')).toHaveLength(4);
+    const recommend = (hardwareConcurrency: number, totalMB: number, hasWebGPU = true) =>
+      recommendLevel(
+        { hasWebGPU, hasShaderF16: hasWebGPU, deviceMemoryGB: 8, hardwareConcurrency },
+        { totalMB, freeMB: 1000 }
+      );
+    expect(recommend(2, 4000, false)).toBe('ultra-light');
+    expect(recommend(8, 8192, false)).toBe('balanced');
+    expect(recommend(8, 8192)).toBe('high-quality');
+    expect(recommend(10, 16384)).toBe('max-quality');
+    expect(recommendLevel(null, null)).toBe('ultra-light');
+  });
+
+  it('brings every step back to this computer and keeps the chosen models', () => {
+    const chosen = { ...DEFAULT_SETTINGS, asrModelId: 'onnx-community/whisper-small' };
+    const online = { ...chosen, ...findPreset('gemini-full').apply(chosen, null) };
+    expect(isAllLocal(online)).toBe(false);
+    const { asrModelId, mtModelId, ttsModelId } = online;
+    const local = { ...online, ...ALL_LOCAL };
+    expect(isAllLocal(local)).toBe(true);
+    expect(local).toMatchObject({ asrModelId, mtModelId, ttsModelId });
   });
 
   it('changes the settings that belong together', () => {

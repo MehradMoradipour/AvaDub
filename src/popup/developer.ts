@@ -2,7 +2,7 @@
 import { isModelInstalled, lacksGraphicsCard } from '../shared/model-needs';
 import type { SelectableModelOption } from '../shared/tiers';
 import { TRANSLATION_LOG_STORAGE_KEY } from '../shared/translation-log';
-import { createText, element, getLabel, hasChanged, run, text } from './page';
+import { createText, element, getLabel, hasChanged, run, showNote, text } from './page';
 import { redraw, save, store } from './store';
 import { byId, formatSize } from './ui';
 
@@ -86,6 +86,7 @@ async function switchDeveloperMode(isOn: boolean): Promise<void> {
   if (!isOn || (await chrome.permissions.request({ permissions: ['downloads'] }))) {
     save({ developerMode: isOn });
   } else {
+    showNote(text().developerRefused);
     redraw();
   }
 }

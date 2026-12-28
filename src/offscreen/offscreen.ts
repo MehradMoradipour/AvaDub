@@ -31,6 +31,7 @@ import { formatBytes } from '../shared/format';
 import {
   applyGlossaryPronunciation,
   mergeGlossaryTerms,
+  translateWithGlossary,
 } from '../shared/glossary';
 import { RingLogger } from '../shared/logger';
 import { isModelInstalled } from '../shared/model-needs';
@@ -39,7 +40,7 @@ import { stripPersianDiacritics } from '../shared/persian-g2p';
 import { describeBrowser, SessionRecorder } from '../shared/session-log';
 import { getVoicePool, pickSubstitute } from '../shared/speaker-voices';
 import { STATUS_DETAIL } from '../shared/status-text';
-import { FIREFOX_MODEL_ID, isAvaVoice, setCustomModels } from '../shared/tiers';
+import { FIREFOX_MODEL_ID, getFilesId, isAvaVoice, setCustomModels } from '../shared/tiers';
 import type { TimedSentenceCue, VideoContextPack } from '../shared/transcript';
 import {
   addTranslation,
@@ -64,6 +65,7 @@ import type {
   PipelineStage,
   RuntimeMessage,
   SessionStatus,
+  Setup,
   StorageInventory,
   SubtitlePayload,
   TargetLanguageCode,
@@ -123,7 +125,7 @@ function guessScriptLang(text: string): Exclude<LanguageCode, 'auto'> {
   return 'en';
 }
 import type { WorkerRequest, WorkerResponse } from './ai-worker';
-import { chooseSetup, hasRoomForModel } from './auto-setup';
+import { type AutoSteps, chooseSetup, hasRoomForModel } from './auto-setup';
 import { measureGraphicsSpeed } from './graphics-speed';
 import {
   type DubClip,
@@ -150,6 +152,41 @@ const MAX_PHONEME_ENTRIES = 60;
 /** A waiting video starts when the lines of its next seconds have all likely voices. */
 const FIRST_CLIPS_MS = 6000;
 
+const GEMINI_SETTINGS: Array<keyof AvaDubSettings> = [
+  'geminiApiKey',
+  'geminiModelId',
+  'geminiTtsModelId',
+];
+/** Lines have to be translated again when one of these changes. */
+const TRANSLATION_SETTINGS: Array<keyof AvaDubSettings> = [
+  'sourceLang',
+  'targetLang',
+  'mtProvider',
+  'mtModelId',
+  'geminiModelId',
+  'customGlossaryText',
+];
+/** Other models may have to be loaded when one of these changes. */
+const MODEL_SETTINGS: Array<keyof AvaDubSettings> = [
+  'targetLang',
+  'outputMode',
+  'enableDubbing',
+  'asrProvider',
+  'asrModelId',
+  'mtProvider',
+  'mtModelId',
+  'ttsProvider',
+  'ttsModelId',
+];
+
+function hasChanged(
+  before: AvaDubSettings,
+  after: AvaDubSettings,
+  names: Array<keyof AvaDubSettings>
+): boolean {
+  return names.some((name) => before[name] !== after[name]);
+}
+
 function isWasmCrash(message: string): boolean {
   return ['Aborted', 'failed to allocate', 'out of memory', 'memory access out of bounds'].some(
     (part) => message.includes(part)
@@ -169,6 +206,9 @@ type CreatePiperPhonemizeFn = (moduleArg: {
     successCallback: (instance: WebAssembly.Instance) => void
   ) => Record<string, never>;
 }) => Promise<{ callMain: (args: string[]) => void }>;
+
+/** The app ended the work itself, so this is no fault to show. */
+class WorkerResetError extends Error {}
 
 class WorkerChannel {
   private worker: Worker | null = null;
@@ -251,7 +291,7 @@ class WorkerChannel {
     }
     this.ready = false;
     for (const p of this.pending.values()) {
-      p.reject(new Error(`${this.name} reset`));
+      p.reject(new WorkerResetError(`${this.name} reset`));
     }
     this.pending.clear();
   }
@@ -312,11 +352,14 @@ class OffscreenPipelineController {
   private noHoldBeforeMs = 0;
   /** True while captions may still arrive, so the listening model is not needed yet. */
   private captionsPending = false;
+  /** False on pages that never deliver captions. */
+  private captionsPossible = false;
   private sourceToken = 0;
   private recorder: SessionRecorder | null = null;
   private checkpointTimer: ReturnType<typeof setInterval> | null = null;
   private batchShareMs = 0;
   private memory: DeviceMemory | null = null;
+  private isMemoryLow = false;
   private auto: AutoState | null = null;
   private comparison: ComparisonState = NO_COMPARISON;
   private translationLog: TranslationLog | null = null;
@@ -391,6 +434,10 @@ class OffscreenPipelineController {
   private geminiTextCooldownUntil = 0;
   private geminiTtsDailyBlocked = false;
   private batchTranslations = new Map<number, string>();
+  /** Usual translations of the user's own words, to find them in a line. */
+  private glossaryWords = new Map<string, Promise<string>>();
+  /** Increases when lines that are being prepared no longer fit the settings. */
+  private preparedVersion = 0;
 
   // A voice for each speaker
   private director = new VoiceDirector({ makeVoicePrint: (pcm) => this.makeVoicePrint(pcm) });
@@ -465,10 +512,6 @@ class OffscreenPipelineController {
     return this.settings.outputMode !== 'subtitles' && this.settings.enableDubbing;
   }
 
-  private shouldShowSubtitles(): boolean {
-    return this.settings.outputMode !== 'dub-only' && this.settings.enableSubtitles;
-  }
-
   private log(
     level: 'info' | 'warn' | 'error',
     scope: string,
@@ -506,21 +549,8 @@ class OffscreenPipelineController {
     } satisfies RuntimeMessage);
   }
 
-  private readHeapMemory(): { memoryUsedMB?: number; memoryLimitMB?: number } {
-    const perf = performance as Performance & {
-      memory?: { usedJSHeapSize?: number; jsHeapSizeLimit?: number };
-    };
-    if (!perf.memory?.usedJSHeapSize) return {};
-    return {
-      memoryUsedMB: Math.round(perf.memory.usedJSHeapSize / (1024 * 1024)),
-      memoryLimitMB: perf.memory.jsHeapSizeLimit
-        ? Math.round(perf.memory.jsHeapSizeLimit / (1024 * 1024))
-        : undefined,
-    };
-  }
-
   private updateTelemetry(patch: Partial<LiveTelemetry>): void {
-    this.telemetry = { ...this.telemetry, ...this.readHeapMemory(), ...patch };
+    this.telemetry = { ...this.telemetry, ...patch };
     this.emitState({ telemetry: { ...this.telemetry } });
   }
 
@@ -595,11 +625,12 @@ class OffscreenPipelineController {
       storage: this.storage,
       models: { ...this.models },
       logs: this.logger.getAll(),
-      telemetry: { ...this.telemetry, ...this.readHeapMemory() },
+      telemetry: { ...this.telemetry },
       apiUsage: { ...this.apiUsage },
       audioLevel: this.audioLevel,
       ...(this.auto && { auto: this.auto }),
       comparison: this.comparison,
+      isMemoryLow: this.isMemoryLow,
     };
   }
 
@@ -878,7 +909,7 @@ class OffscreenPipelineController {
       this.modelsReadyForRun = false;
       this.loadedSignature = null;
     }
-    if (this.mtWorker.isReady && this.models.tts.modelId === modelId) {
+    if (this.mtWorker.isReady && getFilesId(this.models.tts.modelId) === modelId) {
       await this.mtWorker.call({ type: 'DISPOSE_STAGE', stage: 'tts' });
       this.forgetLoadedVoices();
       this.models.tts = { stage: 'tts', modelId: '', status: 'idle', progress: 0 };
@@ -1054,6 +1085,8 @@ class OffscreenPipelineController {
       this.lastLoadedMtId &&
       this.lastLoadedMtId !== settings.mtModelId
     ) {
+      this.preparedVersion += 1;
+      this.modelsReadyForRun = false;
       this.mtWorker.reset();
       this.lastLoadedMtId = '';
       this.forgetLoadedVoices();
@@ -1197,34 +1230,19 @@ class OffscreenPipelineController {
     captionsPossible: boolean,
     memory: DeviceMemory | null
   ): Promise<void> {
-    await this.stopCapture();
+    await this.endSession();
     // The dub goes first: a running Auto test or model comparison ends here
     this.cancelCount += 1;
     const sessionToken = ++this.activeSessionToken;
 
-    const apiKeyOrModelChanged =
-      this.settings.geminiApiKey !== settings.geminiApiKey ||
-      this.settings.geminiModelId !== settings.geminiModelId ||
-      this.settings.geminiTtsModelId !== settings.geminiTtsModelId;
-
     this.memory = memory;
-    this.settings = this.limitToMemory(settings);
-
-    if (apiKeyOrModelChanged) {
-      this.geminiTextCooldownUntil = 0;
-      this.geminiTtsDailyBlocked = false;
-      this.apiUsage = {
-        ...this.apiUsage,
-        dailyLimitHit: false,
-        cooldownUntilMs: 0,
-        rateLimitMessage: '',
-        autoFallbackActive: false,
-      };
-      this.emitState({ apiUsage: { ...this.apiUsage } });
-    }
+    this.useSettings(this.limitToMemory(settings));
     this.activeTabId = tabId;
     this.isRunning = true;
+    this.captionsPossible = captionsPossible;
     this.lastError = null;
+    // The background worker sends captions and the video position only while it knows this tab
+    this.emitState({ isRunning: true, activeTabId: tabId, lastError: null });
     this.recentSpoken = [];
     this.scheduler.clear();
     this.currentVideoTimeMs = 0;
@@ -1247,11 +1265,7 @@ class OffscreenPipelineController {
       this.controlVideo('pause');
     }
 
-    this.chunker.updateConfig({
-      rmsThreshold: settings.vadThreshold,
-      minSilenceMs: settings.minSilenceMs,
-      maxChunkMs: Math.max(4000, Math.round(settings.maxChunkSeconds * 1000)),
-    });
+    this.configureChunker();
     this.pcmScratchLen = 0;
     this.vadFrameQueue = [];
 
@@ -1460,83 +1474,125 @@ class OffscreenPipelineController {
     } satisfies RuntimeMessage);
   }
 
-  updateSettings(chosen: AvaDubSettings): void {
-    const settings = this.limitToMemory(chosen);
-    const modelsChanged =
-      this.settings.asrModelId !== settings.asrModelId ||
-      this.settings.mtModelId !== settings.mtModelId ||
-      this.settings.ttsModelId !== settings.ttsModelId ||
-      this.settings.targetLang !== settings.targetLang ||
-      this.settings.outputMode !== settings.outputMode ||
-      this.settings.asrProvider !== settings.asrProvider ||
-      this.settings.mtProvider !== settings.mtProvider ||
-      this.settings.ttsProvider !== settings.ttsProvider;
-    const sourceModeChanged =
-      this.settings.translationSourceMode !== settings.translationSourceMode;
-    const targetLangChanged = this.settings.targetLang !== settings.targetLang;
-
-    const apiKeyOrModelChanged =
-      this.settings.geminiApiKey !== settings.geminiApiKey ||
-      this.settings.geminiModelId !== settings.geminiModelId ||
-      this.settings.geminiTtsModelId !== settings.geminiTtsModelId;
-
+  /** Takes over the settings. A new key or model starts without the limits of the old one. */
+  private useSettings(settings: AvaDubSettings): void {
+    const isChanged = hasChanged(this.settings, settings, GEMINI_SETTINGS);
     this.settings = settings;
+    if (!isChanged) return;
+    this.geminiTextCooldownUntil = 0;
+    this.geminiTtsDailyBlocked = false;
+    this.apiUsage = {
+      ...this.apiUsage,
+      dailyLimitHit: false,
+      cooldownUntilMs: 0,
+      rateLimitMessage: '',
+      autoFallbackActive: false,
+    };
+    this.emitState({ apiUsage: { ...this.apiUsage } });
+  }
 
-    if (apiKeyOrModelChanged) {
-      this.geminiTextCooldownUntil = 0;
-      this.geminiTtsDailyBlocked = false;
-      this.apiUsage = {
-        ...this.apiUsage,
-        dailyLimitHit: false,
-        cooldownUntilMs: 0,
-        rateLimitMessage: '',
-        autoFallbackActive: false,
-      };
-      this.emitState({ apiUsage: { ...this.apiUsage } });
-    }
-
+  private configureChunker(): void {
+    const { vadThreshold, minSilenceMs, maxChunkSeconds } = this.settings;
     this.chunker.updateConfig({
-      rmsThreshold: settings.vadThreshold,
-      minSilenceMs: settings.minSilenceMs,
-      maxChunkMs: Math.max(4000, Math.round(settings.maxChunkSeconds * 1000)),
+      rmsThreshold: vadThreshold,
+      minSilenceMs,
+      maxChunkMs: Math.max(4000, Math.round(maxChunkSeconds * 1000)),
     });
+  }
 
+  updateSettings(chosen: AvaDubSettings): void {
+    const previous = this.settings;
+    const settings = this.limitToMemory(chosen);
+    const isChanged = (names: Array<keyof AvaDubSettings>) => hasChanged(previous, settings, names);
+    const wasDubbing = this.shouldDub();
+
+    this.useSettings(settings);
+    this.configureChunker();
     this.playbackQueue.setVolume(settings.dubVolume);
-    if (targetLangChanged) {
-      this.scheduler.clearRendered();
-      this.batchTranslations.clear();
-    }
+    if (wasDubbing && !this.shouldDub()) this.silence();
     this.updateDirector();
     this.applyDuckingVolume();
+    if (!this.isRunning) return;
 
-    if (this.isRunning && sourceModeChanged && settings.translationSourceMode === 'live-audio') {
-      this.dropWaitingLines();
-      this.playbackQueue.clear();
-      this.scheduler.clear();
-      this.waitingForInitialBuffer = false;
-      if (!settings.autoPauseVideo) this.controlVideo('play');
-      this.captionsPending = false;
-      this.modelsReadyForRun = false;
-      this.prepareSourceInBackground();
-    } else if (this.isRunning && modelsChanged) {
-      this.modelsReadyForRun = false;
-      const sessionToken = this.activeSessionToken;
-      void this.preloadModels(this.settings)
-        .then(() => {
-          if (this.isRunning && sessionToken === this.activeSessionToken) {
-            this.setStatus('listening');
-          }
-        })
-        .catch(() => {
-          // preloadModels already reported the error
-        });
+    if (isChanged(TRANSLATION_SETTINGS)) {
+      this.preparedVersion += 1;
+      this.batchTranslations.clear();
+      this.glossaryWords.clear();
+      // Lines in the wrong language are useless, all others are better than silence
+      if (isChanged(['targetLang'])) this.scheduler.clearRendered();
+      else this.scheduler.markOutdated();
+    }
+
+    if (
+      isChanged(['translationSourceMode']) ||
+      (isChanged(['sourceLang']) && this.needsOtherCaptions())
+    ) {
+      this.restartSource(isChanged(MODEL_SETTINGS));
+    } else if (isChanged(MODEL_SETTINGS)) {
+      void this.reloadModels();
     } else {
       // Prepares the next lines again with the new voices and speed
       void this.lookAheadLoop(this.activeSessionToken);
     }
   }
 
+  /** The captions in use are not in the language that the person chose for the video. */
+  private needsOtherCaptions(): boolean {
+    const { sourceLang, translationSourceMode } = this.settings;
+    if (translationSourceMode === 'live-audio') return false;
+    const pack = this.scheduler.getPack();
+    return !pack || (sourceLang !== 'auto' && resolveCaptionLang(pack.lang) !== sourceLang);
+  }
+
+  /** Changes between captions and listening, or to captions in another language. */
+  private restartSource(modelsChanged: boolean): void {
+    this.silence();
+    this.scheduler.clear();
+    this.waitingForInitialBuffer = false;
+    this.pendingAudioSegments = [];
+    this.pendingTranslations = [];
+    if (!this.settings.autoPauseVideo) this.controlVideo('play');
+    this.captionsPending =
+      this.captionsPossible && this.settings.translationSourceMode !== 'live-audio';
+    if (modelsChanged || !this.captionsPending) this.modelsReadyForRun = false;
+    this.prepareSourceInBackground();
+  }
+
+  /** Loads newly chosen models. Lines that are already prepared are spoken meanwhile. */
+  private async reloadModels(): Promise<void> {
+    this.modelsReadyForRun = false;
+    const sessionToken = this.activeSessionToken;
+    try {
+      await this.preloadModels(this.settings);
+    } catch {
+      return; // preloadModels already reported the error
+    }
+    if (!this.isRunning || sessionToken !== this.activeSessionToken) return;
+    this.setStatus('listening');
+    void this.lookAheadLoop(sessionToken);
+  }
+
+  /** Stops the voice at once. A video that waited for its end goes on. */
+  private silence(): void {
+    const wasHeld = this.holdTimer !== null;
+    this.dropWaitingLines();
+    this.playbackQueue.clear();
+    if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
+    if (wasHeld) this.controlVideo('play');
+  }
+
   async stopCapture(): Promise<void> {
+    await this.endSession();
+    if (!this.isDownloading) {
+      this.setStatus('idle', '');
+      this.updateTelemetry({ step: 'idle' });
+    }
+    this.emitState({ isRunning: false, activeTabId: null, audioLevel: 0 });
+    this.scheduleRelease();
+  }
+
+  /** Ends a dub without a message, because the next one may start right after it. */
+  private async endSession(): Promise<void> {
     this.activeSessionToken++;
     this.sourceToken++;
     this.captionsPending = false;
@@ -1594,24 +1650,20 @@ class OffscreenPipelineController {
     this.activeTabId = null;
     this.isSpeakingDub = false;
     this.audioLevel = 0;
-    if (!this.isDownloading) {
-      this.setStatus('idle', '');
-      this.updateTelemetry({ step: 'idle' });
-    }
-    this.emitState({ isRunning: false, activeTabId: null, audioLevel: 0 });
-    this.scheduleRelease();
   }
 
   /** Auto takes the small translator for this video when a large model has no room. */
   private limitToMemory(settings: AvaDubSettings): AvaDubSettings {
     const isLoaded = this.lastLoadedMtId === settings.mtModelId;
-    if (
-      !settings.autoMode ||
-      settings.mtProvider !== 'local' ||
-      hasRoomForModel(settings.mtModelId, this.memory, isLoaded)
-    ) {
-      return settings;
+    const isMemoryLow =
+      settings.autoMode &&
+      settings.mtProvider === 'local' &&
+      !hasRoomForModel(settings.mtModelId, this.memory, isLoaded);
+    if (isMemoryLow !== this.isMemoryLow) {
+      this.isMemoryLow = isMemoryLow;
+      this.emitState({ isMemoryLow });
     }
+    if (!isMemoryLow) return settings;
     this.log('info', 'models', 'Little free memory, using the small translator', {
       freeMB: this.memory?.freeMB,
     });
@@ -1779,6 +1831,7 @@ class OffscreenPipelineController {
   /** Finds the best setup for this computer. The background worker saves it. */
   async runAuto(
     settings: AvaDubSettings,
+    before: Setup,
     memory: DeviceMemory | null,
     allowLargeDownload: boolean
   ): Promise<void> {
@@ -1788,7 +1841,7 @@ class OffscreenPipelineController {
       if (cancelCount !== this.cancelCount) throw new Error('Cancelled');
     };
     try {
-      const choice = await chooseSetup(settings, memory, allowLargeDownload, {
+      const steps: AutoSteps = {
         setPhase: (phase) => this.setAuto(phase),
         detectHardware: () => this.detectHardware(),
         isDownloaded: (modelId) => isModelInstalled(modelId, this.storage),
@@ -1799,7 +1852,8 @@ class OffscreenPipelineController {
         },
         measureWork: (candidate) => this.measureWork(candidate, stopIfCancelled),
         measureGraphicsSpeed,
-      });
+      };
+      const choice = await chooseSetup(settings, memory, allowLargeDownload, steps, before);
       this.log('info', 'auto', 'Setup chosen', {
         preset: choice.result.presetId,
         workPerSpeechSecond: choice.result.workPerSpeechSecond,
@@ -1885,13 +1939,14 @@ class OffscreenPipelineController {
 
   /** The original sound is low during the dub and comes back in longer breaks. */
   private getOriginalVolume(): number {
-    if (!this.modelsReadyForRun || !this.shouldDub()) return 1;
+    if (!this.shouldDub()) return 1;
     const isTalking =
       this.isSpeakingDub ||
       this.waitingCues.size > 0 ||
-      this.scheduler.hasLineWithin(this.currentVideoTimeMs, DUCK_GAP_MS);
+      this.scheduler.hasLineWithin(this.currentVideoTimeMs, DUCK_GAP_MS, !this.modelsReadyForRun);
     if (isTalking) return this.settings.originalVolume;
-    return this.scheduler.isActive ? 1 : Math.max(this.settings.originalVolume, 0.55);
+    if (this.scheduler.isActive || !this.modelsReadyForRun) return 1;
+    return Math.max(this.settings.originalVolume, 0.55);
   }
 
   private isDuplicateRecentPhrase(text: string): boolean {
@@ -2026,7 +2081,12 @@ class OffscreenPipelineController {
     // Respect explicit user choice: if user selected Live Audio mode, ignore SRT transcript!
     if (this.settings.translationSourceMode === 'live-audio') return;
     const prev = this.scheduler.getPack();
-    if (prev && prev.videoId === pack.videoId && prev.cues.length === pack.cues.length) {
+    if (
+      prev &&
+      prev.videoId === pack.videoId &&
+      prev.lang === pack.lang &&
+      prev.cues.length === pack.cues.length
+    ) {
       return;
     }
 
@@ -2098,17 +2158,13 @@ class OffscreenPipelineController {
     }
 
     if (sync.event === 'seeked' || Math.abs(sync.currentTimeMs - prevTime) > 2500) {
-      const wasHeld = this.holdTimer !== null;
-      this.dropWaitingLines();
-      this.playbackQueue.clear();
+      this.silence();
       this.director.forgetSound();
-      if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
       this.scheduler.handleSeek(sync.currentTimeMs);
       this.noHoldBeforeMs = 0;
-      if (wasHeld) this.controlVideo('play');
     }
 
-    if (!sync.paused && this.scheduler.isActive && this.modelsReadyForRun) {
+    if (!sync.paused && this.scheduler.isActive) {
       this.playDueCue();
       void this.lookAheadLoop(this.activeSessionToken);
     }
@@ -2118,7 +2174,9 @@ class OffscreenPipelineController {
   private playDueCue(): void {
     if (this.videoPausedByUser || this.waitingForInitialBuffer || this.holdTimer !== null) return;
     const cue = this.scheduler.findDueCue(this.currentVideoTimeMs);
-    if (!cue || this.holdVideoFor(cue)) return;
+    // The video does not wait for a model that still loads, but prepared lines are spoken
+    if (!cue || (!this.modelsReadyForRun && !this.scheduler.isReady(cue))) return;
+    if (this.holdVideoFor(cue)) return;
     const due = this.scheduler.popDueCue(this.currentVideoTimeMs);
     if (due) this.playRenderedLookAheadCue(due);
   }
@@ -2338,13 +2396,13 @@ class OffscreenPipelineController {
 
         this.scheduler.markInFlight(nextCue.index);
         const renderedPack = this.scheduler.getPack();
-        const { targetLang } = this.settings;
+        const version = this.preparedVersion;
 
         try {
           const rendered = await this.renderLookAheadCue(nextCue, sessionToken);
           // The next video started meanwhile: this line belongs to the old one
           if (renderedPack !== this.scheduler.getPack()) continue;
-          if (targetLang !== this.settings.targetLang) {
+          if (version !== this.preparedVersion) {
             this.scheduler.unmarkInFlight(nextCue.index);
             continue;
           }
@@ -2371,6 +2429,10 @@ class OffscreenPipelineController {
           }
         } catch (err) {
           if (renderedPack !== this.scheduler.getPack()) continue;
+          if (version !== this.preparedVersion || err instanceof WorkerResetError) {
+            this.scheduler.unmarkInFlight(nextCue.index);
+            continue;
+          }
           const msg = err instanceof Error ? err.message : String(err);
           if (isWasmCrash(msg)) {
             this.scheduler.unmarkInFlight(nextCue.index);
@@ -2463,12 +2525,23 @@ class OffscreenPipelineController {
       );
     }
     await this.mtWorker.ensure();
-    return this.mtWorker.call<string>({
-      type: 'TRANSLATE',
-      text,
-      sourceLang,
-      targetLang,
-      videoContext: enrichedContext,
+    const translate = (line: string) =>
+      this.mtWorker.call<string>({
+        type: 'TRANSLATE',
+        text: line,
+        sourceLang,
+        targetLang,
+        videoContext: enrichedContext,
+      });
+    return translateWithGlossary(text, this.settings.customGlossaryText, translate, (word) => {
+      let translation = this.glossaryWords.get(word);
+      if (!translation) {
+        translation = translate(word);
+        this.glossaryWords.set(word, translation);
+        // A failed attempt is not kept
+        translation.catch(() => this.glossaryWords.delete(word));
+      }
+      return translation;
     });
   }
 
@@ -2491,7 +2564,7 @@ class OffscreenPipelineController {
       : textWithGlossary;
 
     if (this.settings.ttsProvider === 'gemini' && !this.geminiTtsDailyBlocked) {
-      const ttsModel = this.settings.geminiTtsModelId || 'gemini-2.5-flash-preview-tts';
+      const ttsModel = this.settings.geminiTtsModelId;
       try {
         this.recordApiCall('gemini', ttsModel);
         const wav = await geminiSynthesizeSpeech(
@@ -2708,7 +2781,7 @@ class OffscreenPipelineController {
       step: this.shouldDub() ? 'speaking' : 'hearing',
     });
 
-    if (this.activeTabId !== null && this.shouldShowSubtitles()) {
+    if (this.activeTabId !== null) {
       void chrome.runtime.sendMessage({
         type: 'OFFSCREEN_SUBTITLE_EVENT',
         tabId: this.activeTabId,
@@ -2927,6 +3000,7 @@ class OffscreenPipelineController {
         voice,
       });
     } catch (err) {
+      if (err instanceof WorkerResetError) return;
       const msg = err instanceof Error ? err.message : String(err);
       this.lastError = msg;
       this.log('error', 'asr', msg);
@@ -3162,7 +3236,7 @@ class OffscreenPipelineController {
         latencyMs,
         };
 
-      if (this.activeTabId !== null && this.shouldShowSubtitles()) {
+      if (this.activeTabId !== null) {
         void chrome.runtime.sendMessage({
           type: 'OFFSCREEN_SUBTITLE_EVENT',
           tabId: this.activeTabId,
@@ -3249,6 +3323,7 @@ class OffscreenPipelineController {
 
       return { translatedText, audioBytes, effectiveRate };
     } catch (err) {
+      if (err instanceof WorkerResetError) return null;
       const msg = err instanceof Error ? err.message : String(err);
       this.lastError = msg;
       this.log('error', 'pipeline', msg);
@@ -3322,25 +3397,7 @@ class OffscreenPipelineController {
   }
 
   async runBuiltInDemo(settings: AvaDubSettings): Promise<{ translatedText: string }> {
-    const apiKeyOrModelChanged =
-      this.settings.geminiApiKey !== settings.geminiApiKey ||
-      this.settings.geminiModelId !== settings.geminiModelId ||
-      this.settings.geminiTtsModelId !== settings.geminiTtsModelId;
-
-    this.settings = { ...settings };
-
-    if (apiKeyOrModelChanged) {
-      this.geminiTextCooldownUntil = 0;
-      this.geminiTtsDailyBlocked = false;
-      this.apiUsage = {
-        ...this.apiUsage,
-        dailyLimitHit: false,
-        cooldownUntilMs: 0,
-        rateLimitMessage: '',
-        autoFallbackActive: false,
-      };
-      this.emitState({ apiUsage: { ...this.apiUsage } });
-    }
+    this.useSettings({ ...settings });
     const isFaTarget = isPersianLanguage(settings.targetLang);
     const persianDialect = settings.targetLang === 'prs' ? 'prs' : 'fa';
     const sampleEn =
@@ -3500,7 +3557,12 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
     }
     case 'OFFSCREEN_RUN_AUTO': {
       sendResponse({ ok: true, started: true });
-      void controller.runAuto(message.settings, message.memory, message.allowLargeDownload);
+      void controller.runAuto(
+        message.settings,
+        message.before,
+        message.memory,
+        message.allowLargeDownload
+      );
       return false;
     }
     case 'OFFSCREEN_START_CAPTURE': {

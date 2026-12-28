@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { controlActiveVideo, SubtitleOverlay } from '../src/content/overlay';
-import { DEFAULT_SETTINGS } from '../src/shared/types';
+import { DEFAULT_SETTINGS, type RuntimeMessage } from '../src/shared/types';
 
 describe('Floating Shadow DOM subtitle overlay', () => {
   beforeEach(() => {
@@ -81,6 +81,55 @@ describe('Floating Shadow DOM subtitle overlay', () => {
     expect(source.style.fontSize).toBe('17px');
     expect(pill.style.fontSize).toBe('14px');
     expect(box.style.fontFamily.toLowerCase()).toContain('tahoma');
+  });
+
+  it('shows the original of the current line when it is switched on during the line', () => {
+    const overlay = new SubtitleOverlay();
+    const line = {
+      id: 'sub-4',
+      timestamp: Date.now(),
+      sourceText: 'Second line',
+      translatedText: 'خط دوم',
+      sourceLang: 'en',
+      targetLang: 'fa',
+      latencyMs: 1,
+    };
+    const hidden = { ...DEFAULT_SETTINGS, showSourceSubtitle: false };
+    overlay.show({ ...line, sourceText: 'First line' }, { ...hidden, showSourceSubtitle: true });
+    overlay.show(line, hidden);
+    const shadow = document.getElementById('avadub-subtitle-overlay-host')!.shadowRoot!;
+    const source = shadow.querySelector('.avadub-source') as HTMLDivElement;
+    expect(source.style.display).toBe('none');
+    overlay.updateSettings({ ...hidden, showSourceSubtitle: true });
+    expect(source.style.display).toBe('block');
+    expect(source.textContent).toBe('Second line');
+  });
+
+  it('goes back to the mode before when the voice is switched on again', () => {
+    const sent: RuntimeMessage[] = [];
+    vi.stubGlobal('chrome', {
+      runtime: { sendMessage: async (message: RuntimeMessage) => void sent.push(message) },
+    });
+    for (const mode of ['dub-only', 'dub-and-subtitles'] as const) {
+      document.documentElement.innerHTML = '<head></head><body></body>';
+      sent.length = 0;
+      const overlay = new SubtitleOverlay();
+      overlay.updateSettings({
+        ...DEFAULT_SETTINGS,
+        outputMode: mode,
+        enableSubtitles: mode !== 'dub-only',
+      });
+      overlay.showStatus('listening', '', true);
+      const shadow = document.getElementById('avadub-subtitle-overlay-host')!.shadowRoot!;
+      const mute = shadow.querySelector('.avadub-ctrl') as HTMLButtonElement;
+      mute.click();
+      mute.click();
+      expect(sent.map((message) => 'settings' in message && message.settings)).toEqual([
+        { enableDubbing: false, enableSubtitles: true, outputMode: 'subtitles' },
+        { enableDubbing: true, enableSubtitles: mode !== 'dub-only', outputMode: mode },
+      ]);
+    }
+    vi.unstubAllGlobals();
   });
 
   it('starts a video again on stop only when AvaDub paused it', () => {

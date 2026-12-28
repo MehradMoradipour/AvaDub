@@ -31,6 +31,8 @@ export class LookAheadScheduler {
   private inFlightIndices = new Set<number>();
   private failedAttempts = new Map<number, number>();
   private skippedIndices = new Set<number>();
+  /** Prepared lines that the current settings would translate in another way. */
+  private outdatedIndices = new Set<number>();
   private missed = 0;
   private readonly lookAheadMs: number;
   private readonly maxCachedClips: number;
@@ -52,6 +54,7 @@ export class LookAheadScheduler {
     this.inFlightIndices.clear();
     this.failedAttempts.clear();
     this.skippedIndices.clear();
+    this.outdatedIndices.clear();
   }
 
   getPack(): VideoContextPack | null {
@@ -90,7 +93,7 @@ export class LookAheadScheduler {
       if (cue.endMs < windowStart) continue;
       if (cue.startMs > windowEnd) break;
       if (
-        !this.rendered.has(cue.index) &&
+        (!this.rendered.has(cue.index) || this.outdatedIndices.has(cue.index)) &&
         !this.inFlightIndices.has(cue.index) &&
         !this.playedIndices.has(cue.index) &&
         !this.skippedIndices.has(cue.index)
@@ -137,6 +140,7 @@ export class LookAheadScheduler {
     for (const cue of this.pack.cues) {
       if (cue.endMs < currentTimeMs || this.playedIndices.has(cue.index)) continue;
       if (cue.startMs > currentTimeMs + windowMs) break;
+      if (this.outdatedIndices.has(cue.index)) continue;
       const item = this.rendered.get(cue.index);
       const voiceId = voiceIds.find((id) => item && item.clips.get(id)?.baseRate !== baseRate);
       if (item && voiceId) return { item, voiceId };
@@ -149,6 +153,14 @@ export class LookAheadScheduler {
     this.rendered.clear();
     this.failedAttempts.clear();
     this.skippedIndices.clear();
+    this.outdatedIndices.clear();
+  }
+
+  /** Prepares all lines again. Until then the old version of a line can still be spoken. */
+  markOutdated(): void {
+    this.failedAttempts.clear();
+    this.skippedIndices.clear();
+    this.outdatedIndices = new Set(this.rendered.keys());
   }
 
   /** Cues whose time passed before their audio was ready, since the counter was last read. */
@@ -161,6 +173,7 @@ export class LookAheadScheduler {
   storeRendered(item: RenderedLookAheadCue): void {
     this.inFlightIndices.delete(item.cue.index);
     this.failedAttempts.delete(item.cue.index);
+    this.outdatedIndices.delete(item.cue.index);
     this.rendered.set(item.cue.index, item);
 
     // Evict oldest played entries beyond maxCachedClips to keep RAM bounded
@@ -220,11 +233,15 @@ export class LookAheadScheduler {
   }
 
   /** Whether a line is spoken now or starts within the given time. */
-  hasLineWithin(currentTimeMs: number, windowMs: number): boolean {
+  hasLineWithin(currentTimeMs: number, windowMs: number, onlyPrepared = false): boolean {
     const next = this.pack?.cues.find(
       ({ index, endMs }) => endMs > currentTimeMs && !this.skippedIndices.has(index)
     );
-    return next !== undefined && next.startMs <= currentTimeMs + windowMs;
+    return (
+      next !== undefined &&
+      next.startMs <= currentTimeMs + windowMs &&
+      (!onlyPrepared || this.rendered.has(next.index))
+    );
   }
 
   isReady(cue: TimedSentenceCue): boolean {

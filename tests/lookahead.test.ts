@@ -99,6 +99,36 @@ describe('YouTube transcript parser, sentence merger, glossary & look-ahead sche
     expect(scheduler.popDueCue(0)?.cue.index).toBe(0);
   });
 
+  it('prepares all lines again after a change, but keeps the old ones until then', () => {
+    const scheduler = new LookAheadScheduler();
+    const cues = [0, 1].map((index) => ({
+      index,
+      startMs: index * 3000,
+      endMs: index * 3000 + 2800,
+      text: `Line ${index}`,
+    }));
+    const store = (index: number, translatedText: string) =>
+      scheduler.storeRendered({
+        cue: cues[index],
+        spokenText: translatedText,
+        translatedText,
+        clips: new Map(),
+        latencyMs: 1,
+      });
+    scheduler.setPack({ videoId: 'abc', title: 'Test', lang: 'en', glossary: [], cues });
+    store(0, 'old 0');
+    store(1, 'old 1');
+    expect(scheduler.pickNextCueToRender(0)).toBeNull();
+
+    scheduler.markOutdated();
+    expect(scheduler.pickNextCueToRender(0)?.index).toBe(0);
+    store(0, 'new 0');
+    expect(scheduler.pickNextCueToRender(0)?.index).toBe(1);
+    expect(scheduler.popDueCue(100)?.translatedText).toBe('new 0');
+    // Line 1 was not ready again in time
+    expect(scheduler.popDueCue(3100)?.translatedText).toBe('old 1');
+  });
+
   it('retries a failed line once, then skips it so the dub continues', () => {
     const scheduler = new LookAheadScheduler();
     const cues = [0, 1, 2].map((index) => ({

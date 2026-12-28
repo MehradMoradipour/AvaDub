@@ -16,7 +16,23 @@
     </header>
 
     <main>
-      <div class="group">
+      <section id="update-banner" class="banner" role="status" hidden>
+        <span id="update-text" class="text"></span>
+        <a id="update-notes" class="button" target="_blank" rel="noopener" data-t="settings.whatsNew"></a>
+        <button id="update-now" class="button primary" type="button" data-t="banners.updateNow"></button>
+        <button id="update-extensions" class="button primary" type="button" data-t="settings.openExtensions"></button>
+        <button id="update-close" class="close" type="button" data-t-label="banners.close">×</button>
+      </section>
+      <section id="setup-banner" class="banner" hidden>
+        <span class="text">
+          <strong data-t="banners.setup"></strong>
+          <small id="setup-text"></small>
+        </span>
+        <button id="setup-start" class="button primary" type="button" data-t="banners.setupStart"></button>
+        <button id="setup-close" class="close" type="button" data-t-label="banners.close">×</button>
+      </section>
+
+      <div id="languages" class="group">
         <label class="row">
           <span class="text" data-t="quick.sourceLanguage"></span>
           <select id="source-lang" data-setting="sourceLang"></select>
@@ -25,6 +41,11 @@
           <span class="text" data-t="quick.targetLanguage"></span>
           <select id="target-lang" data-setting="targetLang"></select>
         </label>
+        <button id="swap" class="button" type="button" data-t-label="quick.swap">
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M6.5 4v12M3.5 13l3 3 3-3M13.5 16V4M10.5 7l3-3 3 3" />
+          </svg>
+        </button>
       </div>
 
       <div class="segmented" role="radiogroup" data-t-label="quick.output">
@@ -42,10 +63,16 @@
         </label>
       </div>
 
-      <button id="toggle" class="button primary" type="button"></button>
+      <div id="start">
+        <button id="toggle" class="button primary" type="button"></button>
+        <button id="play-example" class="button" type="button"></button>
+      </div>
 
       <div id="status">
-        <p id="status-text" role="status"></p>
+        <p>
+          <span id="sound-level" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+          <span id="status-text" role="status"></span>
+        </p>
         <progress id="download" max="100" value="0" hidden></progress>
         <button id="open-keys" class="button" type="button" data-t="quick.openKeys" hidden></button>
       </div>
@@ -53,17 +80,18 @@
       <div id="problem" class="alert" role="alert" hidden>
         <strong data-t="quick.problem"></strong>
         <p id="problem-detail" dir="auto"></p>
+        <button id="report" class="button" type="button" data-t="settings.report"></button>
       </div>
 
       <div class="group">
         <label id="row-dub-volume" class="row slider">
           <span class="text" data-t="quick.dubVolume"></span>
-          <output class="value"></output>
+          <span class="value"></span>
           <input type="range" min="0" max="150" step="5" data-setting="dubVolume" />
         </label>
         <label class="row slider">
           <span class="text" data-t="quick.originalVolume"></span>
-          <output class="value"></output>
+          <span class="value"></span>
           <input type="range" min="0" max="100" step="5" data-setting="originalVolume" />
         </label>
       </div>
@@ -99,8 +127,64 @@
         </label>
       </div>
 
-      <button id="update" class="button" type="button" hidden></button>
+      <details id="options">
+        <summary data-t="quick.options"></summary>
+        <div class="group">
+          <div class="row">
+            <span class="text" data-t="quick.source"></span>
+            <div class="segmented" role="radiogroup" data-t-label="quick.source">
+              <label>
+                <input type="radio" name="source" value="srt-lookahead" data-setting="translationSourceMode" />
+                <span data-t="quick.sources.srt-lookahead"></span>
+              </label>
+              <label>
+                <input type="radio" name="source" value="live-audio" data-setting="translationSourceMode" />
+                <span data-t="quick.sources.live-audio"></span>
+              </label>
+            </div>
+          </div>
+          <label class="row slider">
+            <span class="text" data-t="settings.speed"></span>
+            <span class="value"></span>
+            <input type="range" min="75" max="150" step="5" data-setting="dubRate" />
+          </label>
+          <label class="row">
+            <span class="text" data-t="settings.originalText"></span>
+            <input type="checkbox" role="switch" data-setting="showSourceSubtitle" />
+          </label>
+          <label class="row">
+            <span class="text" data-t="settings.matchSpeaker"></span>
+            <input type="checkbox" role="switch" data-setting="autoGenderVoice" />
+          </label>
+          <label class="row">
+            <span class="text" data-t="settings.pauseLoading"></span>
+            <input type="checkbox" role="switch" data-setting="autoPauseVideo" />
+          </label>
+          <label class="row">
+            <span class="text" data-t="settings.pauseBehind"></span>
+            <input type="checkbox" role="switch" data-setting="smartSyncPause" />
+          </label>
+        </div>
+      </details>
+
+      <details id="live">
+        <summary data-t="quick.live"></summary>
+        <ol id="steps" class="group"></ol>
+        <div id="last-line" class="group"></div>
+        <p id="memory-low" class="hint" data-t="live.memoryLow" hidden></p>
+        <div id="facts" class="group"></div>
+        <div class="actions">
+          <button id="open-models" class="button" type="button" data-t="quick.changeModels"></button>
+        </div>
+        <h2 data-t="live.recent"></h2>
+        <div id="recent" class="group"></div>
+        <div class="actions">
+          <button id="export-srt" class="button" type="button" data-t="live.exportSrt"></button>
+          <button id="export-vtt" class="button" type="button" data-t="live.exportVtt"></button>
+        </div>
+      </details>
     </main>
+    <p id="note" role="status"></p>
 
     <script type="module" src="./quick.ts"></script>
   </body>

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   buildGitHubIssueUrl,
@@ -33,6 +34,10 @@ describe('Diagnostic ring logger, redaction, and anti-loop filter', () => {
     const url = buildGitHubIssueUrl('[Bug]: Test', report);
     expect(url).toContain('https://github.com/MehradMoradipour/AvaDub/issues/new');
     expect(url).toContain('template=bug_report.yml');
+    // The form on GitHub takes a text only under the id of its field
+    const form = readFileSync('.github/ISSUE_TEMPLATE/bug_report.yml', 'utf8');
+    expect(form).toContain('id: logs');
+    expect(new URL(url).searchParams.get('logs')).toBe(report);
   });
 
   it('strips NLLB/Whisper multi-word repetition loops cleanly', () => {

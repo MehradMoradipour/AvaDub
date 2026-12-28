@@ -112,8 +112,6 @@ export interface LiveTelemetry {
   modelsMemoryState: ModelsMemoryState;
   detectedGender?: SpeakerGender;
   speakers?: SpeakerInfo[];
-  memoryUsedMB?: number;
-  memoryLimitMB?: number;
 }
 
 export interface HardwareCapabilities {
@@ -139,16 +137,50 @@ export interface AutoChoice {
   downloadMB: number;
 }
 
+/** The part of the settings that a preset or Auto decides. */
+export type Setup = Pick<
+  AvaDubSettings,
+  | 'asrProvider'
+  | 'asrModelId'
+  | 'mtProvider'
+  | 'mtModelId'
+  | 'ttsProvider'
+  | 'ttsModelId'
+  | 'outputMode'
+>;
+
+export function pickSetup(settings: Setup): Setup {
+  const { asrProvider, asrModelId, mtProvider, mtModelId, ttsProvider, ttsModelId, outputMode } =
+    settings;
+  return { asrProvider, asrModelId, mtProvider, mtModelId, ttsProvider, ttsModelId, outputMode };
+}
+
 export interface AutoResult extends AutoChoice {
   /** Seconds of work per second of speech. Below 1 keeps up with the video. */
   workPerSpeechSecond: number | null;
   /** A better choice that needs a large download first. */
   upgrade: AutoChoice | null;
+  /** What the person can do now, ready to show. */
+  nextStep: Record<UiLanguage, string>;
+  computer: {
+    cores: number;
+    memory: DeviceMemory | null;
+    /** Gigabytes per second the graphics card can read. Null without a graphics card. */
+    graphicsSpeed: number | null;
+  };
+  before: Setup;
+  after: Setup;
+  testedAt: number;
 }
 
 export interface AutoState {
   phase: AutoPhase;
   result: AutoResult | null;
+}
+
+/** A running or cancelled test keeps the last result until there is a new one. */
+export function mergeAuto(current: AutoState, next: AutoState | undefined): AutoState {
+  return next ? { ...next, result: next.result ?? current.result } : current;
 }
 
 export interface ModelProgress {
@@ -250,6 +282,9 @@ export interface AvaDubSettings {
   developerMode: boolean;
 }
 
+/** Where the browser keeps the settings. */
+export const SETTINGS_STORAGE_KEY = 'avadub_settings_v1';
+
 export const DEFAULT_SETTINGS: AvaDubSettings = {
   uiLanguage: 'fa',
   uiFontFamily: 'system',
@@ -267,8 +302,8 @@ export const DEFAULT_SETTINGS: AvaDubSettings = {
   mtProvider: 'local',
   ttsProvider: 'local',
   geminiApiKey: '',
-  geminiModelId: 'gemini-2.5-flash-lite',
-  geminiTtsModelId: 'gemini-2.5-flash-preview-tts',
+  geminiModelId: 'gemini-3.5-flash-lite',
+  geminiTtsModelId: 'gemini-3.8-flash-tts',
   geminiVoiceName: 'Aoede',
   openaiApiKey: '',
   openaiVoiceName: 'nova',
@@ -316,6 +351,8 @@ export interface ExtensionStateSnapshot {
   telemetry: LiveTelemetry;
   auto: AutoState;
   comparison: ComparisonState;
+  /** Auto left the large translator out of this video, because too little memory was free. */
+  isMemoryLow: boolean;
   apiUsage?: ApiUsageStats;
   audioLevel: number;
 }
@@ -328,8 +365,11 @@ export type RuntimeMessage =
   | { type: 'AVADUB_STOP' }
   | { type: 'AVADUB_UPDATE_SETTINGS'; settings: Partial<AvaDubSettings> }
   | { type: 'AVADUB_PRELOAD_MODELS'; settings: AvaDubSettings }
-  /** Answers at once. The progress and the result arrive in the state under `auto`. */
-  | { type: 'AVADUB_RUN_AUTO'; allowLargeDownload?: boolean }
+  /**
+   * Answers at once. The progress and the result arrive in the state under `auto`.
+   * The result names what changed against the setup in `before`.
+   */
+  | { type: 'AVADUB_RUN_AUTO'; allowLargeDownload?: boolean; before?: Setup }
   /** Answers with a ModelLinkResult from src/engines/model-link.ts. */
   | { type: 'AVADUB_CHECK_MODEL_LINK'; link: string }
   /** Runs the lines of the last video through these models. Progress is in `comparison`. */
@@ -367,6 +407,7 @@ export type RuntimeMessage =
   | {
       type: 'OFFSCREEN_RUN_AUTO';
       settings: AvaDubSettings;
+      before: Setup;
       memory: DeviceMemory | null;
       allowLargeDownload: boolean;
     }

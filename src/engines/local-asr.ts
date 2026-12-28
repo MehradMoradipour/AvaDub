@@ -3,6 +3,7 @@ import { cleanAsrTranscript } from '../shared/persian';
 import type { ASREngine, ASRResult, ProgressCallback } from '../shared/providers';
 import {
   findModelOption,
+  getRunningModelId,
   resolveEffectiveDevice,
   WHISPER_LANG_NAMES,
 } from '../shared/tiers';
@@ -101,11 +102,12 @@ export class LocalWhisperASR implements ASREngine {
   private loadedModelId = '';
 
   async init(
-    modelId: string,
+    chosenModelId: string,
     hasWebGPU: boolean,
     onProgress?: ProgressCallback
   ): Promise<void> {
     configureTransformersEnv();
+    const modelId = getRunningModelId(chosenModelId, hasWebGPU);
     const option = findModelOption(modelId);
     const dtype = option?.dtype ?? 'q8';
     const device = resolveEffectiveDevice(option?.preferredDevice ?? 'webgpu', hasWebGPU);

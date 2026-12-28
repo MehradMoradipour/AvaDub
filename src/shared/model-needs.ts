@@ -1,6 +1,12 @@
 import { getFirefoxModelId, getTranslationRoute } from './firefox-models';
 import { getVoicePool } from './speaker-voices';
-import { FIREFOX_MODEL_ID, findModelOption, getFilesId, SPEAKER_MODEL_OPTION } from './tiers';
+import {
+  FIREFOX_MODEL_ID,
+  findModelOption,
+  getFilesId,
+  getRunningModelId,
+  SPEAKER_MODEL_OPTION,
+} from './tiers';
 import type {
   AvaDubSettings,
   HardwareCapabilities,
@@ -23,10 +29,15 @@ function getVoiceModelIds(settings: AvaDubSettings): string[] {
 }
 
 /** The local models one step runs with. Empty when an online service does the work. */
-export function getStageModelIds(settings: AvaDubSettings, stage: PipelineStage): string[] {
+export function getStageModelIds(
+  settings: AvaDubSettings,
+  stage: PipelineStage,
+  hardware?: HardwareCapabilities | null
+): string[] {
   if (settings[`${stage}Provider`] !== 'local') return [];
-  if (stage === 'mt') return getTranslationModelIds(settings);
-  return stage === 'tts' ? getVoiceModelIds(settings) : [settings.asrModelId];
+  if (stage === 'tts') return getVoiceModelIds(settings);
+  const modelId = getRunningModelId(settings[`${stage}ModelId`], hardware?.hasWebGPU !== false);
+  return stage === 'asr' ? [modelId] : getTranslationModelIds({ ...settings, mtModelId: modelId });
 }
 
 export function isModelInstalled(
@@ -43,7 +54,15 @@ export function lacksGraphicsCard(
   modelId: string,
   hardware: HardwareCapabilities | null | undefined
 ): boolean {
-  return hardware?.hasWebGPU === false && findModelOption(modelId)?.mtKind === 'webllm';
+  return hardware?.hasWebGPU === false && getRunningModelId(modelId, false) !== modelId;
+}
+
+export function getDownloadMB(
+  modelId: string,
+  hardware: HardwareCapabilities | null | undefined
+): number {
+  const { approxMB = 0, processorMB = approxMB } = findModelOption(modelId) ?? {};
+  return hardware?.hasWebGPU === false ? processorMB : approxMB;
 }
 
 /**
@@ -53,16 +72,17 @@ export function lacksGraphicsCard(
 export function getMissingModels(
   settings: AvaDubSettings,
   storage: StorageInventory | null | undefined,
-  needsListening = true
+  needsListening = true,
+  hardware?: HardwareCapabilities | null
 ): { missingCount: number; missingMB: number } {
   const stages: PipelineStage[] = ['mt'];
   if (needsListening) stages.push('asr');
   if (settings.outputMode !== 'subtitles') stages.push('tts');
-  const needed = stages.flatMap((stage) => getStageModelIds(settings, stage)).map(getFilesId);
+  const needed = stages.flatMap((stage) => getStageModelIds(settings, stage, hardware)).map(getFilesId);
   const missing = [...new Set(needed)]
     .filter((id) => findModelOption(id) && !isModelInstalled(id, storage));
   return {
     missingCount: missing.length,
-    missingMB: missing.reduce((sum, id) => sum + (findModelOption(id)?.approxMB ?? 0), 0),
+    missingMB: missing.reduce((sum, id) => sum + getDownloadMB(id, hardware), 0),
   };
 }

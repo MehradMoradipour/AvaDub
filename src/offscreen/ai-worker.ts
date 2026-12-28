@@ -6,6 +6,7 @@ import { LocalPersianEzafe } from '../engines/local-ezafe';
 import { LocalTranslator } from '../engines/local-translator';
 import { LocalTTS, resolveVoiceId, setOrtWasmBaseUrl } from '../engines/local-tts';
 import { checkModelLink } from '../engines/model-link';
+import { makePatient } from '../engines/patient-fetch';
 import { isAvaVoice, setCustomModels } from '../shared/tiers';
 import {
   isPersianLanguage,
@@ -75,6 +76,8 @@ export type WorkerResponse =
   | { type: 'PROGRESS'; progress: ModelProgress }
   | { id: number; type: 'RESULT'; ok: true; data: unknown }
   | { id: number; type: 'RESULT'; ok: false; error: string };
+
+self.fetch = makePatient(self.fetch.bind(self));
 
 const asr = new LocalWhisperASR();
 const translator = new LocalTranslator(new URL('./', self.location.href).href);
@@ -230,7 +233,12 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       }
     }
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err);
+    const error =
+      err instanceof Error
+        ? err.message
+        : typeof err === 'number' // All that the model runtime says when it breaks off
+          ? 'The model stopped, most likely for lack of memory. Choose a smaller one.'
+          : String(err);
     self.postMessage({ id: req.id, type: 'RESULT', ok: false, error } satisfies WorkerResponse);
   }
 };

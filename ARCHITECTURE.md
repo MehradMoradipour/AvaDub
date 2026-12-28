@@ -9,7 +9,7 @@ flowchart LR
   SW <--> Offscreen["offscreen.html / offscreen.ts\n(AudioContext, Silero VAD v5, Voice per Speaker,\n45s Look-Ahead Scheduler, 429 Breaker,\nPlayback Queue, Piper Phonemizer)"]
   Offscreen <--> AsrW["asrWorker (ai-worker.ts)\n(Whisper WebGPU/WASM)"]
   Offscreen <--> MtW["mtWorker (ai-worker.ts)\n(Mozilla translator, WebLLM Gemma 4,\nNLLB-200, tiny-ava voices, Ezafe ALBERT ONNX,\nPiper VITS)"]
-  Offscreen <--> Cloud["BYOK Cloud Adapters\n(Gemini 2.5 Batch/TTS,\nOpenAI, ElevenLabs)"]
+  Offscreen <--> Cloud["BYOK Cloud Adapters\n(Gemini Batch/TTS,\nOpenAI, ElevenLabs)"]
   SW <--> Content["content.js (overlay.ts)\n(Shadow DOM RTL Subtitles,\nOn-Video Controls, Video Sync)"]
   YtBridge["yt-bridge.js (MAIN world)\n(Passive /api/timedtext Capture)"] --> Content
 ```
@@ -21,6 +21,7 @@ flowchart LR
 | `src/popup/quick.*` | Toolbar popup on one screen: languages, output mode, Start/Stop, dub and original volume, number of speakers, one plain status line (`src/shared/status-text.ts`) |
 | `src/popup/popup.*` | Settings page in its own tab, with a sidebar of 7 panes: General, Sound & Voice, Models, API Keys, Word List, Activity, Help & About. It draws the setup list from `src/shared/presets.ts` |
 | `src/popup/auto-card.ts`, `own-models.ts`, `developer.ts`, `page.ts` | Parts of the settings page: the Auto test and its result, models added with a link, the translation log with the model comparison, and the helpers that all panes share |
+| `src/popup/live.ts`, `banners.ts` | On both pages: the last lines and what the app does now, and the messages about the first download and new versions |
 | `src/popup/ui.*`, `store.ts`, `typography.ts` | Shared by both pages: colors for light and dark mode, controls, and the settings and state they show. In the HTML, `data-t` names the text of an element and `data-setting` the setting of a control |
 | `src/background/service-worker.ts` | MV3 lifecycle, state restore after the browser stopped the worker (every event waits for it), `tabCapture` stream acquisition/recovery, MAIN-world `yt-bridge.js` injection on open tabs, state & settings persistence |
 | `src/offscreen/offscreen.ts` | Persistent `AudioContext`, `AudioWorklet`, Silero VAD v5, 45s YouTube SRT look-ahead + 5× batch Gemini MT, 429 circuit breaker + local fallback, one clip per voice and line, smart pause, cinema audio ducking |
@@ -30,7 +31,7 @@ flowchart LR
 | `src/offscreen/ai-worker.ts` | Isolated off-thread inference for Whisper, the Mozilla translator, WebLLM language models, NLLB-200, the tiny-ava voices, Neural Ezafe ALBERT ONNX, and Piper VITS ONNX |
 | `src/offscreen/auto-setup.ts`, `graphics-speed.ts` | The Auto setup: which models keep up with a video on this computer |
 | `native/translator/` | Small Rust wrapper around `fxtranslate`. `build.sh` compiles it to `public/wasm/translator.wasm`, which is committed, so a normal build needs no Rust |
-| `src/engines/` | Pluggable engines: `local-asr.ts`, `local-translator.ts`, `firefox-translator.ts`, `local-tts.ts`, `ava-voice.ts` (the small Persian voices), `local-ezafe.ts`, `local-speaker.ts`, `gemini-engine.ts`, `cloud-providers.ts`, `model-cache.ts`, `model-link.ts` (checks the link of a model that the user adds), `opfs.ts` (kept model files) |
+| `src/engines/` | Pluggable engines: `local-asr.ts`, `local-translator.ts`, `firefox-translator.ts`, `local-tts.ts`, `ava-voice.ts` (the small Persian voices), `local-ezafe.ts`, `local-speaker.ts`, `gemini-engine.ts`, `cloud-providers.ts`, `mimic-voice.ts` (voices in the Mimic 3 format), `patient-fetch.ts` (asks a busy model host again), `model-cache.ts`, `model-link.ts` (checks the link of a model that the user adds), `opfs.ts` (kept model files) |
 | `src/audio/` | Pure audio DSP: `silero-vad.ts`, `vad-chunker.ts` (16 kHz resampler + hysteresis + auto-fit rate), `voice-gender.ts` (autocorrelation F0 Male/Female detector), `speaker-features.ts` + `speaker-tracker.ts` (tell people apart by their voice prints), `audio-history.ts` (last 10 s of video sound), `playback-queue.ts` |
 | `src/content/` & `public/yt-bridge.js` | Isolated Shadow DOM RTL/LTR floating subtitle overlay, on-video mini bar, `<video>` sync, passive YouTube `/api/timedtext` `json3` bridge |
 | `src/shared/` | Shared types & 16 languages (`types.ts`), model lists (`tiers.ts`), setups (`presets.ts`), Mozilla's language pairs (`firefox-models.ts`), translation log (`translation-log.ts`), Iranian vs Dari G2P/colloquializer (`persian.ts`, `persian-g2p.ts`), dialect-locked prompts (`prompts.ts`), FA/EN i18n (`i18n.ts`), SRT/VTT exporter, transcript parser, diagnostic ring logger |
@@ -58,6 +59,7 @@ flowchart LR
 The video waits when the next line is not ready, or when the dub would run more than 1.2 s into the next line. If the person presses play while it waits, it does not wait again for 15 s of video.
 
 ## Choice of the Models
+- A change of the models, the languages or the source during a dub never stops the sound: the new model loads first, lines prepared before stay until their new version is ready.
 - **Auto** loads the small models first and measures how many seconds of work one second of speech needs. Up to 0.7 it keeps them. Above that it shows only subtitles.
 - With a graphics card and enough free memory it then measures how fast the card reads its memory and offers Gemma. The large download starts only after the user agrees.
 - While a dub runs, Auto checks the free memory at the start and at every new video. If it is low, the small translator takes over.

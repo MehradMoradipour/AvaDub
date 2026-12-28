@@ -1,3 +1,5 @@
+import { stripPersianDiacritics } from './persian-g2p';
+
 export interface GlossaryEntry {
   term: string;
   pronunciation?: string;
@@ -80,26 +82,90 @@ export function mergeGlossaryTerms(
   return out;
 }
 
+/** Persian endings that may follow a word without changing it, as in «کشورهای» or «کشورتون». */
+const PERSIAN_ENDINGS = '(?:\\u200c?(?:های|ها|هایی|یی|ی|مون|تون|شون|مان|تان|شان|م|ت|ش|و|رو|ای|ه|یه)){0,2}';
+const LATIN_ENDINGS = "(?:['’]?s)?";
+
+/** Finds a word with its usual endings, but not as a part of another word. */
+function matchWord(word: string): RegExp {
+  const endings = /[\u0600-\u06FF]/.test(word) ? PERSIAN_ENDINGS : LATIN_ENDINGS;
+  return new RegExp(
+    `(?<![\\p{L}\\p{N}\\u200c])${escapeRegex(word)}(?=${endings}(?![\\p{L}\\p{N}]))`,
+    'giu'
+  );
+}
+
+function replaceWord(text: string, word: string, replacement: string): string {
+  const replaced = text.replace(matchWord(word), () => replacement);
+  // «خطایی» becomes «اروری», because only words that end in a vowel take a second ی
+  const endsInVowel = /[اوهی]$/.test(stripPersianDiacritics(replacement));
+  return endsInVowel ? replaced : replaced.replaceAll(`${replacement}یی`, `${replacement}ی`);
+}
+
+/** Longer entries first, so "VS Code" wins over "Code". */
+function sortByLength(entries: GlossaryEntry[]): GlossaryEntry[] {
+  return [...entries].sort((a, b) => b.term.length - a.term.length);
+}
+
 /**
  * Applies user pronunciation overrides (`term = pronunciation`) to TTS input text
  * so brand names, technical acronyms, or names are pronounced accurately.
  */
 export function applyGlossaryPronunciation(text: string, customRawText: string): string {
-  if (!text || !customRawText || !customRawText.trim()) return text;
-  const entries = parseCustomGlossary(customRawText).filter((e) => Boolean(e.pronunciation));
-  if (entries.length === 0) return text;
+  return sortByLength(parseCustomGlossary(customRawText)).reduce(
+    (line, { term, pronunciation }) =>
+      pronunciation ? replaceWord(line, term, pronunciation) : line,
+    text
+  );
+}
 
-  // Match longer phrases first so multi-word terms take precedence over single words
-  entries.sort((a, b) => b.term.length - a.term.length);
+/** Invented words that the translation models copy as they are. */
+const STAND_INS = ['XQZ', 'XQV', 'XQJ'];
 
-  let out = text;
-  for (const entry of entries) {
-    const escaped = escapeRegex(entry.term);
-    const isAscii = /^[A-Za-z0-9._-]+$/.test(entry.term);
-    const re = isAscii
-      ? new RegExp(`\\b${escaped}\\b`, 'gi')
-      : new RegExp(escaped, 'g');
-    out = out.replace(re, entry.pronunciation!);
+const hasWord = (text: string, word: string) =>
+  stripPersianDiacritics(text).toLowerCase().includes(stripPersianDiacritics(word).toLowerCase());
+
+/**
+ * Translates a line and makes sure that the user's words are in the result. The local
+ * models take no word list, so the result is corrected: the word itself or its usual
+ * translation is replaced, and as a last step the line is translated with a stand-in.
+ */
+export async function translateWithGlossary(
+  text: string,
+  customRawText: string,
+  translate: (text: string) => Promise<string>,
+  translateWord: (word: string) => Promise<string> = translate
+): Promise<string> {
+  const used = sortByLength(parseCustomGlossary(customRawText)).filter(({ term }) =>
+    matchWord(term).test(text)
+  );
+  let line = await translate(text);
+  if (used.length === 0 || !line) return line;
+
+  const missing: GlossaryEntry[] = [];
+  for (const entry of used) {
+    const wanted = entry.pronunciation ?? entry.term;
+    if (hasWord(line, wanted)) continue;
+    const usual = (await translateWord(entry.term)).replace(/[.!?؟،\s]+$/, '');
+    const corrected = [entry.term, usual]
+      .filter(Boolean)
+      .reduce((result, word) => replaceWord(result, word, wanted), line);
+    if (corrected === line) missing.push(entry);
+    line = corrected;
   }
-  return out;
+  if (missing.length === 0 || missing.length > STAND_INS.length) return line;
+
+  const marked = missing.reduce(
+    (result, { term }, index) => replaceWord(result, term, STAND_INS[index]),
+    text
+  );
+  const translated = await translate(marked);
+  if (!missing.every((_, index) => translated.includes(STAND_INS[index]))) return line;
+  return used.reduce((result, { term, pronunciation }) => {
+    const wanted = pronunciation ?? term;
+    const index = missing.findIndex((entry) => entry.term === term);
+    return index < 0
+      ? replaceWord(result, term, wanted)
+      : result.replace(new RegExp(`${STAND_INS[index]}s?`, 'g'), () => wanted);
+  }, translated);
 }

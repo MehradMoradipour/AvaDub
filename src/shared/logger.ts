@@ -103,9 +103,7 @@ export function buildGitHubIssueUrl(title: string, reportBody: string): string {
   const url = new URL(REPO_ISSUES_URL);
   url.searchParams.set('template', 'bug_report.yml');
   url.searchParams.set('title', title);
-  url.searchParams.set(
-    'body',
-    `### What happened?\n(Describe briefly what happened)\n\n### Diagnostic Logs\n\`\`\`\n${trimmedBody}\n\`\`\``
-  );
+  // Fields of a GitHub form are filled by their id. `body` works only without a form.
+  url.searchParams.set('logs', trimmedBody);
   return url.toString();
 }

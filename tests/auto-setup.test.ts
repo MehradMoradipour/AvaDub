@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type AutoSteps, chooseSetup, hasRoomForModel } from '../src/offscreen/auto-setup';
 import { getGraphicsCardModel } from '../src/shared/presets';
-import { FIREFOX_MODEL_ID } from '../src/shared/tiers';
+import { FIREFOX_MODEL_ID, NLLB_MODEL_ID } from '../src/shared/tiers';
 import {
   type AvaDubSettings,
   DEFAULT_SETTINGS,
@@ -55,7 +55,9 @@ describe('Auto setup', () => {
       presetId: 'light',
       workPerSpeechSecond: 0.2,
       upgrade: null,
+      computer: { cores: 8, memory: MEMORY, graphicsSpeed: null },
     });
+    expect(result.nextStep.en).toContain('found no graphics card');
     expect(settings).toMatchObject({ autoMode: true, mtModelId: FIREFOX_MODEL_ID });
   });
 
@@ -76,12 +78,49 @@ describe('Auto setup', () => {
     expect(computer.loaded).toEqual([FIREFOX_MODEL_ID]);
   });
 
-  it('offers no large model for a slow graphics card or little memory', async () => {
-    const slow = await run(createComputer({ work: () => 0.2, graphicsSpeed: 5 }));
-    expect(slow.result.upgrade).toBeNull();
-    const small = { totalMB: 8000, freeMB: 1500 };
-    const full = await run(createComputer({ work: () => 0.2 }), small);
-    expect(full.result.upgrade).toBeNull();
+  it('says why it offers no large model', async () => {
+    const offer = async (options: { graphicsSpeed?: number; memory?: DeviceMemory }) => {
+      const computer = createComputer({ work: () => 0.2, graphicsSpeed: options.graphicsSpeed });
+      const { result } = await run(computer, options.memory);
+      return { hasUpgrade: result.upgrade !== null, text: result.nextStep.en };
+    };
+    const slow = await offer({ graphicsSpeed: 5 });
+    expect(slow).toMatchObject({ hasUpgrade: false, text: expect.stringContaining('manages 5') });
+    const small = await offer({ memory: { totalMB: 4000, freeMB: 3000 } });
+    expect(small).toMatchObject({ hasUpgrade: false, text: expect.stringContaining('8 GB') });
+    const full = await offer({ memory: { totalMB: 8000, freeMB: 1500 } });
+    expect(full).toMatchObject({
+      hasUpgrade: false,
+      text: expect.stringContaining('Close other programs'),
+    });
+    // The speed is only an estimate, so a card that is nearly fast enough gets the offer
+    const doubtful = await offer({ graphicsSpeed: 8 });
+    expect(doubtful).toMatchObject({
+      hasUpgrade: true,
+      text: expect.stringContaining('may be too slow'),
+    });
+  });
+
+  it('offers the large model on a Mac with 16 GB that shows little free memory', async () => {
+    // macOS fills the memory with files and gives it back when a program needs it
+    const { result } = await run(createComputer({ work: () => 0.2 }), {
+      totalMB: 16384,
+      freeMB: 2500,
+    });
+    expect(result.upgrade?.presetId).toBe('better-translation');
+  });
+
+  it('always has a next step in both languages and names what it changed', async () => {
+    const settings = { ...DEFAULT_SETTINGS, autoMode: false, mtModelId: NLLB_MODEL_ID };
+    for (const work of [0.2, 1.4]) {
+      const { steps } = createComputer({ work: () => work, hardware: { hasWebGPU: false } });
+      const { result } = await chooseSetup(settings, MEMORY, false, steps);
+      expect(result.nextStep.en).not.toBe('');
+      expect(result.nextStep.fa).toMatch(/[\u0600-\u06FF]/);
+      expect(result.before.mtModelId).toBe(NLLB_MODEL_ID);
+      expect(result.after.mtModelId).toBe(FIREFOX_MODEL_ID);
+      expect(result.after.outputMode).toBe(work > 1 ? 'subtitles' : 'dub-and-subtitles');
+    }
   });
 
   it('tests a large model after the download and keeps it only when it is fast enough', async () => {

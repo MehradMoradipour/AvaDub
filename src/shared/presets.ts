@@ -1,13 +1,19 @@
 import {
+  ACCURATE_LISTENING_MODEL_ID,
+  BEST_LISTENING_MODEL_ID,
   FIREFOX_MODEL_ID,
   getVoiceForLanguage,
+  GEMMA_2_MODEL_ID,
   GEMMA_MODEL_ID,
   GEMMA_OLDER_GPU_MODEL_ID,
   LISTENING_MODEL_ID,
+  NLLB_MODEL_ID,
+  TINY_LISTENING_MODEL_ID,
 } from './tiers';
 import type {
   AsrProvider,
   AvaDubSettings,
+  DeviceMemory,
   HardwareCapabilities,
   MtProvider,
   OutputMode,
@@ -20,9 +26,8 @@ export interface ModelPreset {
   id: string;
   name: Record<UiLanguage, string>;
   detail: Record<UiLanguage, string>;
-  /** True when it sends text or sound to a service that needs an API key. */
-  needsKey?: boolean;
-  isRecommended?(hardware: HardwareCapabilities | null): boolean;
+  /** Which list shows it. The online ones send text or sound to a service with an API key. */
+  group: 'simple' | 'level' | 'online';
   isActive(settings: AvaDubSettings, hardware: HardwareCapabilities | null): boolean;
   apply(
     settings: AvaDubSettings,
@@ -55,25 +60,42 @@ function setOutput(outputMode: OutputMode): Partial<AvaDubSettings> {
   };
 }
 
-function useLocalModels(settings: AvaDubSettings, mtModelId: string): Partial<AvaDubSettings> {
+/** Every step runs here again. The models and the voice chosen before stay. */
+export const ALL_LOCAL = {
+  engineMode: 'local',
+  asrProvider: 'local',
+  mtProvider: 'local',
+  ttsProvider: 'local',
+} satisfies Partial<AvaDubSettings>;
+
+export function isAllLocal(settings: AvaDubSettings): boolean {
+  return usesProviders(settings, 'local', 'local', 'local');
+}
+
+function useLocalModels(
+  settings: AvaDubSettings,
+  mtModelId: string,
+  asrModelId = LISTENING_MODEL_ID
+): Partial<AvaDubSettings> {
   return {
-    engineMode: 'local',
+    ...ALL_LOCAL,
     autoMode: false,
-    asrProvider: 'local',
-    mtProvider: 'local',
-    ttsProvider: 'local',
-    asrModelId: LISTENING_MODEL_ID,
+    asrModelId,
     mtModelId,
     ttsModelId: getVoiceForLanguage(settings.ttsModelId, settings.targetLang),
     ...setOutput(settings.outputMode === 'subtitles' ? 'dub-and-subtitles' : settings.outputMode),
   };
 }
 
-function usesLocalModels(settings: AvaDubSettings, mtModelIds: string[]): boolean {
+function usesLocalModels(
+  settings: AvaDubSettings,
+  mtModelIds: string[],
+  asrModelId = LISTENING_MODEL_ID
+): boolean {
   return (
     !settings.autoMode &&
-    usesProviders(settings, 'local', 'local', 'local') &&
-    settings.asrModelId === LISTENING_MODEL_ID &&
+    isAllLocal(settings) &&
+    settings.asrModelId === asrModelId &&
     mtModelIds.includes(settings.mtModelId)
   );
 }
@@ -86,22 +108,101 @@ function useOnlineServices(settings: AvaDubSettings): Partial<AvaDubSettings> {
   };
 }
 
+/** One of the four steps from small to large models. */
+function createLevel(
+  id: string,
+  name: ModelPreset['name'],
+  detail: ModelPreset['detail'],
+  asrModelId: string,
+  mtModelIds: string[],
+  pickModel: (hardware: HardwareCapabilities | null) => string = () => mtModelIds[0]
+): ModelPreset {
+  return {
+    id,
+    name,
+    detail,
+    group: 'level',
+    isActive: (settings) =>
+      usesLocalModels(settings, mtModelIds, asrModelId) && settings.outputMode !== 'subtitles',
+    apply: (settings, hardware) => useLocalModels(settings, pickModel(hardware), asrModelId),
+  };
+}
+
+const LEVELS = [
+  createLevel(
+    'ultra-light',
+    { en: 'Ultra Light', fa: 'فوق سبک' },
+    {
+      en: 'The smallest models. For old laptops with little memory.',
+      fa: 'کوچک‌ترین مدل‌ها. برای لپ‌تاپ‌های قدیمی با حافظه کم.',
+    },
+    TINY_LISTENING_MODEL_ID,
+    [FIREFOX_MODEL_ID]
+  ),
+  createLevel(
+    'balanced',
+    { en: 'Balanced', fa: 'متعادل' },
+    {
+      en: 'NLLB-200 translates on the processor. Often better than the small translator, but takes seconds per line.',
+      fa: 'NLLB-200 روی پردازنده ترجمه می‌کند. اغلب از مترجم کوچک بهتر است، ولی هر جمله چند ثانیه طول می‌کشد.',
+    },
+    LISTENING_MODEL_ID,
+    [NLLB_MODEL_ID]
+  ),
+  createLevel(
+    'high-quality',
+    { en: 'High Quality', fa: 'کیفیت بالا' },
+    {
+      en: 'Hears more exactly and translates with Gemma 2. Needs a graphics card and 8 GB of memory.',
+      fa: 'دقیق‌تر می‌شنود و با Gemma 2 ترجمه می‌کند. کارت گرافیک و ۸ گیگابایت حافظه لازم دارد.',
+    },
+    ACCURATE_LISTENING_MODEL_ID,
+    [GEMMA_2_MODEL_ID]
+  ),
+  createLevel(
+    'max-quality',
+    { en: 'Maximum Quality', fa: 'بالاترین کیفیت' },
+    {
+      en: 'The best listening model and Gemma 4. Needs a fast graphics card and 16 GB of memory.',
+      fa: 'بهترین مدل شنیدن و Gemma 4. کارت گرافیک سریع و ۱۶ گیگابایت حافظه لازم دارد.',
+    },
+    BEST_LISTENING_MODEL_ID,
+    [GEMMA_MODEL_ID, GEMMA_OLDER_GPU_MODEL_ID],
+    (hardware) => getGraphicsCardModel(hardware) ?? GEMMA_MODEL_ID
+  ),
+];
+
+/** The highest level this computer can carry, judged by its parts and not by a test. */
+export function recommendLevel(
+  hardware: HardwareCapabilities | null,
+  memory: DeviceMemory | null
+): string {
+  const cores = hardware?.hardwareConcurrency ?? 0;
+  // A computer sold with 8 or 16 GB reports a little less
+  const memoryGB = (memory ? memory.totalMB / 1000 : (hardware?.deviceMemoryGB ?? 0)) + 1;
+  if (hardware?.hasWebGPU && memoryGB >= 16 && cores >= 10) return 'max-quality';
+  if (hardware?.hasWebGPU && hardware.hasShaderF16 && memoryGB >= 8 && cores >= 8) {
+    return 'high-quality';
+  }
+  return memoryGB >= 8 && cores >= 6 ? 'balanced' : 'ultra-light';
+}
+
 export const PRESETS: ModelPreset[] = [
   {
     id: 'auto',
+    group: 'simple',
     name: { en: 'Auto', fa: 'خودکار' },
     detail: {
       en: 'Tests this computer and takes the best models that keep up with the video.',
       fa: 'این رایانه را امتحان می‌کند و بهترین مدل‌هایی را برمی‌دارد که به ویدیو می‌رسند.',
     },
-    isRecommended: () => true,
-    isActive: (settings) =>
-      settings.autoMode && usesProviders(settings, 'local', 'local', 'local'),
+    isActive: (settings) => settings.autoMode && isAllLocal(settings),
     // The models that work everywhere, until the test has found better ones
     apply: (settings) => ({ ...useLocalModels(settings, FIREFOX_MODEL_ID), autoMode: true }),
   },
   {
     id: 'light',
+    group: 'simple',
     name: { en: 'Light', fa: 'سبک' },
     detail: {
       en: 'Small models for any laptop. No graphics card needed.',
@@ -113,6 +214,7 @@ export const PRESETS: ModelPreset[] = [
   },
   {
     id: 'better-translation',
+    group: 'simple',
     name: { en: 'Better Translation', fa: 'ترجمه بهتر' },
     detail: {
       en: 'Gemma 4 writes more natural spoken Persian. Needs a good graphics card and a 2.8 GB download.',
@@ -126,6 +228,7 @@ export const PRESETS: ModelPreset[] = [
   },
   {
     id: 'subtitles-only',
+    group: 'simple',
     name: { en: 'Subtitles Only', fa: 'فقط زیرنویس' },
     detail: {
       en: 'Translates without a voice. For very old laptops.',
@@ -138,6 +241,7 @@ export const PRESETS: ModelPreset[] = [
       ...setOutput('subtitles'),
     }),
   },
+  ...LEVELS,
   {
     id: 'gemini-translation',
     name: { en: 'Gemini Translation', fa: 'ترجمه با Gemini' },
@@ -145,7 +249,7 @@ export const PRESETS: ModelPreset[] = [
       en: 'Gemini translates. Speech and voice stay on this computer.',
       fa: 'Gemini ترجمه می‌کند. تشخیص گفتار و صدا روی همین رایانه می‌ماند.',
     },
-    needsKey: true,
+    group: 'online',
     isActive: (settings) => usesProviders(settings, 'local', 'gemini', 'local'),
     apply: (settings) => ({ ...useOnlineServices(settings), mtProvider: 'gemini' }),
   },
@@ -156,7 +260,7 @@ export const PRESETS: ModelPreset[] = [
       en: 'Speech, translation and voice run at Google. No download.',
       fa: 'گفتار، ترجمه و صدا در سرویس گوگل انجام می‌شود. بدون دانلود.',
     },
-    needsKey: true,
+    group: 'online',
     isActive: (settings) => usesProviders(settings, 'gemini', 'gemini', 'gemini'),
     apply: (settings) => ({
       ...useOnlineServices(settings),
@@ -172,7 +276,7 @@ export const PRESETS: ModelPreset[] = [
       en: 'ElevenLabs speaks. Speech recognition stays on this computer.',
       fa: 'ElevenLabs حرف می‌زند. تشخیص گفتار روی همین رایانه می‌ماند.',
     },
-    needsKey: true,
+    group: 'online',
     isActive: (settings) => settings.ttsProvider === 'elevenlabs',
     apply: (settings) => ({
       ...useOnlineServices(settings),
