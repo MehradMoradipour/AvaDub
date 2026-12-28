@@ -152,7 +152,7 @@ export class AvaDub {
     const tabId = await this.browser.background.evaluate(async (url) => {
       const [tab] = await chrome.tabs.query({ url });
       return tab.id!;
-    }, `${YOUTUBE}/*`);
+    }, this.video.url());
     const { settings } = await this.getState();
     const answer = await this.send<{ ok: boolean }>({ type: 'AVADUB_START_TAB', tabId, settings });
     expect(answer).toMatchObject({ ok: true });

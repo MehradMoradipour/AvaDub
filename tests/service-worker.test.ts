@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SESSION_LOG_STORAGE_KEY } from '../src/shared/session-log';
+import { DEFAULT_SETTINGS } from '../src/shared/types';
 import type { RuntimeMessage } from '../src/shared/types';
 
 type Listener = (
@@ -20,7 +21,11 @@ function createStorageArea(data: Record<string, unknown>) {
 }
 
 /** Loads a fresh worker, as the browser does after it stopped the last one. */
-async function wakeWorker(stores: { local: object; session: object }, running = true) {
+async function wakeWorker(
+  stores: { local: object; session: object },
+  running = true,
+  startCapture = async (_tabId: number) => ({ ok: true })
+) {
   let listener: Listener | undefined;
   const sent: RuntimeMessage[] = [];
   const toTab: RuntimeMessage[] = [];
@@ -36,12 +41,17 @@ async function wakeWorker(stores: { local: object; session: object }, running = 
       onMessage: { addListener: (fn: Listener) => (listener = fn) },
       sendMessage: async (message: RuntimeMessage) => {
         sent.push(message);
+        if (message.type === 'OFFSCREEN_START_CAPTURE') return startCapture(message.tabId);
         return message.type === 'OFFSCREEN_GET_STATE'
           ? { ok: true, state: { isRunning: true, activeTabId: TAB, status: 'listening' } }
           : { ok: true };
       },
     },
+    tabCapture: {
+      getMediaStreamId: (_options: unknown, reply: (id: string) => void) => reply('stream'),
+    },
     tabs: {
+      get: async () => ({ url: 'https://www.youtube.com/watch?v=fixture' }),
       onRemoved: { addListener: vi.fn() },
       sendMessage: async (_tab: number, message: RuntimeMessage) => void toTab.push(message),
     },
@@ -79,6 +89,28 @@ describe('Background worker after the browser stopped it', () => {
     stores = { local: {}, session: {} };
   });
 
+  it.each([true, false])('ignores a superseded capture acknowledgement (ok=%s)', async ok => {
+    let reply!: (result: { ok: boolean }) => void;
+    const first = new Promise<{ ok: boolean }>(resolve => { reply = resolve; });
+    let started!: () => void;
+    const pending = new Promise<void>(resolve => { started = resolve; });
+    const { dispatch, toTab } = await wakeWorker(stores, true, async id => {
+      if (id !== TAB) return { ok: true };
+      started();
+      return first;
+    });
+    const start = (tabId: number) =>
+      dispatch({ type: 'AVADUB_START_TAB', tabId, settings: DEFAULT_SETTINGS });
+    const old = start(TAB);
+    await pending;
+    await dispatch({ type: 'AVADUB_STOP' });
+    await start(TAB + 1);
+    const before = toTab.length;
+    reply({ ok });
+    expect(await old).toMatchObject({ state: { isRunning: true, activeTabId: TAB + 1 } });
+    expect(toTab).toHaveLength(before);
+  });
+
   it('still forwards the video position of the running tab', async () => {
     const { dispatch, sent } = await wakeWorker(stores);
     const sync = {
@@ -92,6 +124,16 @@ describe('Background worker after the browser stopped it', () => {
     await dispatch({ type: 'CONTENT_VIDEO_SYNC', sync }, TAB + 1);
     await flush();
     expect(sent.filter((message) => message.type === 'OFFSCREEN_VIDEO_SYNC')).toHaveLength(1);
+  });
+
+  it('ignores a stale stop and subtitle from another tab after wake', async () => {
+    const { dispatch, sent, toTab } = await wakeWorker(stores);
+    await dispatch({ type: 'CONTENT_REQUEST_STOP' }, TAB + 1);
+    await dispatch({ ...subtitle('old'), tabId: TAB + 1 });
+    const result = await dispatch({ type: 'AVADUB_EXPORT_SUBTITLES' });
+    expect(result).toMatchObject({ subtitles: [] });
+    expect(sent.some(m => m.type === 'OFFSCREEN_STOP_CAPTURE')).toBe(false);
+    expect(toTab).toHaveLength(0);
   });
 
   it('still stops the dub and tells the tab', async () => {

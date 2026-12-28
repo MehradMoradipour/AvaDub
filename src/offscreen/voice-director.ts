@@ -145,10 +145,13 @@ export class VoiceDirector {
 
   /** Waits for the start of the line, then answers with the voice of the person speaking. */
   async chooseVoice(line: HeardLine): Promise<string | null> {
+    const video = this.videoNumber;
     const pcm = await this.listen(line, DECIDE_MS);
+    if (video !== this.videoNumber) return null;
     if (computeRms(pcm) < QUIET_RMS) return this.current?.voiceId ?? null;
 
     const print = await this.askForVoicePrint(pcm);
+    if (video !== this.videoNumber) return null;
     const speaker = print && this.tracker.find(print);
     const member = speaker && this.cast.get(speaker.id);
     if (speaker && member) {

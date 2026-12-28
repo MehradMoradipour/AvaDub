@@ -53,6 +53,52 @@ test('listens to the video when it has no captions', async ({ app }) => {
   await app.waitForClips();
 });
 
+test('a quick change to another tab brings no line of the last dub and keeps the models', async ({ app }) => {
+  // Without captions, a line is nearly always in work when the dub stops
+  await app.openVideo('no-captions');
+  await app.startDub(1);
+  const lastVideo = app.video;
+  const { length: started } = await app.getCalls('INIT_ENV');
+
+  await app.openVideo();
+  await Promise.all([app.send({ type: 'AVADUB_STOP' }), app.startDub(3)]);
+  const { state } = await app.getState();
+  expect(state).toMatchObject({ isRunning: true, lastError: null });
+  for (const { sourceText } of state.recentSubtitles) expect(LINES).toContain(sourceText);
+  await app.waitForClips();
+  // A model that is loaded again needs a new worker
+  expect(await app.getCalls('INIT_ENV')).toHaveLength(started);
+
+  const isShown = await lastVideo.evaluate(() => {
+    const { shadowRoot } = document.getElementById('avadub-subtitle-overlay-host')!;
+    return ['box', 'pill'].map(
+      (name) => getComputedStyle(shadowRoot!.querySelector(`.avadub-${name}`)!).display !== 'none'
+    );
+  });
+  expect(isShown).toEqual([false, false]);
+});
+
+test('ends in the last state after many quick clicks on Stop and Start', async ({ app }) => {
+  await app.openVideo();
+  await app.startDub(1);
+  for (let i = 0; i < 4; i++) {
+    void app.send({ type: 'AVADUB_STOP' });
+    void app.startDub(0);
+    await sleep(i * 60);
+  }
+  await app.waitForLines(2);
+  expect((await app.getState()).state).toMatchObject({ isRunning: true, lastError: null });
+
+  void app.startDub(0);
+  await sleep(50);
+  await app.send({ type: 'AVADUB_STOP' });
+  await sleep(3000);
+  expect((await app.getState()).state.isRunning).toBe(false);
+  const { length } = (await app.getRecording()).clips;
+  await sleep(4000);
+  expect((await app.getRecording()).clips).toHaveLength(length);
+});
+
 test('goes on after the browser stopped the background worker', async ({ app }) => {
   await app.openVideo();
   await app.startDub(1);
