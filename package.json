@@ -1,6 +1,6 @@
 {
   "name": "avadub",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Free, open-source, local-first real-time audio translation & dubbing Chrome extension with scalable local AI models and first-class Persian (Farsi) support.",
   "private": true,
   "type": "module",
