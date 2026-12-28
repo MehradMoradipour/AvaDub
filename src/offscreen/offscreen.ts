@@ -33,15 +33,13 @@ import {
   mergeGlossaryTerms,
 } from '../shared/glossary';
 import { RingLogger } from '../shared/logger';
-import { preparePersianForTts } from '../shared/persian';
+import { isModelInstalled } from '../shared/model-needs';
+import { preparePersianForReading, preparePersianForTts } from '../shared/persian';
 import { stripPersianDiacritics } from '../shared/persian-g2p';
 import { describeBrowser, SessionRecorder } from '../shared/session-log';
 import { getVoicePool, pickSubstitute } from '../shared/speaker-voices';
 import { STATUS_DETAIL } from '../shared/status-text';
-import {
-  FIREFOX_MODEL_ID,
-  setCustomModels,
-} from '../shared/tiers';
+import { FIREFOX_MODEL_ID, isAvaVoice, setCustomModels } from '../shared/tiers';
 import type { TimedSentenceCue, VideoContextPack } from '../shared/transcript';
 import {
   addTranslation,
@@ -527,7 +525,7 @@ class OffscreenPipelineController {
   }
 
   private handleModelProgress(p: ModelProgress): void {
-    const alreadyCached = Boolean(this.storage?.models[p.modelId]?.cached);
+    const alreadyCached = isModelInstalled(p.modelId, this.storage);
     const effectiveStatus =
       p.status === 'downloading' && alreadyCached ? 'loading' : p.status;
     const normalized: ModelProgress = { ...p, status: effectiveStatus };
@@ -632,7 +630,7 @@ class OffscreenPipelineController {
         ...this.apiUsage,
         dailyLimitHit: true,
         autoFallbackActive: true,
-        rateLimitMessage: `${parsed.shortReason} — switched to Local Mana voice`,
+        rateLimitMessage: `${parsed.shortReason} — switched to the local voice`,
       };
       this.log('warn', 'api', this.apiUsage.rateLimitMessage);
       this.emitState({ apiUsage: { ...this.apiUsage } });
@@ -1071,8 +1069,7 @@ class OffscreenPipelineController {
       ...(needLocalTts ? [settings.ttsModelId] : []),
     ];
     const anyUncached = localIdsToCheck.some((id) => {
-      const info = this.storage?.models[id];
-      return info && !info.cached;
+      return this.storage !== null && !isModelInstalled(id, this.storage);
     });
 
     this.emitState({ isDownloading: true, lastError: null });
@@ -1794,7 +1791,7 @@ class OffscreenPipelineController {
       const choice = await chooseSetup(settings, memory, allowLargeDownload, {
         setPhase: (phase) => this.setAuto(phase),
         detectHardware: () => this.detectHardware(),
-        isDownloaded: (modelId) => Boolean(this.storage?.models[modelId]?.cached),
+        isDownloaded: (modelId) => isModelInstalled(modelId, this.storage),
         load: async (candidate) => {
           stopIfCancelled();
           await this.preloadModels(candidate, false);
@@ -2508,7 +2505,7 @@ class OffscreenPipelineController {
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         if (this.handleGeminiFailure('tts', msg)) {
-          // Daily limit hit -> fall through immediately to Local Piper Mana voice below!
+          // Daily limit hit -> fall through immediately to the local voice below!
           if (!this.geminiTtsDailyBlocked) {
             return { wavBuffer: null, effectiveRate: baseRate };
           }
@@ -2556,11 +2553,7 @@ class OffscreenPipelineController {
     // The daily limit of Gemini can also be reached with this line
     const localVoice = resolveVoiceId(voiceId, targetLang);
     await this.loadLocalVoice(localVoice, targetLang);
-    const phonemeIds = await this.getPhonemes(
-      textWithGlossary,
-      targetLang,
-      this.readyVoices.get(localVoice) ?? (isPersian ? 'fa' : 'en-us')
-    );
+    const phonemeIds = await this.getPhonemes(textWithGlossary, targetLang, localVoice);
     if (phonemeIds.length === 0) return { wavBuffer: null, effectiveRate: baseRate };
 
     const effectiveRate =
@@ -2599,21 +2592,30 @@ class OffscreenPipelineController {
   private async getPhonemes(
     text: string,
     targetLang: TargetLanguageCode,
-    espeakVoice: string
+    voiceId: string
   ): Promise<number[]> {
-    const key = `${targetLang}|${text}`;
+    const readsItself = isAvaVoice(voiceId);
+    const key = `${targetLang}|${readsItself}|${text}`;
     const known = this.phonemes.get(key);
     if (known) return known;
 
+    const dialect = targetLang === 'prs' ? 'prs' : 'fa';
     let prepared = text;
-    if (isPersianLanguage(targetLang)) {
+    if (readsItself) {
+      prepared = preparePersianForReading(text, dialect);
+    } else if (isPersianLanguage(targetLang)) {
       // Layer 1: Real neural Persian Ezafe ONNX (abreza/persian-ezafe-albert, ~75 ms)
       const withNeuralEzafe = await this.mtWorker.call<string>({ type: 'ADD_NEURAL_EZAFE', text });
       // Layer 2: Dialect-aware Iranian/Dari phonology, colloquialization & spoken numbers
-      prepared = preparePersianForTts(withNeuralEzafe, targetLang === 'prs' ? 'prs' : 'fa');
+      prepared = preparePersianForTts(withNeuralEzafe, dialect);
     }
     if (!prepared) return [];
-    const phonemeIds = await this.phonemizeText(prepared, espeakVoice);
+    const phonemeIds = readsItself
+      ? await this.mtWorker.call<number[]>({ type: 'READ_TEXT', text: prepared })
+      : await this.phonemizeText(
+          prepared,
+          this.readyVoices.get(voiceId) ?? (isPersianLanguage(targetLang) ? 'fa' : 'en-us')
+        );
     this.phonemes.set(key, phonemeIds);
     if (this.phonemes.size > MAX_PHONEME_ENTRIES) {
       this.phonemes.delete(this.phonemes.keys().next().value!);

@@ -8,12 +8,12 @@ import {
 } from '../src/shared/persian';
 import {
   appendEzafe,
-  colloquializeIranianPersian,
   numberToPersianWords,
   stripPersianDiacritics,
   transliterateLatinToPersianPhonetic,
   vocalizePersianForTts,
 } from '../src/shared/persian-g2p';
+import { colloquializeIranianPersian } from '../src/shared/spoken-persian';
 import { buildTtsTranslationSystemPrompt } from '../src/shared/prompts';
 import {
   exportSubtitlesToSrt,

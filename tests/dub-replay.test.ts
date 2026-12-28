@@ -15,10 +15,10 @@ const TICK_MS = 50;
 const WOMAN = 210;
 const MAN = 110;
 const SECOND_MAN = 135;
-const MANA = DEFAULT_SETTINGS.femaleVoiceId;
-const GANJI = DEFAULT_SETTINGS.maleVoiceId;
-const AMIR = 'fa_IR-amir-medium';
-const voices = [MANA, GANJI, AMIR, 'en_US-hfc_female-medium', 'fa_IR-magnoliasis-medium'];
+const PARISA = DEFAULT_SETTINGS.femaleVoiceId;
+const PERSIAN_MAN = DEFAULT_SETTINGS.maleVoiceId;
+const GANJI = 'fa_IR-ganji-medium';
+const voices = [PARISA, PERSIAN_MAN, GANJI, 'en_US-hfc_female-medium', 'fa_IR-magnoliasis-medium'];
 
 interface Line {
   startMs: number;
@@ -68,6 +68,9 @@ class FakeWorker {
         await delay(400);
         data = req.text;
       } else if (req.type === 'ADD_NEURAL_EZAFE') data = req.text;
+      else if (req.type === 'READ_TEXT') {
+        data = [parseInt(req.text as string, 10), ...Array(39).fill(1)];
+      }
       else if (req.type === 'SYNTHESIZE_PHONEMES') {
         await delay(500);
         const samples = new Float32Array((clipMsPerLine / (req.rate as number)) * 22.05);
@@ -265,7 +268,10 @@ describe('Dub of a video with captions', () => {
       configurable: true,
       value: { getUserMedia: async () => ({ getTracks: () => [] }) },
     });
-    vi.doMock('../src/shared/persian', () => ({ preparePersianForTts: (text: string) => text }));
+    vi.doMock('../src/shared/persian', () => ({
+      preparePersianForTts: (text: string) => text,
+      preparePersianForReading: (text: string) => text,
+    }));
     await import('../src/offscreen/offscreen');
   });
 
@@ -284,7 +290,7 @@ describe('Dub of a video with captions', () => {
     await start(lines);
     await playTo(lines, 55000);
 
-    const expected = lines.map(({ pitch }) => (pitch === MAN ? GANJI : MANA));
+    const expected = lines.map(({ pitch }) => (pitch === MAN ? PERSIAN_MAN : PARISA));
     expect(lines.map((_, i) => voiceOf(i)[0])).toEqual(expected);
     expect(speakers).toHaveLength(2);
   });
@@ -296,7 +302,7 @@ describe('Dub of a video with captions', () => {
     await start(lines, { speakerCount: '3' });
     await playTo(lines, 43000);
 
-    const expected: Record<number, string> = { [MAN]: GANJI, [SECOND_MAN]: AMIR, [WOMAN]: MANA };
+    const expected: Record<number, string> = { [MAN]: PERSIAN_MAN, [SECOND_MAN]: GANJI, [WOMAN]: PARISA };
     const isRight = lines.map(({ pitch }, i) => voiceOf(i)[0] === expected[pitch]);
     // The voice of the second man is still loading when he speaks for the first time
     expect(isRight.slice(2)).not.toContain(false);
@@ -309,7 +315,7 @@ describe('Dub of a video with captions', () => {
     await start(lines);
     await playTo(lines, 32000);
     expect(lines.map((_, i) => voiceOf(i)[0])).toEqual(
-      lines.map(({ pitch }) => (pitch === MAN ? GANJI : MANA))
+      lines.map(({ pitch }) => (pitch === MAN ? PERSIAN_MAN : PARISA))
     );
   });
 
@@ -319,7 +325,7 @@ describe('Dub of a video with captions', () => {
     await playTo(lines, 47000);
     for (const [i, line] of lines.entries()) {
       const clip = played.find((item) => item.line === i)!;
-      expect(clip.voice).toBe(GANJI);
+      expect(clip.voice).toBe(PERSIAN_MAN);
       if (i >= 4) expect(clip.atMs - line.startMs).toBeLessThan(400);
     }
   });
@@ -329,12 +335,12 @@ describe('Dub of a video with captions', () => {
     await start(lines);
     await playTo(lines, 16100);
     expect(speakers).toHaveLength(2);
-    expect(voiceOf(3)).toEqual([AMIR]);
+    expect(voiceOf(3)).toEqual([GANJI]);
 
     const [first, second] = speakers;
     send({ type: 'OFFSCREEN_MERGE_SPEAKERS', speakers: [first.id, second.id] });
     await playTo(lines, 32000);
-    expect([5, 6, 7].flatMap(voiceOf)).toEqual([GANJI, GANJI, GANJI]);
+    expect([5, 6, 7].flatMap(voiceOf)).toEqual([PERSIAN_MAN, PERSIAN_MAN, PERSIAN_MAN]);
     expect(speakers).toHaveLength(1);
   });
 
@@ -416,7 +422,7 @@ describe('Dub of a video with captions', () => {
     // The voices load while the first people speak
     await playTo(lines, 40000);
     expect(transcribed).toBe(6);
-    expect([3, 4, 5].map((line) => voiceOf(line)[0])).toEqual([MANA, GANJI, AMIR]);
+    expect([3, 4, 5].map((line) => voiceOf(line)[0])).toEqual([PARISA, PERSIAN_MAN, GANJI]);
   });
 
   it('downloads all voices and the speaker model when the person asks for it', async () => {
@@ -424,7 +430,7 @@ describe('Dub of a video with captions', () => {
     send({ type: 'OFFSCREEN_PRELOAD_MODELS', settings });
     await vi.advanceTimersByTimeAsync(5000);
     // The chosen voice comes with the main models
-    expect(loaded).toEqual([GANJI, 'speaker model']);
+    expect(loaded).toEqual([PERSIAN_MAN, 'speaker model']);
 
     send({ type: 'OFFSCREEN_PRELOAD_MODELS', settings: DEFAULT_SETTINGS });
     await vi.advanceTimersByTimeAsync(5000);

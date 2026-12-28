@@ -11,16 +11,20 @@ import {
   isPersianLanguage,
   type TargetLanguageCode,
 } from '../shared/types';
-import { DEFAULT_ENGLISH_VOICE, DEFAULT_PERSIAN_VOICE, findCustomModel } from '../shared/tiers';
+import {
+  DEFAULT_ENGLISH_VOICE,
+  DEFAULT_PERSIAN_VOICE,
+  findCustomModel,
+  isAvaVoice,
+} from '../shared/tiers';
+import { AvaVoice } from './ava-voice';
 import { PIPER_OPFS_DIR } from './model-cache';
+import { loadModelFile } from './opfs';
 
 const HF_RHASSPY_PIPER_BASE =
   'https://huggingface.co/rhasspy/piper-voices/resolve/main';
-const HF_MANA_PIPER_BASE =
-  'https://huggingface.co/MahtaFetrat/Mana-Persian-Piper/resolve/main';
 
 export const PIPER_VOICE_URLS: Record<string, string> = {
-  'fa_IR-mana-medium': `${HF_MANA_PIPER_BASE}/fa_IR-mana-medium.onnx`,
   'fa_IR-magnoliasis-medium': `${HF_RHASSPY_PIPER_BASE}/fa/fa_IR/magnoliasis/medium/fa_IR-magnoliasis-medium.onnx`,
   'fa_IR-mantatts-par': 'https://huggingface.co/kiarashQ/fa-ir-tts-piper-ar-mantatts-v1/resolve/main/fa_IR-mantatts-par.onnx',
   'fa-haaniye_low': 'https://huggingface.co/csukuangfj/vits-piper-fa-haaniye_low/resolve/main/fa-haaniye_low.onnx',
@@ -45,7 +49,7 @@ function getVoiceUrl(voiceId: string): string | undefined {
 
 /** The voice itself, or the standard one of the language when the app does not know it. */
 export function resolveVoiceId(voiceId: string, targetLang: TargetLanguageCode): string {
-  if (getVoiceUrl(voiceId)) return voiceId;
+  if (isAvaVoice(voiceId) || getVoiceUrl(voiceId)) return voiceId;
   return isPersianLanguage(targetLang) ? DEFAULT_PERSIAN_VOICE : DEFAULT_ENGLISH_VOICE;
 }
 
@@ -66,63 +70,7 @@ export function setOrtWasmBaseUrl(baseUrl: string): void {
   customOrtBaseUrl = baseUrl;
 }
 
-async function readOpfsFile(filename: string): Promise<ArrayBuffer | null> {
-  try {
-    const root = await navigator.storage.getDirectory();
-    const dir = await root.getDirectoryHandle(PIPER_OPFS_DIR, { create: true });
-    const handle = await dir.getFileHandle(filename);
-    const file = await handle.getFile();
-    return await file.arrayBuffer();
-  } catch {
-    return null;
-  }
-}
-
-async function writeOpfsFile(filename: string, data: ArrayBuffer): Promise<void> {
-  try {
-    const root = await navigator.storage.getDirectory();
-    const dir = await root.getDirectoryHandle(PIPER_OPFS_DIR, { create: true });
-    const handle = await dir.getFileHandle(filename, { create: true });
-    const writable = await handle.createWritable();
-    await writable.write(data);
-    await writable.close();
-  } catch {
-    // OPFS may be unavailable in restricted contexts
-  }
-}
-
-async function fetchWithProgress(
-  url: string,
-  onProgress?: (loaded: number, total: number) => void
-): Promise<ArrayBuffer> {
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch ${url} (${res.status})`);
-  }
-  const total = Number(res.headers.get('Content-Length') ?? 0);
-  const reader = res.body?.getReader();
-  if (!reader) {
-    return await res.arrayBuffer();
-  }
-
-  const chunks: Uint8Array[] = [];
-  let loaded = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    loaded += value.byteLength;
-    onProgress?.(loaded, total);
-  }
-
-  const merged = new Uint8Array(loaded);
-  let pos = 0;
-  for (const chunk of chunks) {
-    merged.set(chunk, pos);
-    pos += chunk.byteLength;
-  }
-  return merged.buffer;
-}
+const clampRate = (rate: number) => Math.max(0.75, Math.min(1.5, rate));
 
 /** One voice for each of up to three people in a video. */
 const MAX_LOADED_VOICES = 3;
@@ -139,6 +87,8 @@ export class LocalTTS implements TTSEngine {
   private activeBackend: 'piper-onnx' | 'web-speech' = 'piper-onnx';
   /** Loaded voices, the one used last at the end. */
   private voices = new Map<string, LoadedVoice>();
+  /** Parisa, Mana and the man share one model. */
+  private readonly ava = new AvaVoice();
   /** Loading, speaking and unloading take turns, so no voice is unloaded while it speaks. */
   private lastTurn: Promise<unknown> = Promise.resolve();
 
@@ -185,7 +135,7 @@ export class LocalTTS implements TTSEngine {
     this.activeBackend = 'piper-onnx';
     const resolvedVoice = resolveVoiceId(modelId, targetLang);
 
-    if (this.useVoice(resolvedVoice)) {
+    if (isAvaVoice(resolvedVoice) ? this.ava.isLoaded : this.useVoice(resolvedVoice)) {
       onProgress?.({
         stage: 'tts',
         modelId: resolvedVoice,
@@ -194,10 +144,6 @@ export class LocalTTS implements TTSEngine {
       });
       return;
     }
-
-    const modelUrl = getVoiceUrl(resolvedVoice) as string;
-    const modelFile = `${resolvedVoice}.onnx`;
-    const configFile = `${resolvedVoice}.onnx.json`;
 
     onProgress?.({
       stage: 'tts',
@@ -220,48 +166,19 @@ export class LocalTTS implements TTSEngine {
       ort.env.wasm.numThreads = 1;
       ort.env.logLevel = 'error';
 
-      let configBytes = await readOpfsFile(configFile);
-      if (!configBytes) {
-        configBytes = await fetchWithProgress(`${modelUrl}.json`);
-        await writeOpfsFile(configFile, configBytes);
-      }
-      const parsedConfig = JSON.parse(
-        new TextDecoder().decode(configBytes)
-      ) as PiperVoiceConfig;
-
-      let modelBytes = await readOpfsFile(modelFile);
-      if (!modelBytes) {
-        modelBytes = await fetchWithProgress(
-          modelUrl,
-          (loaded, total) => {
-            const pct = total > 0 ? Math.round(Math.min(99, (loaded * 100) / total)) : 0;
-            onProgress?.({
-              stage: 'tts',
-              modelId: resolvedVoice,
-              status: 'downloading',
-              progress: pct,
-              loadedBytes: loaded,
-              totalBytes: total || undefined,
-              file: modelFile,
-            });
-          }
-        );
-        await writeOpfsFile(modelFile, modelBytes);
-      }
-
-      const voiceBytes = modelBytes;
-      await this.takeTurn(async () => {
-        if (this.voices.has(resolvedVoice)) return;
-        for (const [oldest, { session }] of this.voices) {
-          if (this.voices.size < MAX_LOADED_VOICES) break;
-          this.voices.delete(oldest);
-          await session.release();
-        }
-        const session = await ort.InferenceSession.create(voiceBytes, {
-          executionProviders: ['wasm'],
+      const showDownload = (loaded: number, total: number) => {
+        const pct = total > 0 ? Math.round(Math.min(99, (loaded * 100) / total)) : 0;
+        onProgress?.({
+          stage: 'tts',
+          modelId: resolvedVoice,
+          status: 'downloading',
+          progress: pct,
+          loadedBytes: loaded,
+          totalBytes: total || undefined,
         });
-        this.voices.set(resolvedVoice, { session, config: parsedConfig });
-      });
+      };
+      if (isAvaVoice(resolvedVoice)) await this.ava.load(showDownload);
+      else await this.loadPiperVoice(resolvedVoice, showDownload);
 
       onProgress?.({
         stage: 'tts',
@@ -271,7 +188,7 @@ export class LocalTTS implements TTSEngine {
       });
     } catch (err) {
       // A second voice that fails must not silence the first one
-      if (this.voices.size === 0) this.activeBackend = 'web-speech';
+      if (this.voices.size === 0 && !this.ava.isLoaded) this.activeBackend = 'web-speech';
       const msg = err instanceof Error ? err.message : String(err);
       onProgress?.({
         stage: 'tts',
@@ -282,6 +199,35 @@ export class LocalTTS implements TTSEngine {
       });
       throw new Error(`TTS (${resolvedVoice}): ${msg}`);
     }
+  }
+
+  private async loadPiperVoice(
+    voiceId: string,
+    onProgress: (loaded: number, total: number) => void
+  ): Promise<void> {
+    const url = getVoiceUrl(voiceId)!;
+    const file = `${voiceId}.onnx`;
+    const configBytes = await loadModelFile(PIPER_OPFS_DIR, `${file}.json`, `${url}.json`);
+    const config = JSON.parse(new TextDecoder().decode(configBytes)) as PiperVoiceConfig;
+    const bytes = await loadModelFile(PIPER_OPFS_DIR, file, url, onProgress);
+
+    await this.takeTurn(async () => {
+      if (this.voices.has(voiceId)) return;
+      for (const [oldest, { session }] of this.voices) {
+        if (this.voices.size < MAX_LOADED_VOICES) break;
+        this.voices.delete(oldest);
+        await session.release();
+      }
+      const session = await ort.InferenceSession.create(bytes, {
+        executionProviders: ['wasm'],
+      });
+      this.voices.set(voiceId, { session, config });
+    });
+  }
+
+  /** The sounds of a Persian text, for a voice that reads by itself. */
+  readText(text: string): Promise<number[]> {
+    return this.takeTurn(() => this.ava.read(text));
   }
 
   /**
@@ -296,6 +242,9 @@ export class LocalTTS implements TTSEngine {
   ): Promise<ArrayBuffer> {
     if (phonemeIds.length === 0) return new ArrayBuffer(0);
     const voiceId = resolveVoiceId(modelId, targetLang);
+    if (isAvaVoice(voiceId)) {
+      return this.takeTurn(() => this.ava.speak(phonemeIds, voiceId, clampRate(rate)));
+    }
     // The voice may have made room for another one
     if (!this.voices.has(voiceId)) await this.init(voiceId, targetLang);
     return this.takeTurn(async () => {
@@ -309,8 +258,7 @@ export class LocalTTS implements TTSEngine {
     phonemeIds: number[],
     rate: number
   ): Promise<ArrayBuffer> {
-    const clampedRate = Math.max(0.75, Math.min(1.5, rate));
-    const scaledLength = config.inference.length_scale / clampedRate;
+    const scaledLength = config.inference.length_scale / clampRate(rate);
     const bigIds = BigInt64Array.from(phonemeIds.map((id) => BigInt(id)));
 
     const feeds: Record<string, ort.Tensor> = {
@@ -392,6 +340,7 @@ export class LocalTTS implements TTSEngine {
     await this.takeTurn(async () => {
       for (const { session } of this.voices.values()) await session.release();
       this.voices.clear();
+      await this.ava.dispose();
     });
   }
 }

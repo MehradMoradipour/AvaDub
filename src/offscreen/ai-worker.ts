@@ -4,9 +4,9 @@ import {
 } from '../engines/local-asr';
 import { LocalPersianEzafe } from '../engines/local-ezafe';
 import { LocalTranslator } from '../engines/local-translator';
-import { LocalTTS, setOrtWasmBaseUrl } from '../engines/local-tts';
+import { LocalTTS, resolveVoiceId, setOrtWasmBaseUrl } from '../engines/local-tts';
 import { checkModelLink } from '../engines/model-link';
-import { setCustomModels } from '../shared/tiers';
+import { isAvaVoice, setCustomModels } from '../shared/tiers';
 import {
   isPersianLanguage,
   type CustomModel,
@@ -59,6 +59,8 @@ export type WorkerRequest =
       /** Loads in the background, without showing a download. */
       quiet?: boolean;
     }
+  /** Persian text to sounds, for the voices that read by themselves. */
+  | { id: number; type: 'READ_TEXT'; text: string }
   | {
       id: number;
       type: 'SYNTHESIZE_PHONEMES';
@@ -83,6 +85,18 @@ let workerWasmBaseUrl = '';
 const emitProgress = (progress: ModelProgress) => {
   self.postMessage({ type: 'PROGRESS', progress } satisfies WorkerResponse);
 };
+
+/** Parisa and Mana find the linking sounds between words by themselves. */
+const needsEzafe = ({
+  ttsModelId,
+  targetLang,
+}: {
+  ttsModelId: string;
+  targetLang: TargetLanguageCode;
+}) =>
+  isPersianLanguage(targetLang) &&
+  !tts.isUsingWebSpeech() &&
+  !isAvaVoice(resolveVoiceId(ttsModelId, targetLang));
 
 self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   const req = event.data;
@@ -129,7 +143,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
           await tts.init(req.ttsModelId, req.targetLang, emitProgress);
           espeakVoice = tts.getEspeakVoice(req.ttsModelId, req.targetLang);
           useWebSpeech = tts.isUsingWebSpeech();
-          if (isPersianLanguage(req.targetLang) && !useWebSpeech) {
+          if (needsEzafe(req)) {
             neuralEzafeReady = await ezafe.init(workerWasmBaseUrl);
           }
         }
@@ -171,7 +185,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       }
       case 'INIT_TTS_ONLY': {
         await tts.init(req.ttsModelId, req.targetLang, req.quiet ? undefined : emitProgress);
-        if (isPersianLanguage(req.targetLang) && !tts.isUsingWebSpeech()) {
+        if (needsEzafe(req)) {
           await ezafe.init(workerWasmBaseUrl);
         }
         self.postMessage({
@@ -184,6 +198,11 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
             neuralEzafeReady: ezafe.isReady,
           },
         } satisfies WorkerResponse);
+        break;
+      }
+      case 'READ_TEXT': {
+        const data = await tts.readText(req.text);
+        self.postMessage({ id: req.id, type: 'RESULT', ok: true, data } satisfies WorkerResponse);
         break;
       }
       case 'SYNTHESIZE_PHONEMES': {

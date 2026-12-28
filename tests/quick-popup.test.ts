@@ -69,11 +69,15 @@ describe('Toolbar popup', () => {
     );
   });
 
-  it('counts the second voice and the speaker model when each person gets a voice', () => {
+  it('counts only the speaker model when each person gets a voice of the same download', () => {
     const settings: AvaDubSettings = { ...DEFAULT_SETTINGS, autoGenderVoice: true };
     const { missingMB } = getMissingModels(DEFAULT_SETTINGS, null, false);
-    const extra = approxMB(settings.maleVoiceId) + SPEAKER_MODEL_OPTION.approxMB;
-    expect(getMissingModels(settings, null, false).missingMB).toBe(missingMB + extra);
+    const withSpeakers = missingMB + SPEAKER_MODEL_OPTION.approxMB;
+    expect(getMissingModels(settings, null, false).missingMB).toBe(withSpeakers);
+    const withGanji = { ...settings, maleVoiceId: 'fa_IR-ganji-medium' };
+    expect(getMissingModels(withGanji, null, false).missingMB).toBe(
+      withSpeakers + approxMB(withGanji.maleVoiceId)
+    );
     expect(getMissingModels({ ...settings, ttsProvider: 'azure' }, null, false).missingMB).toBe(0);
   });
 

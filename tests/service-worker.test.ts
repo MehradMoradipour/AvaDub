@@ -171,4 +171,31 @@ describe('Background worker after the browser stopped it', () => {
     const { dispatch } = await wakeWorker(stores, false);
     await expect(dispatch(subtitle('a'))).resolves.toBeUndefined();
   });
+
+  it('moves settings from the first Persian voices to the new ones', async () => {
+    const old = {
+      autoMode: false,
+      targetLang: 'fa',
+      ttsModelId: 'fa_IR-mana-medium',
+      femaleVoiceId: 'fa_IR-mana-medium',
+      maleVoiceId: 'fa_IR-ganji-medium',
+    };
+    const read = async (settings: object) => {
+      const stores = { local: { avadub_settings_v1: settings }, session: {} };
+      const { dispatch } = await wakeWorker(stores, false);
+      return ((await dispatch({ type: 'AVADUB_GET_STATE' })) as { settings: typeof old }).settings;
+    };
+    expect(await read(old)).toMatchObject({
+      ttsModelId: 'ava-parisa',
+      femaleVoiceId: 'ava-parisa',
+      maleVoiceId: 'ava-man',
+    });
+    // A choice of another voice stays
+    const chosen = { ...old, ttsModelId: 'fa_IR-amir-medium', femaleVoiceId: 'fa-haaniye_low' };
+    expect(await read(chosen)).toMatchObject({
+      ttsModelId: 'fa_IR-amir-medium',
+      femaleVoiceId: 'fa-haaniye_low',
+      maleVoiceId: 'fa_IR-ganji-medium',
+    });
+  });
 });

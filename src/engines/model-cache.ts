@@ -14,8 +14,11 @@ export const PIPER_OPFS_DIR = 'avadub-piper';
 export const VAD_OPFS_DIR = 'avadub-vad';
 export const G2P_OPFS_DIR = 'avadub-g2p';
 export const SPEAKER_OPFS_DIR = 'avadub-speaker';
-/** Folders with one `<model id>.onnx` for each model. */
+/** Folders in which every file of a model begins with `<model id>.onnx`. */
 const MODEL_OPFS_DIRS = [PIPER_OPFS_DIR, SPEAKER_OPFS_DIR];
+
+/** The model, the settings of a Piper voice, and what the small Persian voices need. */
+const MODEL_FILE_ENDINGS = ['.onnx', '.onnx.json', '.onnx.encoder', '.onnx.decoder', '.onnx.words'];
 
 interface CacheMatcher {
   id: string;
@@ -126,8 +129,15 @@ export async function inspectModelCache(): Promise<StorageInventory> {
 
         for await (const [name, handle] of dirEntries.call(dir)) {
           if (handle.kind !== 'file') continue;
-          const entry = inv.models[name.replace(/\.onnx(?:\.json)?$/, '')];
-          if (!entry) continue;
+          const modelId = name.replace(/\.onnx(?:\..+)?$/, '');
+          // A voice that the app no longer offers stays in the list, so it can be deleted
+          const entry = (inv.models[modelId] ??= {
+            modelId,
+            cached: false,
+            bytes: 0,
+            fileCount: 0,
+            store: 'opfs',
+          });
 
           const file = await (handle as FileSystemFileHandle).getFile();
           entry.fileCount += 1;
@@ -164,13 +174,13 @@ export async function inspectModelCache(): Promise<StorageInventory> {
 export async function deleteSingleCachedModel(modelId: string): Promise<StorageInventory> {
   const opt = findModelOption(modelId);
 
-  if (opt?.store === 'opfs') {
+  if (!opt || opt.store === 'opfs') {
     if (typeof navigator !== 'undefined' && navigator.storage?.getDirectory) {
       for (const dirName of MODEL_OPFS_DIRS) {
         try {
           const root = await navigator.storage.getDirectory();
           const dir = await root.getDirectoryHandle(dirName, { create: false });
-          for (const filename of [`${modelId}.onnx`, `${modelId}.onnx.json`]) {
+          for (const filename of MODEL_FILE_ENDINGS.map((ending) => modelId + ending)) {
             try {
               await dir.removeEntry(filename);
             } catch {

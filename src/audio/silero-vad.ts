@@ -1,36 +1,12 @@
 import * as ort from 'onnxruntime-web/wasm';
 import { VAD_OPFS_DIR } from '../engines/model-cache';
+import { loadModelFile } from '../engines/opfs';
 
 export const SILERO_VAD_MODEL_URL =
   'https://huggingface.co/onnx-community/silero-vad/resolve/main/onnx/model_quantized.onnx';
 export const SILERO_VAD_FILENAME = 'silero_vad_v5_q8.onnx';
 export const SILERO_FRAME_SAMPLES = 512; // 32 ms at 16 kHz
 export const SILERO_CONTEXT_SAMPLES = 64;
-
-async function readVadOpfs(): Promise<ArrayBuffer | null> {
-  try {
-    const root = await navigator.storage.getDirectory();
-    const dir = await root.getDirectoryHandle(VAD_OPFS_DIR, { create: true });
-    const handle = await dir.getFileHandle(SILERO_VAD_FILENAME);
-    const file = await handle.getFile();
-    return await file.arrayBuffer();
-  } catch {
-    return null;
-  }
-}
-
-async function writeVadOpfs(data: ArrayBuffer): Promise<void> {
-  try {
-    const root = await navigator.storage.getDirectory();
-    const dir = await root.getDirectoryHandle(VAD_OPFS_DIR, { create: true });
-    const handle = await dir.getFileHandle(SILERO_VAD_FILENAME, { create: true });
-    const writable = await handle.createWritable();
-    await writable.write(data);
-    await writable.close();
-  } catch {
-    // OPFS may be unavailable in restricted contexts
-  }
-}
 
 /**
  * Lightweight neural Voice Activity Detector (Silero VAD v5 quantized, ~639 KB)
@@ -67,16 +43,11 @@ export class SileroVadEngine {
         ort.env.wasm.numThreads = 1;
     ort.env.logLevel = 'error';
 
-        let modelBytes = await readVadOpfs();
-        if (!modelBytes) {
-          const res = await fetch(SILERO_VAD_MODEL_URL);
-          if (!res.ok) {
-            throw new Error(`Silero VAD fetch failed (${res.status})`);
-          }
-          modelBytes = await res.arrayBuffer();
-          await writeVadOpfs(modelBytes);
-        }
-
+        const modelBytes = await loadModelFile(
+          VAD_OPFS_DIR,
+          SILERO_VAD_FILENAME,
+          SILERO_VAD_MODEL_URL
+        );
         this.session = await ort.InferenceSession.create(new Uint8Array(modelBytes), {
           executionProviders: ['wasm'],
         });

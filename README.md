@@ -17,7 +17,9 @@
   - **Input:** Auto Detect, English, German, French, Spanish, Arabic, Turkish, Russian, Chinese, Japanese, Korean, Italian, Portuguese, Hindi, Persian (Iran), and Persian (Dari).
   - **Target Output:** **Iranian Persian (`fa-IR` / natural Tehran colloquial)**, **Afghan Dari (`fa-AF` / Kabul spoken)**, and **English**.
 - **Iranian Persian Pronunciation Stack:**
-  - Real **40 MB Neural Persian Ezafe ONNX** (`abreza/persian-ezafe-albert`) + dialect-aware short-vowel G2P vocalizer, Tehran colloquial verb conversion, spoken number expansion, and English tech-term transliteration.
+  - Three small voices, Parisa, Mana and a man, share one **48 MB** model (tiny-ava v2). It reads whole sentences, and AvaDub corrects how it says spoken forms such as می‌خوام and رفتم.
+  - Translations become everyday Persian before the voice speaks: می‌شوند is می‌شن, خوب است is خوبه, خواهم کرد is می‌کنم.
+  - The older Piper voices use a real **40 MB Neural Persian Ezafe ONNX** (`abreza/persian-ezafe-albert`) + dialect-aware short-vowel G2P vocalizer, Tehran colloquial verb conversion, spoken number expansion, and English tech-term transliteration.
 - **A Voice for Each Person (Optional):**
   - Recognizes up to 3 people in a video by their voices with a 30 MB local model (CAM++) and gives each one a male or female voice of their own. If it finds too many people, set the number to 1, 2 or 3 in the popup, or join two entries of the same person.
   - Works with Local Piper, **Microsoft Azure**, Gemini, OpenAI and ElevenLabs voices. Azure has one male and one female voice here, so two men or two women share a voice.
@@ -35,7 +37,7 @@
   - **NLLB-200 Distilled 600M** (`895 MB`): accurate on the processor, but slow (a few seconds per sentence).
   - Experimental: Gemma 2 (`2B`, `9B`).
 - **Speech recognition (ASR):** `Whisper` (`Base`, `Small`, `Large v3 Turbo`) and `Moonshine Base` for English. It is loaded only for videos without captions.
-- **Voice (TTS):** 10 Persian and 2 English neural voices (Piper ONNX), plus the voice of the system.
+- **Voice (TTS):** 3 Persian voices in one small model (tiny-ava v2), 9 more Persian and 2 English voices (Piper ONNX), plus the voice of the system.
 - **Add your own model:** paste a Hugging Face link in the settings. No other app is needed. AvaDub checks the files first and says why a model cannot run in a browser. It takes Piper voices, Whisper and Moonshine as ONNX, NLLB-style translators as ONNX, and language models in MLC format.
 - **Clear downloads:** choosing a model never starts a hidden download. The settings show the size of each model on disk, with buttons to delete, cancel and retry.
 - **Translation log for testing models (developer mode):** writes one JSON file per video with the original line, the translation, the model and the time, into `Downloads/AvaDub`. The same lines can be run through other models to compare them. Nothing leaves the computer.
@@ -43,15 +45,15 @@
 ### Mix-and-Match Per-Stage BYOK Cloud APIs & Smart Presets
 Independently combine **Local** and **Cloud API** engines for Speech (ASR), Translator (MT), and Voice (TTS):
 - **Microsoft Azure AI Speech Neural TTS:** Native Iranian voices **`fa-IR-DilaraNeural`** (Female) & **`fa-IR-FaridNeural`** (Male) with **500,000 free characters/month** on Azure Free F0 tier.
-- **Google Gemini:** Selectable `2.5 Flash-Lite` (highest free quota), `2.5 Flash`, `2.5 Pro`, and `Gemini TTS`, with a **Live API Usage & Quota Meter** and **429 Circuit Breaker** (automatically falls back to Local Mana Iranian voice if Google's 10/day free TTS cap is hit).
+- **Google Gemini:** Selectable `2.5 Flash-Lite` (highest free quota), `2.5 Flash`, `2.5 Pro`, and `Gemini TTS`, with a **Live API Usage & Quota Meter** and **429 Circuit Breaker** (automatically falls back to the local Persian voice if Google's 10/day free TTS cap is hit).
 - **OpenAI:** `Whisper-1`, `GPT-4o Mini`, and `TTS-1`.
 - **ElevenLabs:** `Multilingual v2` built-in voices + **Custom Iranian Voice ID** input.
 
 | Setup | Engines | Best For |
 | :--- | :--- | :--- |
 | **Auto ★** | Tests this computer (memory, graphics card, a short speed test) and takes the best local models that keep up with the video. Drops to the small translator when memory gets low | Everyone |
-| **Light** | Mozilla translator + Mana voice, all on the processor | Any laptop |
-| **Better Translation** | Gemma 4 E2B + Mana voice | Computers with a good graphics card |
+| **Light** | Mozilla translator + Parisa voice, all on the processor | Any laptop |
+| **Better Translation** | Gemma 4 E2B + Parisa voice | Computers with a good graphics card |
 | **Subtitles Only** | Mozilla translator, no voice | Very old laptops |
 | **Advanced: with an API key** | Gemini for the translation, Gemini for everything, or the ElevenLabs voice | People who already have a key |
 
@@ -115,6 +117,6 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) and [ARCHITECTURE.md](./ARCHITECTURE.md
 
 - **AvaDub Source Code:** Licensed under the **[MIT License](./LICENSE)** (`Copyright (c) 2026 AvaDub Contributors`).
 - **Bundled Third-Party Software & WASM Runtimes:** Built extension packages (`dist/`) include third-party open-source components under their respective licenses — including `@huggingface/transformers` (`Apache-2.0`), `@mlc-ai/web-llm` (`Apache-2.0`), `onnxruntime-web` (`MIT`), `@diffusionstudio/piper-wasm` (`MIT`), `fxtranslate` (`MPL-2.0`, compiled inside `wasm/translator.wasm`), and **`eSpeak NG`** (`GNU GPL-3.0-or-later`, compiled inside `wasm/piper_phonemize.wasm` & `.data`).
-- **AI Models:** Built packages include one small model, Mozilla's English → Persian translator (`MPL-2.0`). All other models are optional: the user downloads them directly from Hugging Face or Mozilla under each model's own license (e.g., MIT for Whisper/Moonshine EN/Silero VAD, the Gemma terms, CC-BY-NC-4.0 for NLLB-200, and per-voice Piper licenses).
+- **AI Models:** Built packages include one small model, Mozilla's English → Persian translator (`MPL-2.0`). All other models are optional: the user downloads them directly from Hugging Face or Mozilla under each model's own license (e.g., MIT for Whisper/Moonshine EN/Silero VAD, the Gemma terms, CC-BY-NC-4.0 for NLLB-200, CC-BY-4.0 for tiny-ava, and per-voice Piper licenses). Voices powered by [tiny-ava](https://huggingface.co/mehdi-hf/tiny-ava) (Mehdi Allahyari / OncillaAI).
 - **Full Attributions:** See **[THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md)** (also included inside every release `.zip`).
 - **Trademarks & Media Copyright:** AvaDub is an independent open-source project and is not affiliated with Google, YouTube, Brave, Microsoft, OpenAI, ElevenLabs, Meta, Alibaba Cloud, Hugging Face, Useful Sensors, or Rhasspy. All trademarks belong to their respective owners. Users are responsible for respecting applicable media copyrights and website/API Terms of Service.

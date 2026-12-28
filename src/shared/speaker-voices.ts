@@ -6,8 +6,8 @@ export type VoiceGender = 'female' | 'male';
 export type VoicePool = Record<VoiceGender, string[]>;
 
 const PERSIAN_VOICES: VoicePool = {
-  female: ['fa_IR-mana-medium', 'fa_IR-magnoliasis-medium', 'fa-haaniye_low'],
-  male: ['fa_IR-ganji-medium', 'fa_IR-amir-medium', 'fa_IR-reza_ibrahim-medium'],
+  female: ['ava-parisa', 'ava-mana', 'fa_IR-magnoliasis-medium'],
+  male: ['ava-man', 'fa_IR-ganji-medium', 'fa_IR-amir-medium'],
 };
 
 const ENGLISH_VOICES: VoicePool = {

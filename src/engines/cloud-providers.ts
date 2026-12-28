@@ -6,7 +6,7 @@ import {
   OPENAI_TTS_VOICES,
 } from '../shared/cloud-catalog';
 import { normalizePersianText } from '../shared/persian';
-import { colloquializeIranianPersian } from '../shared/persian-g2p';
+import { colloquializeIranianPersian } from '../shared/spoken-persian';
 import {
   buildTtsTranslationSystemPrompt,
   type TranslationPromptContext,

@@ -1,6 +1,6 @@
 import { getFirefoxModelId, getTranslationRoute } from './firefox-models';
 import { getVoicePool } from './speaker-voices';
-import { FIREFOX_MODEL_ID, findModelOption, SPEAKER_MODEL_OPTION } from './tiers';
+import { FIREFOX_MODEL_ID, findModelOption, getFilesId, SPEAKER_MODEL_OPTION } from './tiers';
 import type {
   AvaDubSettings,
   HardwareCapabilities,
@@ -34,7 +34,7 @@ export function isModelInstalled(
   storage: StorageInventory | null | undefined
 ): boolean {
   return (
-    findModelOption(modelId)?.store === 'built-in' || Boolean(storage?.models[modelId]?.cached)
+    findModelOption(modelId)?.store === 'built-in' || Boolean(storage?.models[getFilesId(modelId)]?.cached)
   );
 }
 
@@ -58,8 +58,8 @@ export function getMissingModels(
   const stages: PipelineStage[] = ['mt'];
   if (needsListening) stages.push('asr');
   if (settings.outputMode !== 'subtitles') stages.push('tts');
-  const missing = stages
-    .flatMap((stage) => getStageModelIds(settings, stage))
+  const needed = stages.flatMap((stage) => getStageModelIds(settings, stage)).map(getFilesId);
+  const missing = [...new Set(needed)]
     .filter((id) => findModelOption(id) && !isModelInstalled(id, storage));
   return {
     missingCount: missing.length,

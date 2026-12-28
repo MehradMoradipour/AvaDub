@@ -8,7 +8,7 @@ flowchart LR
   Popup["popup.html / popup.ts\n(Settings page: General, Sound, Models,\nAPI Keys, Word List, Activity, Help)"] <--> SW["service-worker.ts\n(Tab Capture, State Sync,\nSettings Persistence)"]
   SW <--> Offscreen["offscreen.html / offscreen.ts\n(AudioContext, Silero VAD v5, Voice per Speaker,\n45s Look-Ahead Scheduler, 429 Breaker,\nPlayback Queue, Piper Phonemizer)"]
   Offscreen <--> AsrW["asrWorker (ai-worker.ts)\n(Whisper WebGPU/WASM)"]
-  Offscreen <--> MtW["mtWorker (ai-worker.ts)\n(Mozilla translator, WebLLM Gemma 4,\nNLLB-200, Ezafe ALBERT ONNX, Piper VITS)"]
+  Offscreen <--> MtW["mtWorker (ai-worker.ts)\n(Mozilla translator, WebLLM Gemma 4,\nNLLB-200, tiny-ava voices, Ezafe ALBERT ONNX,\nPiper VITS)"]
   Offscreen <--> Cloud["BYOK Cloud Adapters\n(Gemini 2.5 Batch/TTS,\nOpenAI, ElevenLabs)"]
   SW <--> Content["content.js (overlay.ts)\n(Shadow DOM RTL Subtitles,\nOn-Video Controls, Video Sync)"]
   YtBridge["yt-bridge.js (MAIN world)\n(Passive /api/timedtext Capture)"] --> Content
@@ -27,10 +27,10 @@ flowchart LR
 | `src/offscreen/lookahead-scheduler.ts` | Pre-render buffer, playhead sync, rewind RAM cache, seek/pause/rate handling |
 | `src/offscreen/voice-director.ts` | Decides who speaks and which voice this person gets in the dub |
 | `src/offscreen/speaker-worker.ts` | Voice prints from the CAM++ speaker model, in a worker of its own |
-| `src/offscreen/ai-worker.ts` | Isolated off-thread inference for Whisper, the Mozilla translator, WebLLM language models, NLLB-200, Neural Ezafe ALBERT ONNX, and Piper VITS ONNX |
+| `src/offscreen/ai-worker.ts` | Isolated off-thread inference for Whisper, the Mozilla translator, WebLLM language models, NLLB-200, the tiny-ava voices, Neural Ezafe ALBERT ONNX, and Piper VITS ONNX |
 | `src/offscreen/auto-setup.ts`, `graphics-speed.ts` | The Auto setup: which models keep up with a video on this computer |
 | `native/translator/` | Small Rust wrapper around `fxtranslate`. `build.sh` compiles it to `public/wasm/translator.wasm`, which is committed, so a normal build needs no Rust |
-| `src/engines/` | Pluggable engines: `local-asr.ts`, `local-translator.ts`, `firefox-translator.ts`, `local-tts.ts`, `local-ezafe.ts`, `local-speaker.ts`, `gemini-engine.ts`, `cloud-providers.ts`, `model-cache.ts`, `model-link.ts` (checks the link of a model that the user adds) |
+| `src/engines/` | Pluggable engines: `local-asr.ts`, `local-translator.ts`, `firefox-translator.ts`, `local-tts.ts`, `ava-voice.ts` (the small Persian voices), `local-ezafe.ts`, `local-speaker.ts`, `gemini-engine.ts`, `cloud-providers.ts`, `model-cache.ts`, `model-link.ts` (checks the link of a model that the user adds), `opfs.ts` (kept model files) |
 | `src/audio/` | Pure audio DSP: `silero-vad.ts`, `vad-chunker.ts` (16 kHz resampler + hysteresis + auto-fit rate), `voice-gender.ts` (autocorrelation F0 Male/Female detector), `speaker-features.ts` + `speaker-tracker.ts` (tell people apart by their voice prints), `audio-history.ts` (last 10 s of video sound), `playback-queue.ts` |
 | `src/content/` & `public/yt-bridge.js` | Isolated Shadow DOM RTL/LTR floating subtitle overlay, on-video mini bar, `<video>` sync, passive YouTube `/api/timedtext` `json3` bridge |
 | `src/shared/` | Shared types & 16 languages (`types.ts`), model lists (`tiers.ts`), setups (`presets.ts`), Mozilla's language pairs (`firefox-models.ts`), translation log (`translation-log.ts`), Iranian vs Dari G2P/colloquializer (`persian.ts`, `persian-g2p.ts`), dialect-locked prompts (`prompts.ts`), FA/EN i18n (`i18n.ts`), SRT/VTT exporter, transcript parser, diagnostic ring logger |
@@ -48,6 +48,11 @@ flowchart LR
 3. After 2 s of the line, the person is remembered. The pitch decides between the male and the female voices.
 4. `speakerCount` limits how many people it may find. `OFFSCREEN_MERGE_SPEAKERS` joins two entries of the same person. Both belong to one video: the next video starts with `auto`.
 5. Without the speaker model (30 MB), only the pitch decides. Without captions, the finished piece of speech is used instead of its first second.
+
+## Persian Speech
+1. `src/shared/spoken-persian.ts` turns written Persian into everyday Persian. One table of verbs gives the spoken forms and their sounds.
+2. Parisa, Mana and the man (`src/engines/ava-voice.ts`): the text goes to the worker, a small reading model gives one group of sounds for each word, and `correctPersianSounds` replaces the ones it is known to misread. English words come from a word list. The sounds are kept, so another voice can speak the same line without reading it again.
+3. Piper voices: Ezafe model, vowel signs (`persian-g2p.ts`), then espeak in the offscreen document.
 
 ## Smart Pause With Captions
 The video waits when the next line is not ready, or when the dub would run more than 1.2 s into the next line. If the person presses play while it waits, it does not wait again for 15 s of video.
@@ -70,7 +75,7 @@ The video waits when the next line is not ready, or when the dub would run more 
 - **Other Mozilla language pairs:** Browser Cache API (`avadub-firefox-models`)
 - **Whisper & NLLB-200 weights (ONNX):** Browser Cache API (`transformers-cache`)
 - **WebLLM sharded WebGPU weights (Gemma):** Browser Cache API (`webllm/model`, `webllm/config`, `webllm/wasm`)
-- **Piper Voices (ONNX + JSON):** Browser OPFS (`avadub-piper/`)
+- **tiny-ava voices, their reading model and word list, Piper voices (ONNX + JSON):** Browser OPFS (`avadub-piper/`)
 - **Speaker model CAM++ (ONNX):** Browser OPFS (`avadub-speaker/`)
 - **Silero VAD v5 & Persian Ezafe ALBERT ONNX:** Browser OPFS (`avadub-vad/`, `avadub-g2p/`)
 - **API Keys (BYOK):** `chrome.storage.local` (never transmitted except directly to the selected provider API)

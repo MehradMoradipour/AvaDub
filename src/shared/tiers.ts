@@ -15,7 +15,9 @@ export const GEMMA_MODEL_ID = 'gemma-4-E2B-it-q4f16_1-MLC';
 export const GEMMA_OLDER_GPU_MODEL_ID = 'gemma-4-E2B-it-q4f32_1-MLC';
 /** Hears all languages. It is loaded only for videos without captions. */
 export const LISTENING_MODEL_ID = 'onnx-community/whisper-base';
-export const DEFAULT_PERSIAN_VOICE = 'fa_IR-mana-medium';
+export const DEFAULT_PERSIAN_VOICE = 'ava-parisa';
+/** The model that Parisa, Mana and the man share. */
+export const AVA_MODEL_ID = 'tiny-ava-v2';
 export const DEFAULT_ENGLISH_VOICE = 'en_US-hfc_female-medium';
 
 const LANGUAGE_NAMES = {
@@ -37,6 +39,8 @@ export interface SelectableModelOption {
   dtype?: QuantizationDtype;
   mtKind?: 'firefox' | 'nllb' | 'webllm';
   lang?: Exclude<LanguageCode, 'auto'> | 'multi';
+  /** The model whose files this one uses, when several share one download. */
+  filesId?: string;
   /** Works, but is not one of the tested recommendations. */
   experimental?: boolean;
 }
@@ -327,6 +331,17 @@ export const MT_HELPER_OPTIONS: SelectableModelOption[] = DOWNLOADED_PAIRS.map(
   }
 );
 
+/** One small model with three Persian voices. */
+export const AVA_MODEL_OPTION: SelectableModelOption = {
+  id: AVA_MODEL_ID,
+  nameEn: 'Parisa, Mana and Persian Man',
+  nameFa: 'پریسا، مانا و مرد ایرانی',
+  approxMB: 48,
+  store: 'opfs',
+  sourceLabel: 'Hugging Face (mehdi-hf/tiny-ava)',
+  lang: 'fa',
+};
+
 export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
   {
     id: 'browser-speech-synthesis',
@@ -337,15 +352,18 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
     sourceLabel: 'OS Built-in',
     lang: 'multi',
   },
-  {
-    id: 'fa_IR-mana-medium',
-    nameEn: 'Mana · Iranian',
-    nameFa: 'مانا · فارسی ایران',
-    approxMB: 63,
-    store: 'opfs',
-    sourceLabel: 'Hugging Face (Mana-Persian-Piper)',
-    lang: 'fa',
-  },
+  ...[
+    { id: 'ava-parisa', nameEn: 'Parisa · Woman', nameFa: 'پریسا · زن' },
+    { id: 'ava-mana', nameEn: 'Mana · Woman', nameFa: 'مانا · زن' },
+    { id: 'ava-man', nameEn: 'Persian Man', nameFa: 'مرد ایرانی' },
+  ].map((voice) => ({
+    ...voice,
+    approxMB: AVA_MODEL_OPTION.approxMB,
+    store: AVA_MODEL_OPTION.store,
+    sourceLabel: AVA_MODEL_OPTION.sourceLabel,
+    lang: 'fa' as const,
+    filesId: AVA_MODEL_ID,
+  })),
   {
     id: 'fa_IR-magnoliasis-medium',
     nameEn: 'Magnoliasis · Iranian Female',
@@ -354,6 +372,7 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
     store: 'opfs',
     sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
     lang: 'fa',
+    experimental: true,
   },
   {
     id: 'fa_IR-mantatts-par',
@@ -393,6 +412,7 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
     store: 'opfs',
     sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
     lang: 'fa',
+    experimental: true,
   },
   {
     id: 'fa_IR-ganji_adabi-medium',
@@ -529,18 +549,26 @@ function getAllModels(): SelectableModelOption[] {
     ...MT_MODEL_OPTIONS,
     ...MT_HELPER_OPTIONS,
     ...TTS_MODEL_OPTIONS,
+    AVA_MODEL_OPTION,
     SPEAKER_MODEL_OPTION,
     ...customModels,
   ];
 }
 
 export function getDownloadableModels(): SelectableModelOption[] {
-  return getAllModels().filter(({ store }) => store !== 'built-in');
+  return getAllModels().filter(({ store, filesId }) => store !== 'built-in' && !filesId);
 }
 
 export function findModelOption(modelId: string): SelectableModelOption | undefined {
   return getAllModels().find(({ id }) => id === modelId);
 }
+
+/** The download a model belongs to, which is the model itself for most. */
+export function getFilesId(modelId: string): string {
+  return findModelOption(modelId)?.filesId ?? modelId;
+}
+
+export const isAvaVoice = (voiceId: string): boolean => getFilesId(voiceId) === AVA_MODEL_ID;
 
 export function findCustomModel(modelId: string): CustomModel | undefined {
   return customModels.find(({ id }) => id === modelId);

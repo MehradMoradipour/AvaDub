@@ -242,8 +242,6 @@ export interface AvaDubSettings {
   vadThreshold: number;
   maxChunkSeconds: number;
   minSilenceMs: number;
-  persianVoiceId: string;
-  englishVoiceId: string;
   subtitleFontSize: number; // 14..32 px
   /** Belongs to the current video, so the next one starts with 'auto' again. */
   speakerCount: SpeakerCount;
@@ -262,7 +260,7 @@ export const DEFAULT_SETTINGS: AvaDubSettings = {
   autoMode: true,
   asrModelId: 'onnx-community/whisper-base',
   mtModelId: 'firefox-en-fa',
-  ttsModelId: 'fa_IR-mana-medium',
+  ttsModelId: 'ava-parisa',
   engineMode: 'local',
   translationSourceMode: 'srt-lookahead',
   asrProvider: 'local',
@@ -281,8 +279,8 @@ export const DEFAULT_SETTINGS: AvaDubSettings = {
   azureSpeechRegion: 'eastus',
   azureVoiceName: 'fa-IR-DilaraNeural',
   autoGenderVoice: false,
-  maleVoiceId: 'fa_IR-ganji-medium',
-  femaleVoiceId: 'fa_IR-mana-medium',
+  maleVoiceId: 'ava-man',
+  femaleVoiceId: 'ava-parisa',
   customGlossaryText: '',
   audioSource: 'tab',
   enableDubbing: true,
@@ -297,8 +295,6 @@ export const DEFAULT_SETTINGS: AvaDubSettings = {
   vadThreshold: 0.015,
   maxChunkSeconds: 4.8,
   minSilenceMs: 520,
-  persianVoiceId: 'fa_IR-mana-medium',
-  englishVoiceId: 'en_US-hfc_female-medium',
   subtitleFontSize: 20,
   speakerCount: 'auto',
   customModels: [],

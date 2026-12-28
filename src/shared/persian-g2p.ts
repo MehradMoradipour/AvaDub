@@ -25,63 +25,9 @@ const TOKEN_SPLIT_RE = /(\s+|[،؛؟!.,:;()«»\-]+)/;
 const WHITESPACE_ONLY_RE = /^\s+$/;
 const PISH_ZIR_RE = new RegExp(`${PISH}${ZIR}`, 'g');
 
-const COLLOQUIAL_WORD_MAP: Record<string, string> = {
-  می‌شود: 'می‌شه',
-  نمی‌شود: 'نمی‌شه',
-  می‌کند: 'می‌کنه',
-  نمی‌کند: 'نمی‌کنه',
-  می‌کنند: 'می‌کنن',
-  نمی‌کنند: 'نمی‌کنن',
-  می‌توانم: 'می‌تونم',
-  نمی‌توانم: 'نمی‌تونم',
-  می‌توانی: 'می‌تونی',
-  می‌تواند: 'می‌تونه',
-  نمی‌تواند: 'نمی‌تونه',
-  می‌توانیم: 'می‌تونیم',
-  نمی‌توانیم: 'نمی‌تونیم',
-  می‌توانید: 'می‌تونید',
-  نمی‌توانید: 'نمی‌تونید',
-  می‌توانند: 'می‌تونن',
-  می‌خواهم: 'می‌خوام',
-  نمی‌خواهم: 'نمی‌خوام',
-  می‌خواهی: 'می‌خوای',
-  می‌خواهد: 'می‌خواد',
-  نمی‌خواهد: 'نمی‌خواد',
-  می‌خواهیم: 'می‌خوایم',
-  نمی‌خواهیم: 'نمی‌خوایم',
-  می‌خواهید: 'می‌خواید',
-  نمی‌خواهید: 'نمی‌خواید',
-  می‌خواهند: 'می‌خوان',
-  می‌دهم: 'می‌دم',
-  می‌دهد: 'می‌ده',
-  می‌دهیم: 'می‌دیم',
-  می‌دهید: 'می‌دید',
-  می‌دهند: 'می‌دن',
-  می‌گویم: 'می‌گم',
-  می‌گوید: 'می‌گه',
-  می‌گوییم: 'می‌گیم',
-  می‌گویید: 'می‌گید',
-  می‌گویند: 'می‌گن',
-  می‌باشد: 'هست',
-  نمی‌باشد: 'نیست',
-  بدهید: 'بدید',
-  بگذارید: 'بذارید',
-  بروید: 'برید',
-  برویم: 'بریم',
-  بیایید: 'بیاید',
-  بسیار: 'خیلی',
-  چگونه: 'چطوری',
-  اینها: 'اینا',
-  این‌ها: 'اینا',
-  آنها: 'اونا',
-  آن‌ها: 'اونا',
-  همچنان: 'همین‌طور',
-  استین: 'هستید',
-  هستین: 'هستید',
-};
-
-const PRONOUNCED_FINAL_H = new Set([
-  'ده', 'نه', 'به', 'مه', 'ره', 'شبیه', 'توجیه', 'تنبیه', 'فقیه', 'مکروه', 'اندوه', 'گروه', 'کوه',
+/** Words whose last ه is heard, unlike the one in خانه. */
+export const PRONOUNCED_FINAL_H = new Set([
+  'ده', 'نه', 'به', 'مه', 'ره', 'شبیه', 'توجیه', 'تنبیه', 'فقیه', 'مکروه', 'اندوه', 'گروه', 'کوه', 'متوجه',
 ]);
 
 const LATIN_DIGRAPHS: ReadonlyArray<readonly [string, string]> = [
@@ -110,18 +56,6 @@ const LATIN_SINGLES: Record<string, string> = {
   q: 'ک', r: 'ر', s: 'س', t: 'ت', u: 'و', v: 'و', w: 'و', x: 'کس',
   y: 'ی', z: 'ز',
 };
-
-/**
- * Converts stiff formal/literary or Dari-leaning verb & lexical forms into
- * authentic everyday Iranian Persian (فارسی محاوره‌ای ایران / تهرانی) for TTS dubbing.
- */
-export function colloquializeIranianPersian(input: string): string {
-  if (!input) return '';
-  return input
-    .split(TOKEN_SPLIT_RE)
-    .map((tok) => (PERSIAN_WORD_RE.test(tok) ? (COLLOQUIAL_WORD_MAP[tok] ?? tok) : tok))
-    .join('');
-}
 
 /**
  * Curated high-frequency Persian words where raw espeak-ng consistently

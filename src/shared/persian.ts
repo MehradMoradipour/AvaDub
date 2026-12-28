@@ -1,10 +1,10 @@
 import {
-  colloquializeIranianPersian,
   expandNumbersToPersianSpeech,
   type PersianDialect,
   transliterateLatinToPersianPhonetic,
   vocalizePersianForTts,
 } from './persian-g2p';
+import { colloquializeIranianPersian } from './spoken-persian';
 
 const WHISPER_NOISE_PATTERNS: RegExp[] = [
   /^\[(?:music|applause|laughter|silence|blank_audio|inaudible|noise|sound)\]$/i,
@@ -130,12 +130,54 @@ export function normalizePersianText(input: string): string {
       .replace(/\s+([،؛؟!.])/g, '$1')
       // Normalize common verb prefixes (می / نمی) and plural suffix (ها) with ZWNJ half-space
       .replace(/(^|\s)(ن?می)\s+(?=[آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی])/g, '$1$2\u200C')
-      .replace(/([آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی])\s+(ها(?:ی|یی|یم|یت|یش)?)(?=\s|[،؛؟!.]|$)/g, '$1\u200C$2')
+      .replace(/([آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی])\s+(ها(?:ی|یی|یم|یت|یش|م|ت|ش|ست|مون|تون|شون)?|تر|ترین)(?=\s|[،؛؟!.]|$)/g, '$1\u200C$2')
+      // همه ی and خانه ای
+      .replace(/ه\s+(ی|ای)(?=\s|[،؛؟!.]|$)/g, 'ه\u200C$1')
       // Collapse repeated half-spaces and whitespace
       .replace(/\u200C{2,}/g, '\u200C')
       .replace(/\s+/g, ' ')
       .trim()
   );
+}
+
+/** What every Persian voice needs: spoken forms, and words for signs such as % and $. */
+function preparePersianText(input: string, dialect: PersianDialect): string {
+  // Strip stray markdown formatting
+  let text = normalizePersianText(input).replace(/[*_`~#]+/g, ' ');
+
+  // Convert stiff formal/Dari verbs into everyday Iranian spoken forms when targeting Iran Persian
+  if (dialect === 'fa') {
+    text = colloquializeIranianPersian(text);
+  }
+
+  return (
+    text
+      // Convert Persian/Arabic digits to ASCII digits (espeak-ng Persian number rules parse ASCII cleanly)
+      .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+      .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+      // Verbalize currency-before-number (e.g. $99 -> 99 دلار) and multipliers (10x -> 10 برابر)
+      .replace(/\$\s*(\d+(?:[.,]\d+)?)/g, '$1 دلار ')
+      .replace(/€\s*(\d+(?:[.,]\d+)?)/g, '$1 یورو ')
+      .replace(/\b24\/7\b/g, ' بیست و چهار ساعته ')
+      .replace(/\b(\d+(?:\.\d+)?)\s*x\b/gi, '$1 برابر ')
+      .replace(/\bv(\d+(?:\.\d+)?)\b/gi, 'نسخه $1')
+      .replace(/%/g, ' درصد ')
+      .replace(/\$/g, ' دلار ')
+      .replace(/€/g, ' یورو ')
+      .replace(/&/g, ' و ')
+      .replace(/\+/g, ' به علاوه ')
+  );
+}
+
+/** Ellipses and dashes become short breathing pauses, brackets and quotes go away. */
+function tidyPauses(text: string): string {
+  return text
+    .replace(/\.{2,}|…/g, '، ')
+    .replace(/\s*[–—]\s*/g, '، ')
+    .replace(/[«»"()[\]{}]/g, ' ')
+    .replace(/\s+([،؛؟!.])/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 /**
@@ -147,33 +189,8 @@ export function preparePersianForTts(
   input: string,
   dialect: PersianDialect = 'fa'
 ): string {
-  let text = normalizePersianText(input);
+  let text = preparePersianText(input, dialect);
   if (!text) return '';
-
-  // Strip stray markdown formatting
-  text = text.replace(/[*_`~#]+/g, ' ');
-
-  // Convert stiff formal/Dari verbs into everyday Iranian spoken forms when targeting Iran Persian
-  if (dialect === 'fa') {
-    text = colloquializeIranianPersian(text);
-  }
-
-  // Convert Persian/Arabic digits to ASCII digits (espeak-ng Persian number rules parse ASCII cleanly)
-  text = text.replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
-  text = text.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
-
-  // Verbalize currency-before-number (e.g. $99 -> 99 دلار) and multipliers (10x -> 10 برابر)
-  text = text
-    .replace(/\$\s*(\d+(?:[.,]\d+)?)/g, '$1 دلار ')
-    .replace(/€\s*(\d+(?:[.,]\d+)?)/g, '$1 یورو ')
-    .replace(/\b24\/7\b/g, ' بیست و چهار ساعته ')
-    .replace(/\b(\d+(?:\.\d+)?)\s*x\b/gi, '$1 برابر ')
-    .replace(/\bv(\d+(?:\.\d+)?)\b/gi, 'نسخه $1')
-    .replace(/%/g, ' درصد ')
-    .replace(/\$/g, ' دلار ')
-    .replace(/€/g, ' یورو ')
-    .replace(/&/g, ' و ')
-    .replace(/\+/g, ' به علاوه ');
 
   // Transliterate curated English brands & tech terms so Persian TTS reads them smoothly
   for (const [pattern, replacement] of ENGLISH_TO_PERSIAN_PHONETICS) {
@@ -186,19 +203,19 @@ export function preparePersianForTts(
   );
 
   // Rule 5: Expand remaining numbers, years, and decimals into spoken Persian words
-  text = expandNumbersToPersianSpeech(text, dialect);
-
-  // Convert ellipses and dashes into Persian commas for natural brief breathing pauses
-  text = text
-    .replace(/\.{2,}|…/g, '، ')
-    .replace(/\s*[–—]\s*/g, '، ')
-    .replace(/[«»"()[\]{}]/g, ' ')
-    .replace(/\s+([،؛؟!.])/g, '$1')
-    .replace(/\s+/g, ' ')
-    .trim();
+  text = tidyPauses(expandNumbersToPersianSpeech(text, dialect));
 
   // Rules 1-3: Apply local Persian G2P vowel & Ezafe vocalizer across ALL models (NLLB, Chrome, Gemma 2, Cloud)
   return vocalizePersianForTts(text, dialect);
+}
+
+/**
+ * For voices that read whole sentences by themselves. They know the short vowels and
+ * English words, so only numbers get vowel signs.
+ */
+export function preparePersianForReading(input: string, dialect: PersianDialect = 'fa'): string {
+  const text = expandNumbersToPersianSpeech(preparePersianText(input, dialect), dialect);
+  return tidyPauses(text.replace(/ و[ُ] /g, ' و '));
 }
 
 /**

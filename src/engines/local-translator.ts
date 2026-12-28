@@ -1,6 +1,6 @@
 import { pipeline } from '@huggingface/transformers';
 import { normalizePersianText } from '../shared/persian';
-import { colloquializeIranianPersian } from '../shared/persian-g2p';
+import { colloquializeIranianPersian } from '../shared/spoken-persian';
 import { buildTtsTranslationSystemPrompt } from '../shared/prompts';
 import type {
   ProgressCallback,

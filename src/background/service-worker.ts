@@ -7,6 +7,7 @@ import {
   findModelOption,
   GEMINI_TEXT_MODEL_OPTIONS,
   GEMINI_TTS_MODEL_OPTIONS,
+  getVoiceForLanguage,
   NLLB_MODEL_ID,
   setCustomModels,
 } from '../shared/tiers';
@@ -84,6 +85,19 @@ function migrateSettings(stored: Partial<AvaDubSettings>): Partial<AvaDubSetting
   setCustomModels(migrated.customModels ?? []);
   if (migrated.mtModelId && !findModelOption(migrated.mtModelId)) {
     migrated.mtModelId = DEFAULT_SETTINGS.mtModelId;
+  }
+  // Better Persian voices took the place of the first Mana voice and the man next to it
+  if (stored.femaleVoiceId === 'fa_IR-mana-medium' && stored.maleVoiceId === 'fa_IR-ganji-medium') {
+    migrated.maleVoiceId = DEFAULT_SETTINGS.maleVoiceId;
+  }
+  for (const name of ['maleVoiceId', 'femaleVoiceId'] as const) {
+    if (!findModelOption(migrated[name] ?? '')) delete migrated[name];
+  }
+  if (migrated.ttsModelId && !findModelOption(migrated.ttsModelId)) {
+    migrated.ttsModelId = getVoiceForLanguage(
+      migrated.ttsModelId,
+      migrated.targetLang ?? DEFAULT_SETTINGS.targetLang
+    );
   }
   for (const [name, options] of [
     ['geminiModelId', GEMINI_TEXT_MODEL_OPTIONS],

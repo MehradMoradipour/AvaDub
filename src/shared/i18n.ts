@@ -110,7 +110,7 @@ const EN = {
     playing: 'Playing…',
     matchSpeaker: 'A Voice for Each Person',
     matchSpeakerHint:
-      'Up to three people get their own female or male voice. Set their number in the toolbar popup. The first use downloads about 95 MB.',
+      'Up to three people get their own female or male voice. Set their number in the toolbar popup. The first use downloads about 30 MB.',
     femaleVoice: 'Female Voice',
     maleVoice: 'Male Voice',
 
@@ -374,7 +374,7 @@ const FA: Translations = {
     playing: 'در حال پخش…',
     matchSpeaker: 'یک صدا برای هر گوینده',
     matchSpeakerHint:
-      'تا سه نفر، هر کدام صدای زن یا مرد خودش را می‌گیرد. تعداد را در پنجره نوار ابزار انتخاب کنید. بار اول حدود ۹۵ مگابایت دانلود می‌شود.',
+      'تا سه نفر، هر کدام صدای زن یا مرد خودش را می‌گیرد. تعداد را در پنجره نوار ابزار انتخاب کنید. بار اول حدود ۳۰ مگابایت دانلود می‌شود.',
     femaleVoice: 'صدای زن',
     maleVoice: 'صدای مرد',
 

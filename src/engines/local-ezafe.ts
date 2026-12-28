@@ -3,6 +3,7 @@ import * as ort from 'onnxruntime-web/wasm';
 import { appendEzafe, stripPersianDiacritics } from '../shared/persian-g2p';
 import { configureTransformersEnv } from './local-asr';
 import { G2P_OPFS_DIR } from './model-cache';
+import { loadModelFile } from './opfs';
 
 const EZAFE_REPO_ID = 'abreza/persian-ezafe-albert';
 const EZAFE_ONNX_URL =
@@ -18,31 +19,6 @@ type TokenizerLike = {
     convert_ids_to_tokens(ids: number[]): string[];
   };
 };
-
-async function readOpfsEzafe(): Promise<ArrayBuffer | null> {
-  try {
-    const root = await navigator.storage.getDirectory();
-    const dir = await root.getDirectoryHandle(G2P_OPFS_DIR, { create: true });
-    const handle = await dir.getFileHandle(EZAFE_OPFS_FILE);
-    const file = await handle.getFile();
-    return await file.arrayBuffer();
-  } catch {
-    return null;
-  }
-}
-
-async function writeOpfsEzafe(data: ArrayBuffer): Promise<void> {
-  try {
-    const root = await navigator.storage.getDirectory();
-    const dir = await root.getDirectoryHandle(G2P_OPFS_DIR, { create: true });
-    const handle = await dir.getFileHandle(EZAFE_OPFS_FILE, { create: true });
-    const writable = await handle.createWritable();
-    await writable.write(data);
-    await writable.close();
-  } catch {
-    // OPFS may be unavailable in restricted contexts
-  }
-}
 
 /**
  * Real neural Persian Ezafe (-e / -ye) predictor running 100% locally in the browser
@@ -79,16 +55,7 @@ export class LocalPersianEzafe {
 
         const [tok, onnxBytes] = await Promise.all([
           AutoTokenizer.from_pretrained(EZAFE_REPO_ID) as Promise<unknown>,
-          (async () => {
-            let bytes = await readOpfsEzafe();
-            if (!bytes) {
-              const res = await fetch(EZAFE_ONNX_URL);
-              if (!res.ok) throw new Error(`Ezafe ONNX fetch failed (${res.status})`);
-              bytes = await res.arrayBuffer();
-              await writeOpfsEzafe(bytes);
-            }
-            return bytes;
-          })(),
+          loadModelFile(G2P_OPFS_DIR, EZAFE_OPFS_FILE, EZAFE_ONNX_URL),
         ]);
 
         this.tokenizer = tok as TokenizerLike;

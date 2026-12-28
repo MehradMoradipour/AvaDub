@@ -17,7 +17,7 @@ describe('YouTube caption deduplicator, Persian TTS prep, and storage formatting
     expect(out).toContain('اِی آی');
     expect(out).toContain('پَنجاه درصد');
     expect(out).toContain('کتاب‌ها');
-    expect(out).toContain('می‌خواند');
+    expect(out).toContain('می‌خونه');
   });
 
   it('emits YouTube live caption sentences once without repeating rolling words', () => {
