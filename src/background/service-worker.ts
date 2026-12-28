@@ -20,6 +20,9 @@ let currentSettings: AvaDubSettings = { ...DEFAULT_SETTINGS };
 let settingsLoaded = false;
 let lastBadgeKey = '';
 let sessionSubtitles: SubtitlePayload[] = [];
+// A start can outlive a stop or even a second start on the same tab.
+let captureGeneration = 0;
+let startingTabId: number | null = null;
 
 let state: ExtensionStateSnapshot = {
   isRunning: false,
@@ -188,14 +191,17 @@ function saveSessionRecord(record: SessionRecord): void {
 }
 
 async function notifyContentTab(tabId: number, msg: RuntimeMessage): Promise<void> {
+  const generation = captureGeneration;
   try {
     await chrome.tabs.sendMessage(tabId, msg);
   } catch {
+    if (generation !== captureGeneration) return;
     try {
       await chrome.scripting.executeScript({
         target: { tabId },
         files: ['content.js'],
       });
+      if (generation !== captureGeneration) return;
       await chrome.tabs.sendMessage(tabId, msg);
     } catch {
       // Ignore protected tabs
@@ -225,9 +231,10 @@ function getTabStreamId(tabId: number): Promise<string> {
   });
 }
 
-async function acquireCleanStreamId(tabId: number): Promise<string> {
+async function acquireCleanStreamId(tabId: number, generation: number): Promise<string | null> {
   // Always stop any stale capture first so Chrome never throws "active stream"
   if (await hasOffscreenDocument()) {
+    if (generation !== captureGeneration) return null;
     try {
       await chrome.runtime.sendMessage({
         type: 'OFFSCREEN_STOP_CAPTURE',
@@ -237,9 +244,11 @@ async function acquireCleanStreamId(tabId: number): Promise<string> {
     }
   }
 
+  if (generation !== captureGeneration) return null;
   try {
     return await getTabStreamId(tabId);
   } catch (err) {
+    if (generation !== captureGeneration) return null;
     const msg = err instanceof Error ? err.message : String(err);
     if (!msg.toLowerCase().includes('active stream')) {
       throw err;
@@ -247,10 +256,13 @@ async function acquireCleanStreamId(tabId: number): Promise<string> {
 
     // Force-close offscreen document to guarantee Chrome releases the tabCapture lock, then retry
     if (await hasOffscreenDocument()) {
+      if (generation !== captureGeneration) return null;
       await chrome.offscreen.closeDocument();
       await new Promise((r) => setTimeout(r, 150));
     }
+    if (generation !== captureGeneration) return null;
     await ensureOffscreenDocument();
+    if (generation !== captureGeneration) return null;
     return await getTabStreamId(tabId);
   }
 }
@@ -265,14 +277,18 @@ async function isYouTubeTab(tabId: number): Promise<boolean> {
 
 async function startTabDubbing(
   tabId: number,
-  settings: AvaDubSettings
+  settings: AvaDubSettings,
+  generation: number
 ): Promise<void> {
-  currentSettings = await saveSettings(settings);
+  await saveSettings(settings);
+  if (generation !== captureGeneration) return;
   await ensureOffscreenDocument();
 
-  const streamId = await acquireCleanStreamId(tabId);
-  storeSubtitles([]);
+  const streamId = await acquireCleanStreamId(tabId, generation);
+  if (!streamId || generation !== captureGeneration) return;
   const captionsPossible = await isYouTubeTab(tabId);
+  if (generation !== captureGeneration) return;
+  storeSubtitles([]);
 
   state = {
     ...state,
@@ -293,6 +309,7 @@ async function startTabDubbing(
   });
 
   // Returns immediately once capture starts; model loading streams progress via OFFSCREEN_STATE_EVENT
+  if (generation !== captureGeneration) return;
   const response = (await chrome.runtime.sendMessage({
     type: 'OFFSCREEN_START_CAPTURE',
     streamId,
@@ -301,6 +318,7 @@ async function startTabDubbing(
     captionsPossible,
   } satisfies RuntimeMessage)) as { ok?: boolean; error?: string };
 
+  if (generation !== captureGeneration) return;
   if (!response?.ok) {
     state = {
       ...state,
@@ -328,6 +346,7 @@ async function startTabDubbing(
       // Ignore on non-YouTube or restricted tabs
     }
 
+    if (generation !== captureGeneration) return;
     await notifyContentTab(tabId, {
       type: 'CONTENT_REQUEST_TRANSCRIPT',
       sourceLang: currentSettings.sourceLang,
@@ -336,7 +355,9 @@ async function startTabDubbing(
 }
 
 async function stopDubbing(): Promise<void> {
-  const prevTab = state.activeTabId;
+  const generation = ++captureGeneration;
+  const prevTab = startingTabId ?? state.activeTabId;
+  startingTabId = null;
   state = {
     ...state,
     isRunning: false,
@@ -347,7 +368,7 @@ async function stopDubbing(): Promise<void> {
   };
   updateBadge(false, state.isDownloading);
 
-  if (await hasOffscreenDocument()) {
+  if ((await hasOffscreenDocument()) && generation === captureGeneration) {
     try {
       await chrome.runtime.sendMessage({
         type: 'OFFSCREEN_STOP_CAPTURE',
@@ -357,14 +378,14 @@ async function stopDubbing(): Promise<void> {
     }
   }
 
-  if (prevTab !== null) {
+  if (prevTab !== null && prevTab !== (startingTabId ?? state.activeTabId)) {
     await notifyContentTab(prevTab, { type: 'CONTENT_CLEAR_SUBTITLE' });
   }
 }
 
 chrome.tabs.onRemoved.addListener((closedTabId) => {
   void whenRestored().then(() => {
-    if (state.isRunning && state.activeTabId === closedTabId) {
+    if ((startingTabId ?? state.activeTabId) === closedTabId) {
       void stopDubbing();
     }
   });
@@ -465,7 +486,12 @@ function handleMessage(
       return;
     }
     case 'AVADUB_START_TAB': {
-      void startTabDubbing(message.tabId, message.settings)
+      const generation = ++captureGeneration;
+      startingTabId = message.tabId;
+      void startTabDubbing(message.tabId, message.settings, generation)
+        .finally(() => {
+          if (generation === captureGeneration) startingTabId = null;
+        })
         .then(() => sendResponse({ ok: true, state }))
         .catch((err) =>
           sendResponse({
@@ -477,6 +503,13 @@ function handleMessage(
     }
     case 'AVADUB_STOP':
     case 'CONTENT_REQUEST_STOP': {
+      if (
+        message.type === 'CONTENT_REQUEST_STOP' &&
+        sender.tab?.id !== (startingTabId ?? state.activeTabId)
+      ) {
+        sendResponse({ ok: true, state });
+        return;
+      }
       void stopDubbing()
         .then(() => sendResponse({ ok: true, state }))
         .catch((err) => sendResponse({ ok: false, error: String(err) }));
@@ -606,6 +639,7 @@ function handleMessage(
       return;
     }
     case 'OFFSCREEN_SUBTITLE_EVENT': {
+      if (message.tabId !== (startingTabId ?? state.activeTabId)) return;
       storeSubtitles([...sessionSubtitles, message.subtitle].slice(-500));
       const nextSubtitles: SubtitlePayload[] = [
         message.subtitle,
