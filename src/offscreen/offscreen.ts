@@ -583,7 +583,43 @@ class OffscreenPipelineController {
   private loadedSignature: string | null = null;
   private lastLoadedAsrId = '';
   private lastLoadedMtId = '';
+  private downloadToken = 0;
   private activePreloadPromise: Promise<void> | null = null;
+
+  async cancelDownload(): Promise<void> {
+    this.downloadToken += 1;
+    this.isDownloading = false;
+    this.activePreloadPromise = null;
+    this.modelsReadyForRun = false;
+    this.loadedSignature = null;
+    this.lastLoadedAsrId = '';
+    this.lastLoadedMtId = '';
+    this.activeLocalVoiceId = '';
+
+    // Terminating active workers immediately aborts all in-flight HF / WebLLM / Piper HTTP fetches
+    this.asrWorker.reset();
+    this.mtWorker.reset();
+
+    for (const stage of ['asr', 'mt', 'tts'] as const) {
+      if (this.models[stage].status === 'downloading' || this.models[stage].status === 'loading') {
+        this.models[stage] = { stage, modelId: this.models[stage].modelId, status: 'idle', progress: 0 };
+      }
+    }
+    this.storage = await inspectModelCache();
+    this.lastError = null;
+    this.log('info', 'models', 'Model download cancelled by user');
+    this.updateTelemetry({
+      step: this.isRunning ? this.telemetry.step : 'idle',
+      modelsMemoryState: 'unloaded',
+    });
+    this.setStatus(this.isRunning ? this.status : 'idle', '');
+    this.emitState({
+      isDownloading: false,
+      models: { ...this.models },
+      storage: this.storage,
+      lastError: null,
+    });
+  }
 
   private getModelSignature(settings: AvaDubSettings, skipLocalAsr = false): string {
     return [
@@ -633,6 +669,7 @@ class OffscreenPipelineController {
   ): Promise<void> {
     this.isDownloading = true;
     this.lastError = null;
+    const myDownloadToken = ++this.downloadToken;
 
     const hw = this.hardware ?? (await this.detectHardware());
     const needLocalAsr = !skipLocalAsr && settings.asrProvider === 'local';
@@ -751,6 +788,9 @@ class OffscreenPipelineController {
           progress: 100,
         };
       }
+      if (myDownloadToken !== this.downloadToken) {
+        return;
+      }
       this.storage = await inspectModelCache();
       this.modelsReadyForRun = true;
       this.loadedSignature = sig;
@@ -768,6 +808,9 @@ class OffscreenPipelineController {
         this.setStatus('idle', '');
       }
     } catch (err) {
+      if (myDownloadToken !== this.downloadToken) {
+        return;
+      }
       const msg = err instanceof Error ? err.message : String(err);
       this.lastError = msg;
       this.modelsReadyForRun = false;
@@ -2385,6 +2428,13 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
       void controller
         .clearModelCache()
         .then((storage) => sendResponse({ ok: true, storage }))
+        .catch((err) => sendResponse({ ok: false, error: String(err) }));
+      return true;
+    }
+    case 'OFFSCREEN_CANCEL_DOWNLOAD': {
+      void controller
+        .cancelDownload()
+        .then(() => sendResponse({ ok: true }))
         .catch((err) => sendResponse({ ok: false, error: String(err) }));
       return true;
     }

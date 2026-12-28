@@ -1407,7 +1407,16 @@ input[type='range'] {
   line-height: 1.35;
 }
 
+.dl-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+
 .dl-btn {
+  flex: 1;
+  min-width: 0;
   width: 100%;
   height: 34px;
   padding: 0 12px;
@@ -1423,6 +1432,25 @@ input[type='range'] {
   overflow: hidden;
   text-overflow: ellipsis;
   box-shadow: 0 2px 8px rgba(2, 132, 199, 0.2);
+}
+
+.cancel-dl-btn {
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(220, 38, 38, 0.3);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.cancel-dl-btn:hover {
+  background: #fecaca;
 }
 
 .dl-btn.ready {

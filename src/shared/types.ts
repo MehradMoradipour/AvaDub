@@ -266,6 +266,7 @@ export type RuntimeMessage =
   | { type: 'AVADUB_STOP' }
   | { type: 'AVADUB_UPDATE_SETTINGS'; settings: Partial<AvaDubSettings> }
   | { type: 'AVADUB_PRELOAD_TIER'; tier: HardwareTierId; settings: AvaDubSettings }
+  | { type: 'AVADUB_CANCEL_DOWNLOAD' }
   | { type: 'AVADUB_CLEAR_CACHE' }
   | { type: 'AVADUB_CLEAR_LOGS' }
   | { type: 'AVADUB_DELETE_MODEL'; modelId: string }
@@ -290,6 +291,7 @@ export type RuntimeMessage =
   | { type: 'OFFSCREEN_STOP_CAPTURE' }
   | { type: 'OFFSCREEN_UPDATE_SETTINGS'; settings: AvaDubSettings }
   | { type: 'OFFSCREEN_PRELOAD_TIER'; tier: HardwareTierId; settings: AvaDubSettings }
+  | { type: 'OFFSCREEN_CANCEL_DOWNLOAD' }
   | { type: 'OFFSCREEN_CLEAR_CACHE' }
   | { type: 'OFFSCREEN_CLEAR_LOGS' }
   | { type: 'OFFSCREEN_DELETE_MODEL'; modelId: string }

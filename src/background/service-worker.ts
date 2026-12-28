@@ -367,6 +367,23 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       })().catch((err) => sendResponse({ ok: false, error: String(err) }));
       return true;
     }
+    case 'AVADUB_CANCEL_DOWNLOAD': {
+      void (async () => {
+        if (await hasOffscreenDocument()) {
+          await chrome.runtime.sendMessage({
+            type: 'OFFSCREEN_CANCEL_DOWNLOAD',
+          } satisfies RuntimeMessage);
+        }
+        state = {
+          ...state,
+          isDownloading: false,
+          status: state.isRunning ? state.status : 'idle',
+          statusDetail: '',
+        };
+        sendResponse({ ok: true, state });
+      })().catch((err) => sendResponse({ ok: false, error: String(err) }));
+      return true;
+    }
     case 'AVADUB_START_TAB': {
       void startTabDubbing(message.tabId, message.settings)
         .then(() => sendResponse({ ok: true, state }))

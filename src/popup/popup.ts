@@ -827,7 +827,15 @@ function renderState(): void {
     settings.asrProvider !== 'local' &&
     settings.mtProvider !== 'local' &&
     (settings.outputMode === 'subtitles' || settings.ttsProvider !== 'local');
+  const hasStageError =
+    state?.models.asr.status === 'error' ||
+    state?.models.mt.status === 'error' ||
+    state?.models.tts.status === 'error';
   const preloadBtn = byId<HTMLButtonElement>('btn-preload');
+  const cancelBtn = byId<HTMLButtonElement>('btn-cancel-preload');
+  cancelBtn.textContent = t.cancelDownloadBtn;
+  cancelBtn.classList.toggle('hidden', !state?.isDownloading);
+
   if (state?.isDownloading) {
     preloadBtn.textContent = state.statusDetail || t.downloadingModelsBtn;
     preloadBtn.classList.remove('ready');
@@ -836,6 +844,11 @@ function renderState(): void {
     preloadBtn.textContent = t.noLocalDownloadNeeded;
     preloadBtn.classList.add('ready');
     preloadBtn.disabled = true;
+  } else if (hasStageError) {
+    preloadBtn.textContent =
+      missingCount > 0 ? `${t.retryDownloadBtn} (~${missingMB} MB)` : t.retryDownloadBtn;
+    preloadBtn.classList.remove('ready');
+    preloadBtn.disabled = false;
   } else if (missingCount > 0) {
     preloadBtn.textContent = `${t.preloadModels} (~${missingMB} MB)`;
     preloadBtn.classList.remove('ready');
@@ -1337,6 +1350,16 @@ function bindEvents(): void {
       } satisfies RuntimeMessage)
       .then(async (res) => {
         if (res && !res.ok) showError(res.error || 'Download failed');
+        await syncState();
+      });
+  });
+
+  byId('btn-cancel-preload').addEventListener('click', () => {
+    showError(null);
+    void chrome.runtime
+      .sendMessage({ type: 'AVADUB_CANCEL_DOWNLOAD' } satisfies RuntimeMessage)
+      .then(async () => {
+        showNote('cache-note', getTranslations(settings.uiLanguage).downloadCancelled);
         await syncState();
       });
   });

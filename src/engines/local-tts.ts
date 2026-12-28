@@ -18,6 +18,11 @@ const HF_MANA_PIPER_BASE =
 
 export const PIPER_VOICE_URLS: Record<string, string> = {
   'fa_IR-mana-medium': `${HF_MANA_PIPER_BASE}/fa_IR-mana-medium.onnx`,
+  'fa_IR-magnoliasis-medium': `${HF_RHASSPY_PIPER_BASE}/fa/fa_IR/magnoliasis/medium/fa_IR-magnoliasis-medium.onnx`,
+  'fa_IR-mantatts-par': 'https://huggingface.co/kiarashQ/fa-ir-tts-piper-ar-mantatts-v1/resolve/main/fa_IR-mantatts-par.onnx',
+  'fa-haaniye_low': 'https://huggingface.co/csukuangfj/vits-piper-fa-haaniye_low/resolve/main/fa-haaniye_low.onnx',
+  'fa_en-rezahedayatfar-ibrahimwalk-medium':
+    'https://huggingface.co/mah92/Reza-And-Ibrahim-FA_EN-Piper-TTS-Model/resolve/main/fa_en-rezahedayatfar-ibrahimwalk-medium.onnx',
   'fa_IR-ganji-medium': `${HF_RHASSPY_PIPER_BASE}/fa/fa_IR/ganji/medium/fa_IR-ganji-medium.onnx`,
   'fa_IR-ganji_adabi-medium': `${HF_RHASSPY_PIPER_BASE}/fa/fa_IR/ganji_adabi/medium/fa_IR-ganji_adabi-medium.onnx`,
   'fa_IR-reza_ibrahim-medium': `${HF_RHASSPY_PIPER_BASE}/fa/fa_IR/reza_ibrahim/medium/fa_IR-reza_ibrahim-medium.onnx`,

@@ -99,6 +99,7 @@ export class LocalWhisperASR implements ASREngine {
 
   private transcriber: AsrPipelineFn | null = null;
   private loadedKey: string | null = null;
+  private loadedModelId = '';
 
   async init(
     modelId: string,
@@ -149,14 +150,16 @@ export class LocalWhisperASR implements ASREngine {
     };
 
     try {
-      const targetDtype = targetDtypeForWhisper(resolvedId, device, dtype);
+      const targetDtype = targetDtypeForAsr(resolvedId, device, dtype);
       this.transcriber = await loadWithConfig(device, targetDtype);
       this.loadedKey = cacheKey;
+      this.loadedModelId = resolvedId;
     } catch (firstErr) {
       try {
         // Fallback to universally available WASM q8/fp32 combination
         this.transcriber = await loadWithConfig('wasm', 'q8');
         this.loadedKey = `${resolvedId}:wasm:q8`;
+        this.loadedModelId = resolvedId;
       } catch (err) {
         const message =
           err instanceof Error
@@ -191,15 +194,20 @@ export class LocalWhisperASR implements ASREngine {
       throw new Error('ASR engine is not initialized');
     }
 
-    const opts: Record<string, unknown> = {
-      chunk_length_s: 30,
-      stride_length_s: 5,
-      task: 'transcribe',
-      max_new_tokens: 128,
-      return_timestamps: false,
-    };
+    const isMoonshine = this.loadedModelId.toLowerCase().includes('moonshine');
+    const isEnglishOnly = this.loadedModelId.toLowerCase().includes('.en');
 
-    if (sourceLang !== 'auto') {
+    const opts: Record<string, unknown> = isMoonshine
+      ? { max_new_tokens: 128 }
+      : {
+          chunk_length_s: 30,
+          stride_length_s: 5,
+          max_new_tokens: 128,
+          return_timestamps: false,
+          ...(isEnglishOnly ? {} : { task: 'transcribe' }),
+        };
+
+    if (!isMoonshine && !isEnglishOnly && sourceLang !== 'auto') {
       opts.language = WHISPER_LANG_NAMES[sourceLang];
     }
 
@@ -221,13 +229,21 @@ export class LocalWhisperASR implements ASREngine {
   }
 }
 
-function targetDtypeForWhisper(
+function targetDtypeForAsr(
   modelId: string,
   device: 'webgpu' | 'wasm',
   _dtype: string
 ): string | Record<string, string> {
-  const isLarge = modelId.includes('large');
+  const lower = modelId.toLowerCase();
+  const isMoonshine = lower.includes('moonshine');
+  const isLarge = lower.includes('large') || lower.includes('medium');
   if (device === 'webgpu') {
+    if (isMoonshine) {
+      return {
+        encoder_model: 'fp32',
+        decoder_model_merged: 'q4',
+      };
+    }
     // q8 Whisper decoders produce corrupted logits on macOS Metal WebGPU (JSEP);
     // official Transformers.js WebGPU Whisper config uses fp32 encoder + q4 decoder.
     return {

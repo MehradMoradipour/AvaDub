@@ -71,6 +71,9 @@ export interface Translations {
   noSubtitlesToExport: string;
   preloadModels: string;
   downloadingModelsBtn: string;
+  cancelDownloadBtn: string;
+  retryDownloadBtn: string;
+  downloadCancelled: string;
   modelsReadyBtn: string;
   storageTitle: string;
   storageLocationPath: string;
@@ -257,6 +260,9 @@ export const I18N: Record<UiLanguage, Translations> = {
     noSubtitlesToExport: 'هنوز زیرنویسی برای دانلود ثبت نشده است.',
     preloadModels: 'دانلود مدل‌های محلی',
     downloadingModelsBtn: 'در حال آماده‌سازی...',
+    cancelDownloadBtn: 'توقف دانلود',
+    retryDownloadBtn: '↻ تلاش مجدد',
+    downloadCancelled: 'دانلود متوقف شد.',
     modelsReadyBtn: 'مدل‌های انتخاب‌شده آماده هستند ✓',
     storageTitle: 'حافظه محلی مرورگر',
     storageLocationPath: 'ذخیره امن داخل مرورگر (هر زمان قابل حذف)',
@@ -449,6 +455,9 @@ export const I18N: Record<UiLanguage, Translations> = {
     noSubtitlesToExport: 'No subtitles recorded yet to export.',
     preloadModels: 'Download Local Models',
     downloadingModelsBtn: 'Preparing...',
+    cancelDownloadBtn: 'Cancel',
+    retryDownloadBtn: '↻ Retry',
+    downloadCancelled: 'Download cancelled.',
     modelsReadyBtn: 'Selected Models Ready ✓',
     storageTitle: 'Browser Local Storage',
     storageLocationPath: 'Stored privately inside Brave/Chrome extension cache (delete anytime)',
