@@ -3,8 +3,8 @@
 AvaDub's original source code (`src/`, `public/`, `scripts/`, `tests/`) is licensed under the **MIT License** (see [LICENSE](./LICENSE)).
 
 This document lists the licenses and copyright attributions for:
-1. **Bundled Runtime Libraries & WASM Binaries** shipped inside built extension releases (`dist/`).
-2. **Optional On-Demand Local AI Models** downloaded directly by the user from Hugging Face into local browser storage (`Cache API` / `OPFS`) — **not redistributed inside this repository or extension zip**.
+1. **Bundled Runtime Libraries & WASM Binaries** and one small translation model, shipped inside built extension releases (`dist/`).
+2. **Optional On-Demand Local AI Models** downloaded directly by the user from Hugging Face or Mozilla into local browser storage (`Cache API` / `OPFS`) — **not redistributed inside this repository or extension zip**.
 3. **Optional Cloud APIs & Trademarks**.
 
 ---
@@ -17,6 +17,8 @@ This document lists the licenses and copyright attributions for:
 | **`@mlc-ai/web-llm`** (`^0.2.89`) | MLC AI / WebLLM Contributors | **Apache-2.0** | https://github.com/mlc-ai/web-llm — sharded WebGPU LLM runtime. |
 | **`onnxruntime-web`** (`^1.21.0`) | Microsoft Corporation | **MIT** | https://github.com/microsoft/onnxruntime — WASM runtime (`wasm/ort/`) used for Piper TTS, Silero VAD, and Neural Ezafe. |
 | **`@diffusionstudio/piper-wasm`** (`^1.0.0`) | Konstantin Paulus / Rhasspy Piper Contributors | **MIT** (wrapper) | https://github.com/diffusion-studio/piper-wasm & https://github.com/rhasspy/piper |
+| **`fxtranslate`** (`0.5.1`, compiled inside `wasm/translator.wasm`) | fxtranslate contributors | **MPL-2.0** | https://crates.io/crates/fxtranslate — unmodified. AvaDub's own wrapper is in `native/translator/`. |
+| **Mozilla English → Persian translation model** (`models/en-fa/`) | Mozilla | **MPL-2.0** | https://github.com/mozilla/firefox-translations-models — unmodified files from Mozilla's model storage, downloaded by `scripts/fetch-translation-model.mjs`. |
 | **`eSpeak NG`** (compiled inside `wasm/piper_phonemize.wasm` & `wasm/piper_phonemize.data`) | eSpeak NG Contributors | **GNU GPL-3.0-or-later** | https://github.com/espeak-ng/espeak-ng — **Copyleft Notice:** Distributed builds containing `wasm/piper_phonemize.wasm` and `wasm/piper_phonemize.data` include `eSpeak NG` under GPL-3.0. Corresponding upstream source is publicly available at the linked repositories. |
 
 ### Build & Test Tooling (`devDependencies`, Not Shipped in `dist/`)
@@ -27,7 +29,7 @@ This document lists the licenses and copyright attributions for:
 
 ## 2. Optional On-Demand Local AI Models (Downloaded by User at Runtime)
 
-AvaDub does **not** bundle or redistribute any AI model weights in this repository or in extension `.zip` packages. When a user explicitly downloads a local model, the browser fetches it directly from the upstream Hugging Face repository into local browser storage. Users are responsible for complying with the license of any model they choose to download:
+Apart from the small translation model above, AvaDub does **not** bundle or redistribute AI model weights. When a user explicitly downloads a local model, the browser fetches it directly from the upstream repository into local browser storage. Users are responsible for complying with the license of any model they choose to download:
 
 ### Speech Recognition (ASR)
 | Model Family | Upstream Repository | License |
@@ -40,13 +42,13 @@ AvaDub does **not** bundle or redistribute any AI model weights in this reposito
 ### Machine Translation (MT)
 | Model Family | Upstream Origin / MLC Builds | License |
 | :--- | :--- | :--- |
-| **Google Gemma 2 / 3 / 4** (`gemma-2-2b-it`, `gemma-2-9b-it`, `gemma3-1b-it`, `gemma-4-E2B-it`) | Google LLC (`mlc-ai/*`) | **Gemma Terms of Use** (https://ai.google.dev/gemma/terms) |
-| **Alibaba Qwen 3.5 / Qwen 3** (`0.6B`, `0.8B`, `1.7B`, `2B`, `4B`, `8B`) | Alibaba Cloud / Qwen Team (`mlc-ai/*`) | **Apache-2.0** |
-| **Alibaba Qwen 2.5 Instruct** (`0.5B`, `1.5B`, `7B`) | Alibaba Cloud / Qwen Team (`mlc-ai/*`) | **Apache-2.0** |
-| **Alibaba Qwen 2.5 3B Instruct** | Alibaba Cloud / Qwen Team (`mlc-ai/*`) | **Qwen Research License** (non-commercial — see upstream model card) |
-| **Meta Llama 3.2** (`1B`, `3B` Instruct) | Meta Platforms, Inc. (`mlc-ai/*`) | **Llama 3.2 Community License** (https://www.llama.com/llama3_2/license/) |
-| **SmolLM3 3B** | Hugging Face (`mlc-ai/*`) | **Apache-2.0** |
+| **Mozilla Firefox Translations** (13 languages into English) | https://github.com/mozilla/firefox-translations-models | **MPL-2.0** |
+| **Google Gemma 4** (`gemma-4-E2B-it`) | Google LLC (`mlc-ai/*`) | **Apache-2.0** |
+| **Google Gemma 2** (`gemma-2-2b-it`, `gemma-2-9b-it`) | Google LLC (`mlc-ai/*`) | **Gemma Terms of Use** (https://ai.google.dev/gemma/terms) |
 | **Meta NLLB-200 Distilled 600M** | `Xenova/nllb-200-distilled-600M` (Meta AI) | **CC-BY-NC-4.0** (Non-Commercial — see upstream model card) |
+
+### Models Added by the User
+A model that the user adds with a link comes under the license of its own repository. AvaDub does not check that license.
 
 ### Voice Activity Detection, Persian G2P & Neural Voices (TTS)
 | Model / Voice | Upstream Repository | License |
@@ -61,6 +63,6 @@ AvaDub does **not** bundle or redistribute any AI model weights in this reposito
 
 ## 3. Trademarks, Cloud APIs & Content Copyright Notice
 
-- **Trademarks:** AvaDub is an independent open-source project and is **not affiliated with, endorsed by, or sponsored by** Google LLC (Chrome, YouTube, Gemini, Gemma), Brave Software, Microsoft Corporation (Azure), OpenAI, ElevenLabs, Meta Platforms, Alibaba Cloud (Qwen), Hugging Face, Useful Sensors, or Rhasspy. All product names, logos, and brands are property of their respective owners.
+- **Trademarks:** AvaDub is an independent open-source project and is **not affiliated with, endorsed by, or sponsored by** Google LLC (Chrome, YouTube, Gemini, Gemma), Brave Software, Microsoft Corporation (Azure), OpenAI, ElevenLabs, Meta Platforms, Hugging Face, Useful Sensors, or Rhasspy. All product names, logos, and brands are property of their respective owners.
 - **Bring-Your-Own-Key (BYOK) Cloud APIs:** Cloud API integrations are optional and disabled by default. When enabled, API calls go directly from the user's browser to the provider using the user's own API key under that provider's Terms of Service.
 - **Media & Subtitle Copyright:** AvaDub processes tab audio and on-page captions locally on the user's device solely for real-time accessibility and personal translation. AvaDub does not scrape, store on external servers, or redistribute copyrighted media or subtitle tracks. Users are responsible for complying with applicable copyright laws and website Terms of Service.

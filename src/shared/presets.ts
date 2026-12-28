@@ -115,8 +115,8 @@ export const PRESETS: ModelPreset[] = [
     id: 'better-translation',
     name: { en: 'Better Translation', fa: 'ترجمه بهتر' },
     detail: {
-      en: 'Gemma writes more natural spoken Persian. Needs a graphics card and 8 GB of memory.',
-      fa: 'Gemma فارسی گفتاری طبیعی‌تری می‌نویسد. کارت گرافیک و ۸ گیگابایت حافظه لازم دارد.',
+      en: 'Gemma 4 writes more natural spoken Persian. Needs a good graphics card and a 2.8 GB download.',
+      fa: 'Gemma 4 فارسی گفتاری طبیعی‌تری می‌نویسد. کارت گرافیک خوب و ۲٫۸ گیگابایت دانلود لازم دارد.',
     },
     isActive: (settings) =>
       usesLocalModels(settings, [GEMMA_MODEL_ID, GEMMA_OLDER_GPU_MODEL_ID]) &&

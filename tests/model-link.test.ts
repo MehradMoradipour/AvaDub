@@ -77,6 +77,14 @@ describe('Own models', () => {
     stubHub({ siblings: [], gated: 'manual' });
     const gated = await checkModelLink('owner/name');
     expect(!gated.ok && gated.reason.en).toContain('sign-in');
+    for (const answer of [
+      async () => new Response('', { status: 429 }),
+      async () => Promise.reject(new TypeError('Failed to fetch')),
+    ]) {
+      vi.stubGlobal('fetch', answer);
+      const busy = await checkModelLink('owner/name');
+      expect(!busy.ok && busy.reason.en).toContain('try again');
+    }
   });
 
   it('finds the engine for a language model of a known family', () => {

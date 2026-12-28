@@ -23,8 +23,9 @@ const SPARE_MB = 1000;
 const LOW_MEMORY_MB = 500;
 
 /**
- * Data the graphics card must read per second for Gemma 2 2B. The model reads its 1.5 GB for
- * every piece of a word, and speech needs about 6 pieces a second.
+ * Data the graphics card must read per second for Gemma 4 E2B. The model reads about 1.5 GB for
+ * every piece of a word (the rest of the download is a table it looks words up in), and speech
+ * needs about 6 pieces a second.
  */
 const MIN_GRAPHICS_GB_PER_SECOND = (1.5 * 6) / MAX_WORK;
 

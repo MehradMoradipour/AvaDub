@@ -10,9 +10,9 @@ import {
 /** English to Persian on the processor. It is part of the extension, so it always works. */
 export const FIREFOX_MODEL_ID = getFirefoxModelId('en-fa');
 export const NLLB_MODEL_ID = 'Xenova/nllb-200-distilled-600M';
-/** The best local Persian so far. The second one is for graphics cards without 16-bit numbers. */
-export const GEMMA_MODEL_ID = 'gemma-2-2b-it-q4f16_1-MLC-1k';
-export const GEMMA_OLDER_GPU_MODEL_ID = 'gemma-2-2b-it-q4f32_1-MLC-1k';
+/** Writes the most natural spoken Persian. The second one is for graphics cards without 16-bit numbers. */
+export const GEMMA_MODEL_ID = 'gemma-4-E2B-it-q4f16_1-MLC';
+export const GEMMA_OLDER_GPU_MODEL_ID = 'gemma-4-E2B-it-q4f32_1-MLC';
 /** Hears all languages. It is loaded only for videos without captions. */
 export const LISTENING_MODEL_ID = 'onnx-community/whisper-base';
 export const DEFAULT_PERSIAN_VOICE = 'fa_IR-mana-medium';
@@ -63,20 +63,6 @@ export const GEMINI_TEXT_MODEL_OPTIONS: CloudModelOption[] = [
     nameFa: 'Gemini 2.5 Flash · متعادل',
     freeQuotaNoteEn: 'Great quality (~10–15 RPM / 250/day free)',
     freeQuotaNoteFa: 'کیفیت عالی (~۲۵۰ درخواست روزانه رایگان)',
-  },
-  {
-    id: 'gemini-2.0-flash-lite',
-    nameEn: 'Gemini 2.0 Flash-Lite · Fast',
-    nameFa: 'Gemini 2.0 Flash-Lite · سریع',
-    freeQuotaNoteEn: 'Ultra-fast & high free limit',
-    freeQuotaNoteFa: 'بسیار سریع با سهمیه رایگان بالا',
-  },
-  {
-    id: 'gemini-2.0-flash',
-    nameEn: 'Gemini 2.0 Flash · Classic',
-    nameFa: 'Gemini 2.0 Flash · کلاسیک',
-    freeQuotaNoteEn: 'Fast & reliable translation',
-    freeQuotaNoteFa: 'ترجمه سریع و پایدار',
   },
   {
     id: 'gemini-2.5-pro',
@@ -261,9 +247,9 @@ export const MT_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: GEMMA_MODEL_ID,
-    nameEn: 'Gemma 2 2B · Graphics Card',
-    nameFa: 'Gemma 2 2B · کارت گرافیک',
-    approxMB: 1500,
+    nameEn: 'Gemma 4 E2B · Graphics Card',
+    nameFa: 'Gemma 4 E2B · کارت گرافیک',
+    approxMB: 2830,
     store: 'cache-api',
     sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
     preferredDevice: 'webgpu',
@@ -272,10 +258,22 @@ export const MT_MODEL_OPTIONS: SelectableModelOption[] = [
     lang: 'multi',
   },
   {
+    id: NLLB_MODEL_ID,
+    nameEn: 'NLLB-200 600M · Processor',
+    nameFa: 'NLLB-200 600M · پردازنده',
+    approxMB: 895,
+    store: 'cache-api',
+    sourceLabel: 'Hugging Face (ONNX)',
+    preferredDevice: 'wasm',
+    dtype: 'q8',
+    mtKind: 'nllb',
+    lang: 'multi',
+  },
+  {
     id: GEMMA_OLDER_GPU_MODEL_ID,
-    nameEn: 'Gemma 2 2B · Older Graphics Card',
-    nameFa: 'Gemma 2 2B · کارت گرافیک قدیمی‌تر',
-    approxMB: 1500,
+    nameEn: 'Gemma 4 E2B · Older Graphics Card',
+    nameFa: 'Gemma 4 E2B · کارت گرافیک قدیمی‌تر',
+    approxMB: 2830,
     store: 'cache-api',
     sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
     preferredDevice: 'webgpu',
@@ -285,10 +283,10 @@ export const MT_MODEL_OPTIONS: SelectableModelOption[] = [
     experimental: true,
   },
   {
-    id: 'gemma-4-E2B-it-q4f16_1-MLC',
-    nameEn: 'Gemma 4 E2B · Strong Graphics Card',
-    nameFa: 'Gemma 4 E2B · کارت گرافیک قوی',
-    approxMB: 2830,
+    id: 'gemma-2-2b-it-q4f16_1-MLC-1k',
+    nameEn: 'Gemma 2 2B · Smaller Download',
+    nameFa: 'Gemma 2 2B · دانلود کمتر',
+    approxMB: 1500,
     store: 'cache-api',
     sourceLabel: 'WebLLM / Hugging Face (Sharded WebGPU)',
     preferredDevice: 'webgpu',
@@ -309,18 +307,6 @@ export const MT_MODEL_OPTIONS: SelectableModelOption[] = [
     mtKind: 'webllm',
     lang: 'multi',
     experimental: true,
-  },
-  {
-    id: NLLB_MODEL_ID,
-    nameEn: 'NLLB-200 600M · Processor',
-    nameFa: 'NLLB-200 600M · پردازنده',
-    approxMB: 895,
-    store: 'cache-api',
-    sourceLabel: 'Hugging Face (ONNX)',
-    preferredDevice: 'wasm',
-    dtype: 'q8',
-    mtKind: 'nllb',
-    lang: 'multi',
   },
 ];
 

@@ -27,6 +27,10 @@ const REASONS = {
     en: 'Hugging Face does not know this model, or it is private.',
     fa: 'این مدل در Hugging Face پیدا نشد یا خصوصی است.',
   },
+  busy: {
+    en: 'Hugging Face does not answer right now. Please try again in a few minutes.',
+    fa: 'Hugging Face الان پاسخ نمی‌دهد. چند دقیقه دیگر دوباره امتحان کنید.',
+  },
   gated: {
     en: 'This model asks for a sign-in at Hugging Face, so AvaDub cannot download it.',
     fa: 'این مدل ورود به Hugging Face می‌خواهد، پس آواداب نمی‌تواند دانلودش کند.',
@@ -178,9 +182,9 @@ export async function checkModelLink(link: string): Promise<ModelLinkResult> {
   const parsed = parseModelLink(link);
   if (!parsed) return refuse('notALink');
 
-  const response = await fetch(`${HUB}/api/models/${parsed.repo}?blobs=true`);
-  if (response.status === 401 || response.status === 404) return refuse('notFound');
-  if (!response.ok) throw new Error(`Hugging Face answered ${response.status}`);
+  const response = await fetch(`${HUB}/api/models/${parsed.repo}?blobs=true`).catch(() => null);
+  if (response?.status === 401 || response?.status === 404) return refuse('notFound');
+  if (!response?.ok) return refuse('busy');
   const hub = (await response.json()) as HubModel;
   if (hub.gated) return refuse('gated');
 

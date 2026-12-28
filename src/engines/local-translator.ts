@@ -298,7 +298,7 @@ export class LocalTranslator implements TranslatorEngine {
       return raw.trim();
     };
 
-    // 1. Sharded WebGPU LLM via WebLLM (Gemma 2/3/4, Qwen 2.5/3/3.5, Llama 3.2, SmolLM3)
+    // 1. Sharded WebGPU LLM via WebLLM (Gemma, or a model that the user added)
     if (this.activeMode === 'webllm' && this.webllmEngine) {
       const lowerId = this.targetModelId.toLowerCase();
       const isGemma = lowerId.includes('gemma');

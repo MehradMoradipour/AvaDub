@@ -1972,7 +1972,7 @@ class OffscreenPipelineController {
             this.lastLoadedMtId = '';
             this.activeLocalVoiceId = '';
             this.modelsReadyForRun = false;
-            const friendly = `Memory limit hit while running ${this.settings.mtModelId} — worker reset. Try a lighter model (e.g. Gemma 2 2B or Qwen 3.5 2B) or reload.`;
+            const friendly = `Memory limit hit while running ${this.settings.mtModelId} — worker reset. Choose the Light setup or reload.`;
             this.lastError = friendly;
             this.log('error', 'lookahead', friendly);
             this.emitState({ lastError: friendly });
