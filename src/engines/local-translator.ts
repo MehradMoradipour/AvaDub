@@ -323,18 +323,19 @@ export class LocalTranslator implements TranslatorEngine {
       return raw.trim();
     };
 
-    // 1. Sharded WebGPU LLM via WebLLM (Gemma 2 2B / 9B)
+    // 1. Sharded WebGPU LLM via WebLLM (Gemma 2/3/4, Qwen 2.5/3/3.5, Llama 3.2, SmolLM3)
     if (this.activeMode === 'webllm' && this.webllmEngine) {
-      const isGemma = this.targetModelId.toLowerCase().includes('gemma');
+      const lowerId = this.targetModelId.toLowerCase();
+      const isGemma = lowerId.includes('gemma');
+      const isQwen3Family =
+        lowerId.startsWith('qwen3') || lowerId.startsWith('smollm3');
       const isCompactModel =
-        this.targetModelId.includes('2b') ||
-        this.targetModelId.includes('1.5B') ||
-        this.targetModelId.includes('3B');
+        /(?:0\.5b|0\.6b|0\.8b|1b|1\.5b|1\.7b|2b|e2b|3b)\b/i.test(lowerId);
       const srcLabel = ENGLISH_LANG_LABELS[sourceLang] || 'Source';
 
       let messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
       if (isGemma) {
-        // Gemma 2 IT has no native system role; a single clean user turn prevents translating prompt metadata
+        // Gemma IT models work cleanest with a single user turn (prevents prompt/metadata leaks)
         const targetName =
           targetLang === 'fa'
             ? 'natural everyday spoken Iranian Persian (فارسی محاوره‌ای ایران و تهرانی, NOT Afghan Dari and NOT formal book Persian; use spoken Iranian verbs like می‌خوایم، می‌تونید، قراره، یه، خیلی، می‌شه)'
@@ -357,9 +358,11 @@ export class LocalTranslator implements TranslatorEngine {
           sourceLang,
           compactModel: isCompactModel,
         });
+        // Disable chain-of-thought <think> tokens on Qwen3 / Qwen3.5 / SmolLM3 for low-latency real-time dubbing
+        const userText = isQwen3Family ? `${trimmed} /no_think` : trimmed;
         messages = [
           { role: 'system', content: systemPrompt },
-          { role: 'user', content: trimmed },
+          { role: 'user', content: userText },
         ];
       }
 

@@ -1,7 +1,9 @@
+import { prebuiltAppConfig } from '@mlc-ai/web-llm';
 import { describe, expect, it } from 'vitest';
 import {
   buildHardwareCapabilities,
   getTierSpec,
+  MT_MODEL_OPTIONS,
   NLLB_LANG_CODES,
   recommendTierForHardware,
   resolveEffectiveDevice,
@@ -96,6 +98,15 @@ describe('Scalable local hardware tiers', () => {
       if (code === 'auto') continue;
       expect(NLLB_LANG_CODES[code]).toBeTruthy();
       expect(WHISPER_LANG_NAMES[code]).toBeTruthy();
+    }
+  });
+
+  it('registers only real, verified sharded WebLLM model IDs (Qwen 2.5/3/3.5, Gemma 2/3/4, Llama 3.2, SmolLM3)', () => {
+    const validIds = new Set(prebuiltAppConfig.model_list.map((m) => m.model_id));
+    const webllmOptions = MT_MODEL_OPTIONS.filter((m) => m.mtKind === 'webllm');
+    expect(webllmOptions.length).toBeGreaterThanOrEqual(15);
+    for (const opt of webllmOptions) {
+      expect(validIds.has(opt.id), `Missing from WebLLM prebuilt catalog: ${opt.id}`).toBe(true);
     }
   });
 });
