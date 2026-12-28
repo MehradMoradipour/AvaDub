@@ -165,6 +165,35 @@ export interface Translations {
   checkingUpdatesBtn: string;
   upToDateNote: string;
   footerPrivacy: string;
+  /** Texts of the toolbar popup and the session report. */
+  quick: {
+    settings: string;
+    sourceLanguage: string;
+    outputLabel: string;
+    modes: Record<OutputMode, string>;
+    start: string;
+    startSubtitles: string;
+    stop: string;
+    dubVolume: string;
+    originalVolume: string;
+    ready: string;
+    firstDownload: string;
+    openVideoFirst: string;
+    needsKey: string;
+    otherTab: string;
+    loading: string;
+    downloading: string;
+    checkingCaptions: string;
+    noCaptions: string;
+    preparing: string;
+    paused: string;
+    listening: string;
+    running: string;
+    startFromToolbar: string;
+    saveSessions: string;
+    sessionsHint: string;
+    noSessions: string;
+  };
 }
 
 export const I18N: Record<UiLanguage, Translations> = {
@@ -400,6 +429,40 @@ export const I18N: Record<UiLanguage, Translations> = {
     checkingUpdatesBtn: 'در حال بررسی...',
     upToDateNote: 'به‌روز است ✓',
     footerPrivacy: 'محلی روی مرورگر یا کلید شخصی شما — بدون سرور واسطه',
+    quick: {
+      settings: 'تنظیمات',
+      sourceLanguage: 'زبان ویدیو',
+      outputLabel: 'نوع خروجی',
+      modes: {
+        'dub-and-subtitles': 'صدا و زیرنویس',
+        'dub-only': 'فقط صدا',
+        subtitles: 'فقط زیرنویس',
+      },
+      start: 'شروع دوبله',
+      startSubtitles: 'شروع زیرنویس',
+      stop: 'توقف',
+      dubVolume: 'صدای دوبله',
+      originalVolume: 'صدای اصلی ویدیو هنگام دوبله',
+      ready: 'آماده است. ویدیو را باز کنید و شروع را بزنید.',
+      firstDownload: 'بار اول حدود {size} مگابایت دانلود می‌شود. بعد از آن لازم نیست.',
+      openVideoFirst: 'اول یک صفحه با ویدیو باز کنید.',
+      needsKey: 'این حالت کلید API لازم دارد. آن را در تنظیمات وارد کنید.',
+      otherTab: 'آواداب در یک تب دیگر روشن است.',
+      loading: 'مدل‌ها آماده می‌شوند…',
+      downloading: 'مدل‌ها دانلود می‌شوند… {percent}٪',
+      checkingCaptions: 'زیرنویس ویدیو بررسی می‌شود…',
+      noCaptions: 'این ویدیو زیرنویس ندارد. مدل شنیدن آماده می‌شود…',
+      preparing: 'جمله‌های اول آماده می‌شوند…',
+      paused: 'ویدیو متوقف است.',
+      listening: 'به صدای ویدیو گوش می‌دهد…',
+      running: 'آواداب روی این ویدیو روشن است.',
+      startFromToolbar:
+        'برای شروع، به تب ویدیو بروید و روی نماد آواداب در نوار مرورگر بزنید.',
+      saveSessions: 'ذخیره گزارش جلسه‌ها',
+      sessionsHint:
+        'گزارش جلسه‌ها فقط روی همین رایانه است. در آن زمان‌ها، نام مدل‌ها و خطاها هست، نه عنوان ویدیو و نه متن آن.',
+      noSessions: 'هنوز جلسه‌ای ثبت نشده است.',
+    },
   },
   en: {
     appName: 'AvaDub',
@@ -633,6 +696,40 @@ export const I18N: Record<UiLanguage, Translations> = {
     checkingUpdatesBtn: 'Checking...',
     upToDateNote: 'Up to date ✓',
     footerPrivacy: 'Local in Browser or Your Own API Keys — Zero Middleman Server',
+    quick: {
+      settings: 'Settings',
+      sourceLanguage: 'Video language',
+      outputLabel: 'Output',
+      modes: {
+        'dub-and-subtitles': 'Voice + subtitles',
+        'dub-only': 'Voice',
+        subtitles: 'Subtitles',
+      },
+      start: 'Start dubbing',
+      startSubtitles: 'Start subtitles',
+      stop: 'Stop',
+      dubVolume: 'Dub volume',
+      originalVolume: 'Original sound during the dub',
+      ready: 'Ready. Open a video and press Start.',
+      firstDownload: 'The first start downloads about {size} MB. Later starts need no download.',
+      openVideoFirst: 'Open a page with a video first.',
+      needsKey: 'This setup needs an API key. Add it in the settings.',
+      otherTab: 'AvaDub is running in another tab.',
+      loading: 'Loading the models…',
+      downloading: 'Downloading the models… {percent}%',
+      checkingCaptions: 'Looking for the video captions…',
+      noCaptions: 'This video has no captions. Loading the listening model…',
+      preparing: 'Preparing the first lines…',
+      paused: 'The video is paused.',
+      listening: 'Listening to the video…',
+      running: 'AvaDub is running on this video.',
+      startFromToolbar:
+        'To start, go to the tab with the video and click the AvaDub icon in the browser toolbar.',
+      saveSessions: 'Save session report',
+      sessionsHint:
+        'The session report stays on this computer. It holds timings, model names and errors, but no video title and no text.',
+      noSessions: 'No sessions recorded yet.',
+    },
   },
 };
 

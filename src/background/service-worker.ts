@@ -1,3 +1,9 @@
+import {
+  SESSION_LOG_STORAGE_KEY,
+  type SessionRecord,
+  upsertSession,
+} from '../shared/session-log';
+import { isYouTubeUrl } from '../shared/transcript';
 import type {
   AvaDubSettings,
   ExtensionStateSnapshot,
@@ -7,6 +13,7 @@ import type {
 import { DEFAULT_SETTINGS } from '../shared/types';
 
 const STORAGE_KEY = 'avadub_settings_v1';
+const SUBTITLES_KEY = 'avadub_session_subtitles_v1';
 const OFFSCREEN_PATH = 'offscreen.html';
 
 let currentSettings: AvaDubSettings = { ...DEFAULT_SETTINGS };
@@ -139,6 +146,47 @@ async function syncStateFromOffscreen(): Promise<void> {
   }
 }
 
+let restorePromise: Promise<void> | null = null;
+
+/**
+ * The browser stops this worker after about 30 seconds without events and starts it
+ * again for the next one, with empty variables. Every event waits for this restore first,
+ * so a running dub keeps its tab, settings and subtitles.
+ */
+function whenRestored(): Promise<void> {
+  restorePromise ??= (async () => {
+    await loadSettings();
+    const stored = await chrome.storage.session.get(SUBTITLES_KEY);
+    sessionSubtitles = (stored[SUBTITLES_KEY] as SubtitlePayload[] | undefined) ?? [];
+    state = { ...state, recentSubtitles: sessionSubtitles.slice(-8).reverse() };
+    await syncStateFromOffscreen();
+  })().catch((err) => {
+    console.warn('[AvaDub] Could not restore the session state', err);
+  });
+  return restorePromise;
+}
+
+function storeSubtitles(subtitles: SubtitlePayload[]): void {
+  sessionSubtitles = subtitles;
+  void chrome.storage.session.set({ [SUBTITLES_KEY]: subtitles });
+}
+
+let sessionLogWrite: Promise<void> = Promise.resolve();
+
+function saveSessionRecord(record: SessionRecord): void {
+  sessionLogWrite = sessionLogWrite
+    .then(async () => {
+      const stored = await chrome.storage.local.get(SESSION_LOG_STORAGE_KEY);
+      const list = (stored[SESSION_LOG_STORAGE_KEY] as SessionRecord[] | undefined) ?? [];
+      await chrome.storage.local.set({
+        [SESSION_LOG_STORAGE_KEY]: upsertSession(list, record),
+      });
+    })
+    .catch((err) => {
+      console.warn('[AvaDub] Could not save the session record', err);
+    });
+}
+
 async function notifyContentTab(tabId: number, msg: RuntimeMessage): Promise<void> {
   try {
     await chrome.tabs.sendMessage(tabId, msg);
@@ -207,6 +255,14 @@ async function acquireCleanStreamId(tabId: number): Promise<string> {
   }
 }
 
+async function isYouTubeTab(tabId: number): Promise<boolean> {
+  try {
+    return isYouTubeUrl((await chrome.tabs.get(tabId)).url);
+  } catch {
+    return false;
+  }
+}
+
 async function startTabDubbing(
   tabId: number,
   settings: AvaDubSettings
@@ -215,7 +271,8 @@ async function startTabDubbing(
   await ensureOffscreenDocument();
 
   const streamId = await acquireCleanStreamId(tabId);
-  sessionSubtitles = [];
+  storeSubtitles([]);
+  const captionsPossible = await isYouTubeTab(tabId);
 
   state = {
     ...state,
@@ -241,6 +298,7 @@ async function startTabDubbing(
     streamId,
     tabId,
     settings: currentSettings,
+    captionsPossible,
   } satisfies RuntimeMessage)) as { ok?: boolean; error?: string };
 
   if (!response?.ok) {
@@ -259,8 +317,7 @@ async function startTabDubbing(
   // Request YouTube transcript ONLY when user selected 'srt-lookahead' mode!
   if (currentSettings.translationSourceMode !== 'live-audio') {
     try {
-      const tabInfo = await chrome.tabs.get(tabId);
-      if (tabInfo.url && tabInfo.url.includes('youtube.com')) {
+      if (captionsPossible) {
         await chrome.scripting.executeScript({
           target: { tabId },
           files: ['yt-bridge.js'],
@@ -306,12 +363,28 @@ async function stopDubbing(): Promise<void> {
 }
 
 chrome.tabs.onRemoved.addListener((closedTabId) => {
-  if (state.isRunning && state.activeTabId === closedTabId) {
-    void stopDubbing();
-  }
+  void whenRestored().then(() => {
+    if (state.isRunning && state.activeTabId === closedTabId) {
+      void stopDubbing();
+    }
+  });
 });
 
 chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse) => {
+  void whenRestored().then(() => handleMessage(message, sender, sendResponse));
+  // Only these senders wait for an answer
+  return (
+    message.type.startsWith('AVADUB_') ||
+    message.type === 'CONTENT_REQUEST_STOP' ||
+    message.type === 'CONTENT_UPDATE_SETTING_PATCH'
+  );
+});
+
+function handleMessage(
+  message: RuntimeMessage,
+  sender: chrome.runtime.MessageSender,
+  sendResponse: (response?: unknown) => void
+): void {
   switch (message.type) {
     case 'AVADUB_GET_STATE': {
       void (async () => {
@@ -319,7 +392,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         await syncStateFromOffscreen();
         sendResponse({ ok: true, state, settings });
       })();
-      return true;
+      return;
     }
     case 'AVADUB_DETECT_HARDWARE': {
       void (async () => {
@@ -332,7 +405,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         }
         sendResponse({ ok: true, hardware: state.hardware });
       })().catch((err) => sendResponse({ ok: false, error: String(err) }));
-      return true;
+      return;
     }
     case 'AVADUB_INSPECT_STORAGE': {
       void (async () => {
@@ -345,7 +418,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         }
         sendResponse({ ok: true, storage: state.storage });
       })().catch((err) => sendResponse({ ok: false, error: String(err) }));
-      return true;
+      return;
     }
     case 'AVADUB_DELETE_MODEL': {
       void (async () => {
@@ -359,7 +432,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         }
         sendResponse({ ok: true, storage: state.storage });
       })().catch((err) => sendResponse({ ok: false, error: String(err) }));
-      return true;
+      return;
     }
     case 'AVADUB_PRELOAD_TIER': {
       void (async () => {
@@ -372,7 +445,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         } satisfies RuntimeMessage);
         sendResponse(res ?? { ok: true });
       })().catch((err) => sendResponse({ ok: false, error: String(err) }));
-      return true;
+      return;
     }
     case 'AVADUB_CANCEL_DOWNLOAD': {
       void (async () => {
@@ -389,7 +462,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         };
         sendResponse({ ok: true, state });
       })().catch((err) => sendResponse({ ok: false, error: String(err) }));
-      return true;
+      return;
     }
     case 'AVADUB_START_TAB': {
       void startTabDubbing(message.tabId, message.settings)
@@ -400,14 +473,14 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
             error: err instanceof Error ? err.message : String(err),
           })
         );
-      return true;
+      return;
     }
     case 'AVADUB_STOP':
     case 'CONTENT_REQUEST_STOP': {
       void stopDubbing()
         .then(() => sendResponse({ ok: true, state }))
         .catch((err) => sendResponse({ ok: false, error: String(err) }));
-      return true;
+      return;
     }
     case 'AVADUB_RUN_DEMO': {
       void (async () => {
@@ -424,7 +497,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           error: err instanceof Error ? err.message : String(err),
         })
       );
-      return true;
+      return;
     }
     case 'AVADUB_PREVIEW_VOICE': {
       void (async () => {
@@ -443,11 +516,11 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           error: err instanceof Error ? err.message : String(err),
         })
       );
-      return true;
+      return;
     }
     case 'AVADUB_EXPORT_SUBTITLES': {
       sendResponse({ ok: true, subtitles: sessionSubtitles });
-      return false;
+      return;
     }
     case 'CONTENT_UPDATE_SETTING_PATCH':
     case 'AVADUB_UPDATE_SETTINGS': {
@@ -471,7 +544,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         }
         sendResponse({ ok: true, settings: currentSettings });
       })();
-      return true;
+      return;
     }
     case 'AVADUB_CLEAR_LOGS': {
       void (async () => {
@@ -483,7 +556,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         }
         sendResponse({ ok: true });
       })();
-      return true;
+      return;
     }
     case 'AVADUB_CLEAR_CACHE': {
       void (async () => {
@@ -496,7 +569,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         }
         sendResponse({ ok: true, storage: state.storage });
       })().catch((err) => sendResponse({ ok: false, error: String(err) }));
-      return true;
+      return;
     }
     case 'OFFSCREEN_STATE_EVENT': {
       state = {
@@ -519,20 +592,21 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           isRunning: state.isRunning,
         });
       }
-      return false;
+      return;
+    }
+    case 'OFFSCREEN_SESSION_RECORD': {
+      saveSessionRecord(message.record);
+      return;
     }
     case 'OFFSCREEN_VIDEO_CONTROL': {
       void notifyContentTab(message.tabId, {
         type: 'CONTENT_VIDEO_CONTROL',
         action: message.action,
       });
-      return false;
+      return;
     }
     case 'OFFSCREEN_SUBTITLE_EVENT': {
-      sessionSubtitles.push(message.subtitle);
-      if (sessionSubtitles.length > 500) {
-        sessionSubtitles.splice(0, sessionSubtitles.length - 500);
-      }
+      storeSubtitles([...sessionSubtitles, message.subtitle].slice(-500));
       const nextSubtitles: SubtitlePayload[] = [
         message.subtitle,
         ...state.recentSubtitles,
@@ -546,7 +620,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           settings: currentSettings,
         });
       }
-      return false;
+      return;
     }
     case 'CONTENT_VIDEO_TRANSCRIPT': {
       const senderTabId = sender.tab?.id;
@@ -560,7 +634,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           pack: message.pack,
         } satisfies RuntimeMessage);
       }
-      return false;
+      return;
     }
     case 'CONTENT_VIDEO_SYNC': {
       const senderTabId = sender.tab?.id;
@@ -574,7 +648,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           sync: message.sync,
         } satisfies RuntimeMessage);
       }
-      return false;
+      return;
     }
     case 'CONTENT_YT_CAPTION': {
       const senderTabId = sender.tab?.id;
@@ -589,9 +663,9 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           text: message.text,
         } satisfies RuntimeMessage);
       }
-      return false;
+      return;
     }
     default:
-      return false;
+      return;
   }
-});
+}

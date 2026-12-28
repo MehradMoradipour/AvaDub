@@ -8,6 +8,8 @@ export interface RenderedLookAheadCue {
   latencyMs: number;
 }
 
+const MAX_RENDER_ATTEMPTS = 2;
+
 /**
  * Manages the 30–60s Look-Ahead pre-buffering window, RAM rewind cache,
  * and exact-timestamp cue scheduling for zero-lag video dubbing.
@@ -17,6 +19,9 @@ export class LookAheadScheduler {
   private rendered = new Map<number, RenderedLookAheadCue>();
   private playedIndices = new Set<number>();
   private inFlightIndices = new Set<number>();
+  private failedAttempts = new Map<number, number>();
+  private skippedIndices = new Set<number>();
+  private missed = 0;
   private readonly lookAheadMs: number;
   private readonly maxCachedClips: number;
 
@@ -26,10 +31,8 @@ export class LookAheadScheduler {
   }
 
   setPack(pack: VideoContextPack): void {
+    this.clear();
     this.pack = pack;
-    this.rendered.clear();
-    this.playedIndices.clear();
-    this.inFlightIndices.clear();
   }
 
   clear(): void {
@@ -37,6 +40,8 @@ export class LookAheadScheduler {
     this.rendered.clear();
     this.playedIndices.clear();
     this.inFlightIndices.clear();
+    this.failedAttempts.clear();
+    this.skippedIndices.clear();
   }
 
   getPack(): VideoContextPack | null {
@@ -77,7 +82,8 @@ export class LookAheadScheduler {
       if (
         !this.rendered.has(cue.index) &&
         !this.inFlightIndices.has(cue.index) &&
-        !this.playedIndices.has(cue.index)
+        !this.playedIndices.has(cue.index) &&
+        !this.skippedIndices.has(cue.index)
       ) {
         return cue;
       }
@@ -93,8 +99,30 @@ export class LookAheadScheduler {
     this.inFlightIndices.delete(index);
   }
 
+  /**
+   * Records that a cue could not be rendered. The first failure allows one retry;
+   * the second skips the cue for good so it can never block the buffer or loop.
+   * Returns true once the cue is skipped.
+   */
+  markFailed(index: number): boolean {
+    this.inFlightIndices.delete(index);
+    const attempts = (this.failedAttempts.get(index) ?? 0) + 1;
+    this.failedAttempts.set(index, attempts);
+    if (attempts < MAX_RENDER_ATTEMPTS) return false;
+    this.skippedIndices.add(index);
+    return true;
+  }
+
+  /** Cues whose time passed before their audio was ready, since the counter was last read. */
+  takeMissedCount(): number {
+    const count = this.missed;
+    this.missed = 0;
+    return count;
+  }
+
   storeRendered(item: RenderedLookAheadCue): void {
     this.inFlightIndices.delete(item.cue.index);
+    this.failedAttempts.delete(item.cue.index);
     this.rendered.set(item.cue.index, item);
 
     // Evict oldest played entries beyond maxCachedClips to keep RAM bounded
@@ -115,7 +143,7 @@ export class LookAheadScheduler {
     if (!this.pack) return 0;
     let furthestEnd = currentTimeMs;
     for (const cue of this.pack.cues) {
-      if (cue.endMs < currentTimeMs) continue;
+      if (cue.endMs < currentTimeMs || this.skippedIndices.has(cue.index)) continue;
       if (this.rendered.has(cue.index)) {
         furthestEnd = Math.max(furthestEnd, cue.endMs);
       } else {
@@ -136,7 +164,7 @@ export class LookAheadScheduler {
     for (const cue of this.pack.cues) {
       if (cue.endMs < currentTimeMs - 300) continue;
       upcoming++;
-      if (this.rendered.has(cue.index)) ready++;
+      if (this.rendered.has(cue.index) || this.skippedIndices.has(cue.index)) ready++;
       if (upcoming >= minReadyCues) break;
     }
     return upcoming > 0 && ready >= Math.min(minReadyCues, upcoming);
@@ -148,10 +176,11 @@ export class LookAheadScheduler {
   popDueCue(currentTimeMs: number): RenderedLookAheadCue | null {
     if (!this.pack) return null;
     for (const cue of this.pack.cues) {
-      if (this.playedIndices.has(cue.index)) continue;
+      if (this.playedIndices.has(cue.index) || this.skippedIndices.has(cue.index)) continue;
       // Skip stale cues that ended more than 1.8s ago
       if (cue.endMs < currentTimeMs - 1800) {
         this.playedIndices.add(cue.index);
+        this.missed += 1;
         continue;
       }
       // Cue is due within 180ms lead window

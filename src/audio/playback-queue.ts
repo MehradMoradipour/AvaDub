@@ -24,7 +24,8 @@ export class DubPlaybackQueue {
   private gainNode: GainNode | null = null;
   private maxQueueSize: number;
   private onSpeakingChange?: (isSpeaking: boolean) => void;
-  private stopped = false;
+  /** Increases on every clear(), so a clip that is still ending can't touch the next run. */
+  private runId = 0;
 
   constructor(options: PlaybackQueueOptions = {}) {
     this.maxQueueSize = options.maxQueueSize ?? 3;
@@ -48,7 +49,6 @@ export class DubPlaybackQueue {
   }
 
   enqueue(item: QueuedAudioItem): void {
-    this.stopped = false;
     while (this.queue.length >= this.maxQueueSize) {
       this.queue.shift();
     }
@@ -59,7 +59,7 @@ export class DubPlaybackQueue {
   }
 
   clear(): void {
-    this.stopped = true;
+    this.runId += 1;
     this.queue = [];
     if (this.activeSource) {
       try {
@@ -81,23 +81,28 @@ export class DubPlaybackQueue {
 
   private async drain(): Promise<void> {
     if (this.isPlaying) return;
+    const run = this.runId;
     this.isPlaying = true;
     this.onSpeakingChange?.(true);
 
     try {
-      while (!this.stopped && this.queue.length > 0) {
+      while (run === this.runId && this.queue.length > 0) {
         const next = this.queue.shift();
         if (!next) continue;
-        await this.playOne(next);
+        await this.playOne(next, run);
       }
     } finally {
-      this.isPlaying = false;
-      this.onSpeakingChange?.(false);
+      // After clear() the state belongs to the next run (or is already reset)
+      if (run === this.runId) {
+        this.isPlaying = false;
+        this.onSpeakingChange?.(false);
+      }
     }
   }
 
-  private async playOne(item: QueuedAudioItem): Promise<void> {
-    if (!this.audioCtx) {
+  private async playOne(item: QueuedAudioItem, run: number): Promise<void> {
+    // The capture session closes its context on stop, so a later voice test needs a new one
+    if (!this.audioCtx || this.audioCtx.state === 'closed') {
       this.attachAudioContext(new AudioContext());
     }
     const ctx = this.audioCtx!;
@@ -113,7 +118,7 @@ export class DubPlaybackQueue {
       const arrayBuf = await item.blob.arrayBuffer();
       buffer = await ctx.decodeAudioData(arrayBuf.slice(0));
     }
-    if (!buffer || this.stopped) return;
+    if (!buffer || run !== this.runId) return;
 
     this.setVolume(item.volume);
 

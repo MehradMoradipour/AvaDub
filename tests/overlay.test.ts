@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { SubtitleOverlay } from '../src/content/overlay';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { controlActiveVideo, SubtitleOverlay } from '../src/content/overlay';
 import { DEFAULT_SETTINGS } from '../src/shared/types';
 
 describe('Floating Shadow DOM subtitle overlay', () => {
@@ -84,5 +84,31 @@ describe('Floating Shadow DOM subtitle overlay', () => {
     expect(source.style.fontSize).toBe('17px');
     expect(pill.style.fontSize).toBe('14px');
     expect(box.style.fontFamily.toLowerCase()).toContain('tahoma');
+  });
+
+  it('starts a video again on stop only when AvaDub paused it', () => {
+    const video = document.createElement('video');
+    let paused = true;
+    Object.defineProperty(video, 'paused', { get: () => paused });
+    video.play = vi.fn(async () => {
+      paused = false;
+    });
+    video.pause = vi.fn(() => {
+      paused = true;
+    });
+    document.body.appendChild(video);
+
+    // The user paused it
+    controlActiveVideo('resume');
+    expect(video.play).not.toHaveBeenCalled();
+
+    // The dub is ready
+    controlActiveVideo('play');
+    expect(video.play).toHaveBeenCalledTimes(1);
+
+    // AvaDub paused it
+    controlActiveVideo('pause');
+    controlActiveVideo('resume');
+    expect(video.play).toHaveBeenCalledTimes(2);
   });
 });

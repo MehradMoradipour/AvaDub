@@ -35,6 +35,8 @@ import {
 import { RingLogger } from '../shared/logger';
 import { preparePersianForTts } from '../shared/persian';
 import { stripPersianDiacritics } from '../shared/persian-g2p';
+import { describeBrowser, SessionRecorder } from '../shared/session-log';
+import { STATUS_DETAIL } from '../shared/status-text';
 import { buildHardwareCapabilities } from '../shared/tiers';
 import type { TimedSentenceCue, VideoContextPack } from '../shared/transcript';
 import type {
@@ -53,9 +55,16 @@ import type {
   StorageInventory,
   SubtitlePayload,
   TargetLanguageCode,
+  VideoControlAction,
   VideoSyncPayload,
 } from '../shared/types';
 import { DEFAULT_SETTINGS, isPersianLanguage } from '../shared/types';
+import { getAppVersion } from '../shared/version';
+
+/** How long YouTube gets to deliver its captions before the listening model is loaded. */
+const CAPTION_WAIT_MS = 6000;
+/** Saves the running session now and then, so a crash does not lose its numbers. */
+const SESSION_CHECKPOINT_MS = 60000;
 
 function resolveCaptionLang(rawLang?: string): Exclude<LanguageCode, 'auto'> {
   const norm = (rawLang || '').toLowerCase();
@@ -221,6 +230,13 @@ class OffscreenPipelineController {
   private videoPausedByUser = false;
   private isLookAheadBusy = false;
   private waitingForInitialBuffer = false;
+  /** True while captions may still arrive, so the listening model is not needed yet. */
+  private captionsPending = false;
+  private sourceToken = 0;
+  private recorder: SessionRecorder | null = null;
+  private checkpointTimer: ReturnType<typeof setInterval> | null = null;
+  private batchShareMs = 0;
+  private hasShaderF16 = false;
   private logger = new RingLogger();
 
   private settings: AvaDubSettings = { ...DEFAULT_SETTINGS };
@@ -342,6 +358,7 @@ class OffscreenPipelineController {
   ): void {
     this.logger.push(level, scope, message, data);
     if (level === 'error') {
+      this.recorder?.addError(`${scope}: ${message}`);
       if (this.logsEmitTimer !== null) {
         clearTimeout(this.logsEmitTimer);
         this.logsEmitTimer = null;
@@ -357,10 +374,10 @@ class OffscreenPipelineController {
     }
   }
 
-  private controlVideo(action: 'pause' | 'play'): void {
+  private controlVideo(action: VideoControlAction): void {
     if (this.activeTabId === null) return;
     if (action === 'pause' && this.pausedVideoForSync) return;
-    if (action === 'play' && !this.pausedVideoForSync) return;
+    if (action !== 'pause' && !this.pausedVideoForSync) return;
     this.pausedVideoForSync = action === 'pause';
     this.log('info', 'video', `Video auto-${action}`);
     void chrome.runtime.sendMessage({
@@ -579,8 +596,11 @@ class OffscreenPipelineController {
         deviceMemory?: number;
       };
       if (nav.gpu && typeof nav.gpu.requestAdapter === 'function') {
-        const adapter = await nav.gpu.requestAdapter();
+        const adapter = (await nav.gpu.requestAdapter()) as {
+          features?: { has(name: string): boolean };
+        } | null;
         hasWebGPU = adapter !== null;
+        this.hasShaderF16 = Boolean(adapter?.features?.has('shader-f16'));
       }
     } catch {
       hasWebGPU = false;
@@ -701,10 +721,11 @@ class OffscreenPipelineController {
       await this.activePreloadPromise;
     }
     this.settings = { ...settings, tier };
+    // Captions need no speech recognition, so don't load it while they are used or expected
     const skipLocalAsr =
       this.isRunning &&
       settings.translationSourceMode !== 'live-audio' &&
-      this.scheduler.isActive;
+      (this.scheduler.isActive || this.captionsPending);
     const sig = this.getModelSignature(settings, skipLocalAsr);
 
     // Instant return if these exact models are already warm in ai-worker RAM!
@@ -857,6 +878,7 @@ class OffscreenPipelineController {
         modelsMemoryState: 'warm-ram',
         step: this.isRunning ? 'hearing' : 'idle',
       });
+      this.recorder?.addModelLoad(performance.now() - t0);
       this.log('info', 'models', 'All local models ready', {
         loadMs: Math.round(performance.now() - t0),
         cachedMB: Math.round(this.storage.totalCachedBytes / (1024 * 1024)),
@@ -892,7 +914,8 @@ class OffscreenPipelineController {
   async startCapture(
     streamId: string,
     tabId: number,
-    settings: AvaDubSettings
+    settings: AvaDubSettings,
+    captionsPossible = true
   ): Promise<void> {
     await this.stopCapture();
     const sessionToken = ++this.activeSessionToken;
@@ -932,6 +955,7 @@ class OffscreenPipelineController {
       autoPause: settings.autoPauseVideo,
       smartSync: settings.smartSyncPause,
     });
+    this.beginSessionRecord();
 
     if (settings.autoPauseVideo) {
       this.controlVideo('pause');
@@ -1007,62 +1031,142 @@ class OffscreenPipelineController {
       throw err;
     }
 
-    // Load models in Web Worker asynchronously, wait briefly for YouTube transcript,
-    // pre-buffer first 3 full sentences (~15-25s) while paused, then auto-resume video!
-    void this.preloadTier(settings.tier, settings)
-      .then(async () => {
-        if (!this.isRunning || sessionToken !== this.activeSessionToken) return;
-        this.modelsReadyForRun = true;
-        this.chunker.reset();
-        this.applyDuckingVolume();
+    this.captionsPending =
+      captionsPossible && settings.translationSourceMode !== 'live-audio';
+    void this.prepareSource(sessionToken).catch(async (err) => {
+      if (sessionToken === this.activeSessionToken) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.lastError = msg;
+        await this.stopCapture();
+        this.setStatus('error', msg);
+        this.emitState({ lastError: msg, isRunning: false });
+      }
+    });
+  }
 
-        // Only use YouTube SRT Look-Ahead when user chose 'srt-lookahead' mode!
-        const wantsSrt = settings.translationSourceMode !== 'live-audio';
-        if (wantsSrt && !this.scheduler.isActive) {
-          this.setStatus('processing', 'Checking for video transcript...');
-          const waitStart = Date.now();
-          while (
-            !this.scheduler.isActive &&
-            this.isRunning &&
-            sessionToken === this.activeSessionToken &&
-            Date.now() - waitStart < 2200
-          ) {
-            await new Promise((r) => setTimeout(r, 150));
-          }
-        }
+  /**
+   * Loads translation and voice, then uses the captions of the video. Only a video
+   * without captions gets the larger speech recognition model.
+   */
+  private async prepareSource(sessionToken: number, modelsLoaded = false): Promise<void> {
+    const sourceToken = ++this.sourceToken;
+    const isCurrent = () =>
+      this.isRunning &&
+      sessionToken === this.activeSessionToken &&
+      sourceToken === this.sourceToken;
+    const captionDeadline = Date.now() + CAPTION_WAIT_MS;
 
-        if (!this.isRunning || sessionToken !== this.activeSessionToken) return;
+    if (!modelsLoaded) {
+      await this.preloadTier(this.settings.tier, this.settings);
+      if (!isCurrent()) return;
+      if (!this.modelsReadyForRun) {
+        // The download was cancelled, so there is nothing to run
+        await this.stopCapture();
+        return;
+      }
+    }
+    this.chunker.reset();
+    this.applyDuckingVolume();
 
-        if (wantsSrt && this.scheduler.isActive) {
-          this.waitingForInitialBuffer = settings.autoPauseVideo;
-          if (settings.autoPauseVideo) {
-            this.controlVideo('pause');
-          }
-          this.setStatus('processing', 'Preparing first 30s of Persian dub...');
-          void this.lookAheadLoop(sessionToken);
-        } else {
-          this.log(
-            'info',
-            'session',
-            wantsSrt
-              ? 'No SRT transcript on this video — falling back to live audio'
-              : 'Live Audio mode active (Silero VAD + real-time ASR)'
-          );
-          this.setStatus('listening', '');
-          if (settings.autoPauseVideo) {
-            this.controlVideo('play');
-          }
-        }
-      })
-      .catch(async (err) => {
-        if (sessionToken === this.activeSessionToken) {
-          const msg = err instanceof Error ? err.message : String(err);
-          this.lastError = msg;
-          await this.stopCapture();
-          this.setStatus('error', msg);
-          this.emitState({ lastError: msg, isRunning: false });
-        }
-      });
+    if (this.captionsPending && !this.scheduler.isActive) {
+      this.setStatus('processing', STATUS_DETAIL.checkingCaptions);
+      while (!this.scheduler.isActive && isCurrent() && Date.now() < captionDeadline) {
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      if (!isCurrent()) return;
+    }
+
+    if (this.captionsPending && !this.scheduler.isActive) {
+      this.captionsPending = false;
+      this.log('info', 'session', 'No captions on this video, listening to the audio instead');
+      this.setStatus('processing', STATUS_DETAIL.noCaptions);
+      await this.preloadTier(this.settings.tier, this.settings);
+      if (!isCurrent()) return;
+    }
+    this.captionsPending = false;
+
+    // Captions can still arrive while the listening model loads
+    if (this.scheduler.isActive) {
+      this.startLookAhead();
+      return;
+    }
+
+    this.recorder?.setSource('live-audio');
+    this.log('info', 'session', 'Live audio active (speech detection and recognition)');
+    this.setStatus('listening', '');
+    if (this.settings.autoPauseVideo) {
+      this.controlVideo('play');
+    }
+  }
+
+  /** Renders the next captions, and holds the video until the first lines are ready. */
+  private startLookAhead(): void {
+    this.recorder?.setSource('captions');
+    if (
+      this.settings.autoPauseVideo &&
+      !this.scheduler.hasInitialBufferReady(this.currentVideoTimeMs, 3)
+    ) {
+      this.waitingForInitialBuffer = true;
+      this.controlVideo('pause');
+      this.setStatus('processing', STATUS_DETAIL.preparing);
+    }
+    void this.lookAheadLoop(this.activeSessionToken);
+  }
+
+  /** Chooses captions or live audio again during a session, e.g. for the next video. */
+  private prepareSourceInBackground(modelsLoaded = false): void {
+    void this.prepareSource(this.activeSessionToken, modelsLoaded).catch(() => {
+      // preloadTier already reported the error
+    });
+  }
+
+  private beginSessionRecord(): void {
+    const { settings } = this;
+    const hw = this.hardware;
+    this.recorder = new SessionRecorder({
+      appVersion: getAppVersion(),
+      preset: settings.tier,
+      sourceLang: settings.sourceLang,
+      targetLang: settings.targetLang,
+      models: {
+        hearing: settings.asrProvider === 'local' ? settings.asrModelId : settings.asrProvider,
+        translation: settings.mtProvider === 'local' ? settings.mtModelId : settings.mtProvider,
+        voice: !this.shouldDub()
+          ? 'off'
+          : settings.ttsProvider === 'local'
+            ? settings.ttsModelId
+            : settings.ttsProvider,
+      },
+      device: {
+        browser: describeBrowser(navigator.userAgent, 'brave' in navigator),
+        cores: navigator.hardwareConcurrency || 0,
+        memoryGB: hw?.deviceMemoryGB ?? 0,
+        webgpu: Boolean(hw?.hasWebGPU),
+        shaderF16: this.hasShaderF16,
+      },
+    });
+    this.checkpointTimer = setInterval(
+      () => this.sendSessionRecord(false),
+      SESSION_CHECKPOINT_MS
+    );
+  }
+
+  private finishSessionRecord(): void {
+    if (this.checkpointTimer !== null) {
+      clearInterval(this.checkpointTimer);
+      this.checkpointTimer = null;
+    }
+    this.sendSessionRecord(true);
+    this.recorder = null;
+  }
+
+  private sendSessionRecord(finished: boolean): void {
+    if (!this.recorder) return;
+    this.recorder.addLate(this.scheduler.takeMissedCount());
+    void chrome.runtime.sendMessage({
+      type: 'OFFSCREEN_SESSION_RECORD',
+      record: this.recorder.toRecord(finished),
+    } satisfies RuntimeMessage);
   }
 
   updateSettings(settings: AvaDubSettings): void {
@@ -1071,7 +1175,12 @@ class OffscreenPipelineController {
       this.settings.mtModelId !== settings.mtModelId ||
       this.settings.ttsModelId !== settings.ttsModelId ||
       this.settings.targetLang !== settings.targetLang ||
-      this.settings.outputMode !== settings.outputMode;
+      this.settings.outputMode !== settings.outputMode ||
+      this.settings.asrProvider !== settings.asrProvider ||
+      this.settings.mtProvider !== settings.mtProvider ||
+      this.settings.ttsProvider !== settings.ttsProvider;
+    const sourceModeChanged =
+      this.settings.translationSourceMode !== settings.translationSourceMode;
 
     const apiKeyOrModelChanged =
       this.settings.geminiApiKey !== settings.geminiApiKey ||
@@ -1102,22 +1211,36 @@ class OffscreenPipelineController {
     this.playbackQueue.setVolume(settings.dubVolume);
     this.applyDuckingVolume();
 
-    if (this.isRunning && modelsChanged) {
+    if (this.isRunning && sourceModeChanged && settings.translationSourceMode === 'live-audio') {
+      this.playbackQueue.clear();
+      this.scheduler.clear();
+      this.waitingForInitialBuffer = false;
+      this.captionsPending = false;
       this.modelsReadyForRun = false;
-      void this.preloadTier(settings.tier, settings).then(() => {
-        if (this.isRunning) {
-          this.modelsReadyForRun = true;
-          this.setStatus('listening');
-        }
-      });
+      this.prepareSourceInBackground();
+    } else if (this.isRunning && modelsChanged) {
+      this.modelsReadyForRun = false;
+      const sessionToken = this.activeSessionToken;
+      void this.preloadTier(settings.tier, settings)
+        .then(() => {
+          if (this.isRunning && sessionToken === this.activeSessionToken) {
+            this.setStatus('listening');
+          }
+        })
+        .catch(() => {
+          // preloadTier already reported the error
+        });
     }
   }
 
   async stopCapture(): Promise<void> {
     this.activeSessionToken++;
+    this.sourceToken++;
+    this.captionsPending = false;
     if (this.pausedVideoForSync) {
-      this.controlVideo('play');
+      this.controlVideo('resume');
     }
+    this.finishSessionRecord();
 
     this.isRunning = false;
     this.pendingAudioSegments = [];
@@ -1325,7 +1448,7 @@ class OffscreenPipelineController {
   }
 
   private maybeEnqueueSegment(segment: Float32Array | null): void {
-    if (!segment || !this.modelsReadyForRun) return;
+    if (!segment || !this.modelsReadyForRun || this.captionsPending) return;
     // Detect speaker vocal pitch (<1 ms) for optional Male/Female voice auto-switching
     this.updateSpeakerGenderFromPcm(segment);
     // When Hybrid YouTube Look-Ahead is active, pre-rendered full sentences handle dubbing with 0s lag
@@ -1334,7 +1457,9 @@ class OffscreenPipelineController {
     if (this.settings.audioSource === 'mic' && this.isSpeakingDub) return;
     const ytActive =
       this.settings.useYoutubeCaptions && Date.now() - this.lastYtCaptionAt < 6500;
-    if (!ytActive) {
+    const canListen =
+      this.settings.asrProvider !== 'local' || this.lastLoadedAsrId === this.settings.asrModelId;
+    if (!ytActive && canListen) {
       this.enqueueSegment(segment);
     }
   }
@@ -1348,6 +1473,7 @@ class OffscreenPipelineController {
       return;
     }
 
+    this.recorder?.addLate(this.scheduler.takeMissedCount());
     this.scheduler.setPack(pack);
     this.scheduler.handleSeek(this.currentVideoTimeMs);
     this.batchTranslations.clear();
@@ -1360,12 +1486,7 @@ class OffscreenPipelineController {
     this.applyDuckingVolume();
 
     if (this.modelsReadyForRun) {
-      if (this.settings.autoPauseVideo && !this.scheduler.hasInitialBufferReady(this.currentVideoTimeMs, 3)) {
-        this.waitingForInitialBuffer = true;
-        this.controlVideo('pause');
-        this.setStatus('processing', 'Preparing first 30s of Persian dub...');
-      }
-      void this.lookAheadLoop(this.activeSessionToken);
+      this.startLookAhead();
     }
   }
 
@@ -1381,13 +1502,17 @@ class OffscreenPipelineController {
       this.scheduler.clear();
       this.waitingForInitialBuffer = false;
       this.log('info', 'video', 'Detected next video navigation — reset buffer');
+      if (this.settings.translationSourceMode !== 'live-audio') {
+        this.captionsPending = true;
+        this.prepareSourceInBackground(this.modelsReadyForRun);
+      }
       return;
     }
 
     if (sync.event === 'pause') {
       this.playbackQueue.clear();
       if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
-      this.setStatus('listening', 'Paused');
+      this.setStatus('listening', STATUS_DETAIL.paused);
       return;
     }
 
@@ -1460,6 +1585,7 @@ class OffscreenPipelineController {
                   : this.settings.sourceLang;
               try {
                 this.recordApiCall('gemini', this.settings.geminiModelId || 'gemini-2.5-flash-lite');
+                const batchStart = performance.now();
                 const translatedLines = await geminiTranslateBatch(
                   this.settings.geminiApiKey,
                   batchCues.map((c) => c.text),
@@ -1474,6 +1600,7 @@ class OffscreenPipelineController {
                   },
                   this.settings.geminiModelId
                 );
+                this.batchShareMs = (performance.now() - batchStart) / batchCues.length;
                 batchCues.forEach((c, idx) => {
                   if (translatedLines[idx]) {
                     this.batchTranslations.set(c.index, translatedLines[idx]);
@@ -1491,14 +1618,18 @@ class OffscreenPipelineController {
         }
 
         this.scheduler.markInFlight(nextCue.index);
+        const renderedPack = this.scheduler.getPack();
 
         try {
           const rendered = await this.renderLookAheadCue(nextCue, sessionToken);
+          // The next video started meanwhile: this line belongs to the old one
+          if (renderedPack !== this.scheduler.getPack()) continue;
           if (rendered && sessionToken === this.activeSessionToken) {
             this.scheduler.storeRendered(rendered);
             const bufSec = Math.round(
               this.scheduler.getBufferedAheadMs(this.currentVideoTimeMs) / 1000
             );
+            this.recorder?.addBufferSample(bufSec);
             if (this.waitingForInitialBuffer) {
               if (this.scheduler.hasInitialBufferReady(this.currentVideoTimeMs, 3)) {
                 this.waitingForInitialBuffer = false;
@@ -1519,11 +1650,17 @@ class OffscreenPipelineController {
                 this.setStatus('listening', bufSec > 0 ? `Buffered +${bufSec}s` : '');
               }
             }
-          } else {
+          } else if (
+            sessionToken !== this.activeSessionToken ||
+            Date.now() < this.geminiTextCooldownUntil
+          ) {
+            // Stopped, or waiting for a rate limit: this line is not at fault
             this.scheduler.unmarkInFlight(nextCue.index);
+          } else {
+            this.noteFailedCue(nextCue.index, 'empty translation');
           }
         } catch (err) {
-          this.scheduler.unmarkInFlight(nextCue.index);
+          if (renderedPack !== this.scheduler.getPack()) continue;
           const msg = err instanceof Error ? err.message : String(err);
           const isWasmCrash =
             msg.includes('Aborted') ||
@@ -1531,6 +1668,7 @@ class OffscreenPipelineController {
             msg.includes('out of memory') ||
             msg.includes('memory access out of bounds');
           if (isWasmCrash) {
+            this.scheduler.unmarkInFlight(nextCue.index);
             this.mtWorker.reset();
             this.loadedSignature = null;
             this.lastLoadedMtId = '';
@@ -1542,7 +1680,7 @@ class OffscreenPipelineController {
             this.emitState({ lastError: friendly });
             break;
           }
-          this.log('warn', 'lookahead', `Cue #${nextCue.index} render skipped: ${msg}`);
+          this.noteFailedCue(nextCue.index, msg);
           break;
         }
       }
@@ -1553,6 +1691,16 @@ class OffscreenPipelineController {
         this.controlVideo('play');
       }
     }
+  }
+
+  private noteFailedCue(index: number, reason: string): void {
+    const skipped = this.scheduler.markFailed(index);
+    if (skipped) this.recorder?.addSkipped();
+    this.log(
+      'warn',
+      'lookahead',
+      `Line #${index} ${skipped ? 'skipped' : 'failed, trying once more'}: ${reason}`
+    );
   }
 
   private async runTranslate(
@@ -1777,9 +1925,11 @@ class OffscreenPipelineController {
 
     const mtStart = performance.now();
     const cachedBatch = this.batchTranslations.get(cue.index);
+    let batchShareMs = 0;
     let translatedText: string;
     if (cachedBatch) {
       translatedText = cachedBatch;
+      batchShareMs = this.batchShareMs;
       this.batchTranslations.delete(cue.index);
     } else {
       translatedText = await this.runTranslate(
@@ -1789,7 +1939,7 @@ class OffscreenPipelineController {
         pack ? { title: pack.title, glossary: pack.glossary } : undefined
       );
     }
-    const mtMs = Math.round(performance.now() - mtStart);
+    const mtMs = Math.round(performance.now() - mtStart + batchShareMs);
     if (!translatedText || sessionToken !== this.activeSessionToken) return null;
 
     let wavBuffer: ArrayBuffer | null = null;
@@ -1815,6 +1965,12 @@ class OffscreenPipelineController {
     }
 
     this.updateTelemetry({ lastMtMs: mtMs, lastTtsMs: ttsMs });
+    this.recorder?.addLine({
+      translationMs: mtMs,
+      voiceMs: ttsMs,
+      speechMs: cue.endMs - cue.startMs,
+      speedUp: effectiveRate,
+    });
     const displayText = isPersianLanguage(this.settings.targetLang)
       ? stripPersianDiacritics(translatedText)
       : translatedText;
@@ -1828,6 +1984,7 @@ class OffscreenPipelineController {
   }
 
   private playRenderedLookAheadCue(item: RenderedLookAheadCue): void {
+    this.recorder?.addSpoken();
     const pack = this.scheduler.getPack();
     const subtitle: SubtitlePayload = {
       id: `la-${item.cue.index}-${Date.now()}`,
@@ -2294,6 +2451,14 @@ class OffscreenPipelineController {
       }
 
       this.updateTelemetry({ lastTtsMs: ttsMs });
+      this.recorder?.addLine({
+        hearingMs: asrMs,
+        translationMs: mtMs,
+        voiceMs: ttsMs,
+        speechMs: sourceDurationMs,
+        speedUp: effectiveRate,
+      });
+      this.recorder?.addSpoken();
       this.log('info', 'pipeline', 'Utterance completed', {
         vad: this.vadMode,
         asrMs,
@@ -2553,7 +2718,12 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
     }
     case 'OFFSCREEN_START_CAPTURE': {
       void controller
-        .startCapture(message.streamId, message.tabId, message.settings)
+        .startCapture(
+          message.streamId,
+          message.tabId,
+          message.settings,
+          message.captionsPossible
+        )
         .then(() => sendResponse({ ok: true }))
         .catch((err) =>
           sendResponse({

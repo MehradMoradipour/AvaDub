@@ -92,4 +92,36 @@ describe('YouTube transcript parser, sentence merger, glossary & look-ahead sche
     scheduler.handleSeek(0);
     expect(scheduler.popDueCue(0)?.cue.index).toBe(0);
   });
+
+  it('retries a failed line once, then skips it so the dub continues', () => {
+    const scheduler = new LookAheadScheduler();
+    const cues = [0, 1, 2].map((index) => ({
+      index,
+      startMs: index * 3000,
+      endMs: index * 3000 + 2800,
+      text: `Line ${index}`,
+    }));
+    const rendered = (index: number) => ({
+      cue: cues[index],
+      translatedText: 'x',
+      wavBuffer: null,
+      effectiveRate: 1,
+      latencyMs: 1,
+    });
+    scheduler.setPack({ videoId: 'abc', title: 'Test', lang: 'en', glossary: [], cues });
+
+    expect(scheduler.markFailed(0)).toBe(false);
+    expect(scheduler.pickNextCueToRender(0)?.index).toBe(0);
+    expect(scheduler.markFailed(0)).toBe(true);
+    expect(scheduler.pickNextCueToRender(0)?.index).toBe(1);
+
+    scheduler.storeRendered(rendered(1));
+    expect(scheduler.hasInitialBufferReady(0, 2)).toBe(true);
+    expect(scheduler.getBufferedAheadMs(0)).toBe(5800);
+    expect(scheduler.popDueCue(3000)?.cue.index).toBe(1);
+    // The skipped line is not counted as late, line 2 is
+    expect(scheduler.popDueCue(20000)).toBeNull();
+    expect(scheduler.takeMissedCount()).toBe(1);
+    expect(scheduler.takeMissedCount()).toBe(0);
+  });
 });

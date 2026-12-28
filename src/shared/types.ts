@@ -1,4 +1,5 @@
 import type { LogEntry } from './logger';
+import type { SessionRecord } from './session-log';
 import type { VideoContextPack } from './transcript';
 
 export interface VideoSyncPayload {
@@ -274,6 +275,8 @@ export interface ExtensionStateSnapshot {
   audioLevel: number;
 }
 
+export type VideoControlAction = 'pause' | 'play' | 'resume';
+
 export type RuntimeMessage =
   | { type: 'AVADUB_GET_STATE' }
   | { type: 'AVADUB_START_TAB'; tabId: number; settings: AvaDubSettings }
@@ -300,7 +303,10 @@ export type RuntimeMessage =
       streamId: string;
       tabId: number;
       settings: AvaDubSettings;
+      /** False on pages that never deliver captions, so the app listens right away. */
+      captionsPossible: boolean;
     }
+  | { type: 'OFFSCREEN_SESSION_RECORD'; record: SessionRecord }
   | { type: 'OFFSCREEN_GET_STATE' }
   | { type: 'OFFSCREEN_STOP_CAPTURE' }
   | { type: 'OFFSCREEN_UPDATE_SETTINGS'; settings: AvaDubSettings }
@@ -321,10 +327,10 @@ export type RuntimeMessage =
   | { type: 'OFFSCREEN_RUN_DEMO'; settings: AvaDubSettings }
   | { type: 'OFFSCREEN_STATE_EVENT'; state: Partial<ExtensionStateSnapshot> }
   | { type: 'OFFSCREEN_SUBTITLE_EVENT'; tabId: number; subtitle: SubtitlePayload }
-  | { type: 'OFFSCREEN_VIDEO_CONTROL'; tabId: number; action: 'pause' | 'play' }
+  | { type: 'OFFSCREEN_VIDEO_CONTROL'; tabId: number; action: VideoControlAction }
   | { type: 'CONTENT_SHOW_SUBTITLE'; subtitle: SubtitlePayload; settings: AvaDubSettings }
   | { type: 'CONTENT_SHOW_STATUS'; status: SessionStatus; detail: string; isRunning: boolean }
-  | { type: 'CONTENT_VIDEO_CONTROL'; action: 'pause' | 'play' }
+  | { type: 'CONTENT_VIDEO_CONTROL'; action: VideoControlAction }
   | { type: 'CONTENT_UPDATE_SETTINGS'; settings: AvaDubSettings }
   | { type: 'CONTENT_CLEAR_SUBTITLE' }
   | { type: 'CONTENT_REQUEST_STOP' }

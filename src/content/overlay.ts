@@ -10,6 +10,7 @@ import type {
   RuntimeMessage,
   SessionStatus,
   SubtitlePayload,
+  VideoControlAction,
   VideoSyncPayload,
 } from '../shared/types';
 
@@ -784,7 +785,11 @@ function startVideoSyncPoller(): void {
   }, 300);
 }
 
-function controlActiveVideo(action: 'pause' | 'play'): void {
+/**
+ * 'play' always starts the video (the dub is ready). 'resume' only starts it again
+ * if AvaDub paused it, so stopping never starts a video the user paused.
+ */
+export function controlActiveVideo(action: VideoControlAction): void {
   const primary = getPrimaryVideo();
   if (!primary) return;
 
@@ -793,8 +798,9 @@ function controlActiveVideo(action: 'pause' | 'play'): void {
       primary.dataset.avadubPaused = '1';
       primary.pause();
     }
-  } else if (action === 'play') {
-    if (primary.dataset.avadubPaused === '1' || primary.paused) {
+  } else {
+    const pausedByApp = primary.dataset.avadubPaused === '1';
+    if (pausedByApp || (action === 'play' && primary.paused)) {
       delete primary.dataset.avadubPaused;
       void primary.play().catch(() => {});
     }
@@ -833,7 +839,7 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
       isSessionActiveOnTab = false;
       stopVideoSyncPoller();
       setNativeYouTubeCaptionsHidden(false);
-      controlActiveVideo('play');
+      controlActiveVideo('resume');
       overlay.clear();
     }
   });

@@ -30,6 +30,12 @@ const COMMON_TITLE_STOPWORDS = new Set([
   'tricks', 'start', 'getting', 'started', 'minute', 'minutes', 'hours',
 ]);
 
+/** Only YouTube pages deliver captions to the app. */
+export function isYouTubeUrl(url: string | undefined): boolean {
+  if (!url || !URL.canParse(url)) return false;
+  return /(^|\.)youtube\.com$/.test(new URL(url).hostname);
+}
+
 /**
  * Parses YouTube's json3 timedtext payload into clean, ordered raw caption events.
  */
