@@ -62,3 +62,6 @@ npm run version:bump -- 0.3.0 # Single-source version bump (syncs package.json +
 5. **Automated GitHub Releases (Gated by 3-OS CI):**
    - GitHub Actions (`.github/workflows/ci-release.yml`) runs typecheck, automated tests, and packaging on **Linux, macOS, and Windows**.
    - Only **after all 3 OS jobs pass**, pushing a `v*` tag (or bumping `package.json` + `public/manifest.json` on `main` to a new version) automatically publishes `avadub-chrome-v<version>.zip` + `SHA256SUMS.txt` to [GitHub Releases](https://github.com/MehradMoradipour/AvaDub/releases), where existing users' extensions automatically detect the update.
+6. **GitHub Pages Landing Site (`gh-pages` branch):**
+   - The public showcase site at https://mehradmoradipour.github.io/AvaDub/ lives on the standalone `gh-pages` branch.
+   - Its download button automatically fetches the latest release tag & ZIP from GitHub API, and contributors must refresh the feature highlights and roadmap on `gh-pages` after major releases (**at least every 2–3 versions**).

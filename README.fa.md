@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="./README.md">English</a> | <strong>فارسی (Persian)</strong>
+  <a href="./README.md">English</a> | <strong>فارسی (Persian)</strong> | <a href="https://mehradmoradipour.github.io/AvaDub/"><strong>🌐 وب‌سایت رسمی (GitHub Pages)</strong></a> | <a href="https://github.com/MehradMoradipour/AvaDub/releases/latest"><strong>⬇️ آخرین نسخه</strong></a>
 </p>
 
 <div dir="rtl">
