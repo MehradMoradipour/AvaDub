@@ -47,9 +47,12 @@ function byId<T extends HTMLElement>(id: string): T {
 
 type PopupTab = 'live' | 'models' | 'logs';
 
+const isFullSettingsPage =
+  new URLSearchParams(window.location.search).get('page') === 'settings';
+
 let settings: AvaDubSettings = { ...DEFAULT_SETTINGS };
 let state: ExtensionStateSnapshot | null = null;
-let activeTab: PopupTab = 'live';
+let activeTab: PopupTab = isFullSettingsPage ? 'models' : 'live';
 let onboardingDismissed = false;
 
 function showError(message: string | null): void {
@@ -512,6 +515,9 @@ function renderI18n(): void {
   byId('tab-live').textContent = t.tabLive;
   byId('tab-models').textContent = t.tabModels;
   byId('tab-logs').textContent = t.tabLogs;
+  byId('btn-open-settings').title = t.openSettingsTab;
+  byId('btn-open-settings').setAttribute('aria-label', t.openSettingsTab);
+  byId('lbl-settings-subtitle').textContent = t.settingsPageSubtitle;
 
   for (const mode of ['subtitles', 'dub-and-subtitles', 'dub-only'] as const) {
     const btn = byId(`mode-${mode}`);
@@ -971,6 +977,16 @@ function bindEvents(): void {
     void updateSettings({ uiLanguage: 'en' as UiLanguage });
   });
 
+  byId('btn-open-settings').addEventListener('click', () => {
+    if (typeof chrome !== 'undefined' && chrome.runtime?.openOptionsPage) {
+      void chrome.runtime.openOptionsPage();
+    } else if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
+      void chrome.tabs.create({
+        url: chrome.runtime.getURL('popup.html?page=settings'),
+      });
+    }
+  });
+
   byId('tab-live').addEventListener('click', () => switchTab('live'));
   byId('tab-models').addEventListener('click', () => switchTab('models'));
   byId('tab-logs').addEventListener('click', () => {
@@ -1349,7 +1365,21 @@ function bindEvents(): void {
   });
 }
 
+function applyFullPageLayout(): void {
+  if (!isFullSettingsPage) return;
+  document.documentElement.classList.add('full-page');
+  byId('settings-page-banner').classList.remove('hidden');
+  // Open API keys & Sync/Audio controls by default and balance both columns evenly
+  const apiCard = byId<HTMLDetailsElement>('api-keys-details');
+  apiCard.open = true;
+  const mixerCard = byId<HTMLDetailsElement>('mixer-card');
+  mixerCard.open = true;
+  apiCard.parentElement?.appendChild(mixerCard);
+  switchTab('models');
+}
+
 async function init(): Promise<void> {
+  applyFullPageLayout();
   bindEvents();
   const res = (await chrome.runtime.sendMessage({
     type: 'AVADUB_GET_STATE',

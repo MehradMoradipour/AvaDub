@@ -13,6 +13,8 @@ export interface Translations {
   tabLive: string;
   tabModels: string;
   tabLogs: string;
+  openSettingsTab: string;
+  settingsPageSubtitle: string;
   modeLabels: Record<OutputMode, string>;
   startDubbing: string;
   startWithDownload: string;
@@ -140,6 +142,8 @@ export const I18N: Record<UiLanguage, Translations> = {
     tabLive: 'پخش زنده',
     tabModels: 'مدل‌ها',
     tabLogs: 'گزارش‌ها',
+    openSettingsTab: 'باز کردن تنظیمات در تب کامل مرورگر',
+    settingsPageSubtitle: 'تنظیمات کامل موتورها، کلیدهای API، صدا و حافظه',
     modeLabels: {
       subtitles: 'فقط زیرنویس',
       'dub-and-subtitles': 'دوبله + زیرنویس',
@@ -330,6 +334,8 @@ export const I18N: Record<UiLanguage, Translations> = {
     tabLive: 'Live',
     tabModels: 'Models',
     tabLogs: 'Logs',
+    openSettingsTab: 'Open full settings in browser tab',
+    settingsPageSubtitle: 'Full Engine, API Keys, Voice & Storage Settings',
     modeLabels: {
       subtitles: 'Subtitles',
       'dub-and-subtitles': 'Dub + Sub',
