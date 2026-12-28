@@ -1,5 +1,10 @@
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { defineConfig } from 'vite';
+
+const pkgVersion = JSON.parse(
+  readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')
+).version as string;
 
 /**
  * Builds the content script as a standalone IIFE bundle with zero ESM imports,
@@ -7,6 +12,9 @@ import { defineConfig } from 'vite';
  */
 export default defineConfig({
   publicDir: false,
+  define: {
+    __APP_VERSION__: JSON.stringify(pkgVersion),
+  },
   build: {
     outDir: 'dist',
     emptyOutDir: false,

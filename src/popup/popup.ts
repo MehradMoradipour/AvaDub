@@ -42,6 +42,7 @@ import {
   checkLatestGitHubRelease,
   type ReleaseUpdateInfo,
 } from '../shared/update-checker';
+import { getAppVersion } from '../shared/version';
 
 function byId<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -61,15 +62,9 @@ let onboardingDismissed = false;
 let updateDismissed = false;
 let latestReleaseInfo: ReleaseUpdateInfo | null = null;
 
-function getCurrentExtensionVersion(): string {
-  return typeof chrome !== 'undefined' && chrome.runtime?.getManifest
-    ? chrome.runtime.getManifest().version
-    : '0.2.0';
-}
-
 function renderUpdateBanner(): void {
   const t = getTranslations(settings.uiLanguage);
-  byId('footer-version').textContent = `v${getCurrentExtensionVersion()}`;
+  byId('footer-version').textContent = `v${getAppVersion()}`;
   const checkBtn = byId<HTMLButtonElement>('btn-check-updates');
   if (!checkBtn.disabled) {
     checkBtn.textContent = t.checkUpdatesBtn;
@@ -163,12 +158,8 @@ function formatMs(ms: number): string {
 }
 
 function buildDiagnosticReportText(): string {
-  const manifestVersion =
-    typeof chrome !== 'undefined' && chrome.runtime?.getManifest
-      ? chrome.runtime.getManifest().version
-      : '0.1.0';
   return formatLogsAsReport({
-    version: manifestVersion,
+    version: getAppVersion(),
     browserUA: navigator.userAgent,
     webgpu: Boolean(state?.hardware?.hasWebGPU),
     tier: settings.tier,
@@ -1261,7 +1252,7 @@ function bindEvents(): void {
     btn.textContent = t.checkingUpdatesBtn;
     note.classList.add('hidden');
     updateDismissed = false;
-    void checkLatestGitHubRelease(getCurrentExtensionVersion(), true)
+    void checkLatestGitHubRelease(getAppVersion(), true)
       .then((info) => {
         latestReleaseInfo = info;
         renderUpdateBanner();
@@ -1545,7 +1536,7 @@ async function init(): Promise<void> {
   }
 
   // Passive cached check (6h TTL) against GitHub Releases for newer extension versions
-  void checkLatestGitHubRelease(getCurrentExtensionVersion()).then((info) => {
+  void checkLatestGitHubRelease(getAppVersion()).then((info) => {
     if (info) {
       latestReleaseInfo = info;
       renderUpdateBanner();

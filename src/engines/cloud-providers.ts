@@ -16,6 +16,7 @@ import {
   type LanguageCode,
   type TargetLanguageCode,
 } from '../shared/types';
+import { APP_VERSION } from '../shared/version';
 export {
   AZURE_SPEECH_REGIONS,
   AZURE_TTS_VOICES,
@@ -222,7 +223,7 @@ export async function azureSynthesizeSpeech(
         'Ocp-Apim-Subscription-Key': key,
         'Content-Type': 'application/ssml+xml; charset=utf-8',
         'X-Microsoft-OutputFormat': 'audio-24khz-48kbitrate-mono-mp3',
-        'User-Agent': 'AvaDubExtension/0.1.0',
+        'User-Agent': `AvaDubExtension/${APP_VERSION}`,
       },
       body: ssml,
     }

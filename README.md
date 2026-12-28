@@ -86,12 +86,24 @@ Then load the generated `dist/` folder via **Load unpacked**.
 
 ---
 
-## Public Roadmap
-- **Phase 1 (Complete):** Local-first browser-native engine (dual Web Workers, Silero VAD v5, Whisper/Moonshine/Distil-Whisper, 18 WebLLM models + NLLB-200, Neural Persian Ezafe ONNX, 10 Iranian Piper voices, YouTube 45s Look-Ahead, auto-pause sync, responsive FA/EN UI + full-tab settings, 0-to-100 performance polish).
-- **Phase 2 (In Progress):**
-  - ✅ Per-stage BYOK Cloud APIs (Azure Iranian Neural, Gemini, OpenAI, ElevenLabs), 5× batched MT, live API quota meter & 429 fallback, Iranian vs Dari separation, 16 input languages, auto speaker gender switching, Cancel/Retry downloads.
-  - 🔜 Two-way microphone meeting mode, true WebSocket streaming (`Gemini Live` / `OpenAI Realtime`), custom user glossary & pronunciation dictionary.
-- **Phase 3 (Future / Optional):** Optional Rust/native companion accelerator (OS-optimized Metal/CUDA/DirectML, Faster-Whisper, fine-tuned Iranian Farsi TTS/MT/ASR models), expanded target languages, and Chrome Web Store launch.
+## Versioned Roadmap (From `v0.2.0` to `v1.0.0`)
+
+- **`v0.2.0` (Current Stable — Released):** 100% browser-native local AI engine (dual Web Workers, Silero VAD v5, 12 local ASR models, 18 WebLLM + NLLB-200, 10 Iranian Piper voices + Neural Persian Ezafe ONNX), separated Iranian Persian (`fa-IR`) vs Afghan Dari (`fa-AF`), 16 input languages, per-stage BYOK Cloud APIs (Azure Iranian Neural, Gemini, OpenAI, ElevenLabs), Auto Speaker Gender, full-tab Settings, 0-to-100 performance polish, automated 3-OS GitHub Releases + in-app update checker, and single-source-of-truth versioning.
+- **`v0.3.0` — Next-Gen Persian Pronunciation & User Control:**
+  - In-browser **Pocket-TTS Farsi v2 ONNX** (built-in neural G2P + Flow Matching, zero espeak-ng dependency).
+  - Custom user glossary, pronunciation dictionary, and multi-speaker voice profiles.
+- **`v0.4.0` — True Real-Time Streaming & Two-Way Conversations:**
+  - True bidirectional WebSocket streaming (`Gemini Live API` & `OpenAI Realtime`).
+  - Two-way live meeting mode (Microphone + Tab Audio).
+- **`v0.5.0` — Rust/WASM Core & Cross-OS Hardware Tuning:**
+  - Rust WebAssembly audio DSP, WSOLA pitch-preserving time-stretch, and native Iranian G2P.
+  - Per-OS hardware optimization & real-time resource scheduler (macOS, Windows, Linux, Mobile).
+- **`v0.6.0` — Optional Native Rust Companion & Expanded Languages:**
+  - Optional zero-Python Rust local companion engine (Metal / CUDA / Vulkan — Ollama / Faster-Whisper / voice cloning).
+  - Expanded target dubbing languages (Arabic, Turkish, Spanish, German, French, and more).
+- **`v1.0.0` — Custom Iranian Persian AI Models & Chrome Web Store:**
+  - Fine-tuned Iranian Persian ASR, colloquial MT, and studio-quality voice-cloning TTS.
+  - Chrome Web Store launch with silent automatic updates.
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) and [ARCHITECTURE.md](./ARCHITECTURE.md) to collaborate.
 

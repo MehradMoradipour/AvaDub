@@ -1,7 +1,12 @@
+import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vite';
+
+const pkgVersion = JSON.parse(
+  readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')
+).version as string;
 
 function copyLocalWasmRuntimesPlugin(): Plugin {
   return {
@@ -58,6 +63,14 @@ function copyLocalWasmRuntimesPlugin(): Plugin {
         await fs.copyFile(path.resolve(root, noticeFile), path.resolve(root, 'dist', noticeFile));
       }
 
+      // Stamp dist/manifest.json version directly from package.json (single source of truth)
+      const distManifestPath = path.resolve(root, 'dist/manifest.json');
+      const distManifest = JSON.parse(await fs.readFile(distManifestPath, 'utf8'));
+      if (distManifest.version !== pkgVersion) {
+        distManifest.version = pkgVersion;
+        await fs.writeFile(distManifestPath, JSON.stringify(distManifest, null, 2) + '\n', 'utf8');
+      }
+
       // Remove unused hashed .wasm duplicates emitted by Vite into dist/assets/
       const assetsDir = path.resolve(root, 'dist/assets');
       try {
@@ -95,6 +108,9 @@ function copyLocalWasmRuntimesPlugin(): Plugin {
 export default defineConfig({
   base: './',
   publicDir: 'public',
+  define: {
+    __APP_VERSION__: JSON.stringify(pkgVersion),
+  },
   build: {
     outDir: 'dist',
     emptyOutDir: true,

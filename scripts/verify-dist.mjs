@@ -16,11 +16,20 @@ async function assertExists(relPath) {
 }
 
 async function main() {
+  const pkg = JSON.parse(await fs.readFile(path.resolve(process.cwd(), 'package.json'), 'utf8'));
+  const pubManifest = JSON.parse(
+    await fs.readFile(path.resolve(process.cwd(), 'public/manifest.json'), 'utf8')
+  );
   const manifestPath = path.join(distDir, 'manifest.json');
   const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
 
   if (manifest.manifest_version !== 3) {
     throw new Error('manifest_version must be 3');
+  }
+  if (manifest.version !== pkg.version || pubManifest.version !== pkg.version) {
+    throw new Error(
+      `Version mismatch: package.json=${pkg.version}, public/manifest.json=${pubManifest.version}, dist/manifest.json=${manifest.version}. Run "npm run version:bump -- ${pkg.version}".`
+    );
   }
 
   const requiredFiles = [

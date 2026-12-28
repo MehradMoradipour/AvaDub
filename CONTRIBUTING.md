@@ -23,10 +23,11 @@ npm ci
 
 ### Everyday Commands
 ```bash
-npm run typecheck   # TypeScript strict check (tsc --noEmit)
-npm test            # Run Vitest unit & DOM suite
-npm run build       # Production MV3 build + dist/ verification
-npm run package     # Build + generate release/avadub-chrome-v*.zip
+npm run typecheck             # TypeScript strict check (tsc --noEmit)
+npm test                      # Run Vitest unit & DOM suite
+npm run build                 # Production MV3 build + dist/ & version verification
+npm run package               # Build + generate release/avadub-chrome-v*.zip
+npm run version:bump -- 0.3.0 # Single-source version bump (syncs package.json + public/manifest.json)
 ```
 
 ### Loading Unpacked in Chrome or Brave
