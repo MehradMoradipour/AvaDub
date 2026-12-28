@@ -1,4 +1,10 @@
-import type { HardwareCapabilities, HardwareTierId, LanguageCode } from './types';
+import {
+  isPersianLanguage,
+  type HardwareCapabilities,
+  type HardwareTierId,
+  type LanguageCode,
+  type TargetLanguageCode,
+} from './types';
 
 export type ComputeDevice = 'webgpu' | 'wasm';
 export type QuantizationDtype = 'fp32' | 'fp16' | 'q8' | 'q4' | 'q4f16';
@@ -126,8 +132,8 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'fa_IR-mana-medium',
-    nameEn: 'Mana · Persian ★',
-    nameFa: 'مانا · فارسی ★',
+    nameEn: 'Mana · Iranian ★',
+    nameFa: 'مانا · فارسی ایران ★',
     approxMB: 63,
     store: 'opfs',
     sourceLabel: 'Hugging Face (Mana-Persian-Piper)',
@@ -135,8 +141,8 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'fa_IR-ganji-medium',
-    nameEn: 'Ganji · Casual Persian',
-    nameFa: 'گنجی · فارسی محاوره‌ای',
+    nameEn: 'Ganji · Iranian Casual',
+    nameFa: 'گنجی · ایرانی محاوره‌ای',
     approxMB: 63,
     store: 'opfs',
     sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
@@ -145,7 +151,7 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
   {
     id: 'fa_IR-ganji_adabi-medium',
     nameEn: 'Ganji Adabi · Formal',
-    nameFa: 'گنجی ادبی · فارسی رسمی',
+    nameFa: 'گنجی ادبی · رسمی',
     approxMB: 63,
     store: 'opfs',
     sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
@@ -153,8 +159,8 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'fa_IR-reza_ibrahim-medium',
-    nameEn: 'Reza Ibrahim · Persian',
-    nameFa: 'رضا ابراهیم · فارسی',
+    nameEn: 'Reza Ibrahim · Male',
+    nameFa: 'رضا ابراهیم · مرد',
     approxMB: 63,
     store: 'opfs',
     sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
@@ -162,8 +168,8 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'fa_IR-amir-medium',
-    nameEn: 'Amir · Persian',
-    nameFa: 'امیر · فارسی',
+    nameEn: 'Amir · Male',
+    nameFa: 'امیر · مرد',
     approxMB: 63,
     store: 'opfs',
     sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
@@ -171,8 +177,8 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'fa_IR-gyro-medium',
-    nameEn: 'Gyro · Persian',
-    nameFa: 'گیرو · فارسی',
+    nameEn: 'Gyro · Male',
+    nameFa: 'گیرو · مرد',
     approxMB: 63,
     store: 'opfs',
     sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
@@ -354,26 +360,91 @@ export const TIER_LIST: TierSpec[] = Object.values(TIER_SPECS).sort(
 
 export const NLLB_LANG_CODES: Record<Exclude<LanguageCode, 'auto'>, string> = {
   en: 'eng_Latn',
-  fa: 'pes_Arab',
+  de: 'deu_Latn',
+  fr: 'fra_Latn',
+  es: 'spa_Latn',
+  ar: 'arb_Arab',
+  tr: 'tur_Latn',
+  ru: 'rus_Cyrl',
+  zh: 'zho_Hans',
+  ja: 'jpn_Jpan',
+  ko: 'kor_Hang',
+  it: 'ita_Latn',
+  pt: 'por_Latn',
+  hi: 'hin_Deva',
+  fa: 'pes_Arab', // Western / Iranian Persian
+  prs: 'prs_Arab', // Eastern / Afghan Dari
 };
 
 export const WHISPER_LANG_NAMES: Record<Exclude<LanguageCode, 'auto'>, string> = {
   en: 'english',
+  de: 'german',
+  fr: 'french',
+  es: 'spanish',
+  ar: 'arabic',
+  tr: 'turkish',
+  ru: 'russian',
+  zh: 'chinese',
+  ja: 'japanese',
+  ko: 'korean',
+  it: 'italian',
+  pt: 'portuguese',
+  hi: 'hindi',
   fa: 'persian',
+  prs: 'persian',
 };
+
+export const ENGLISH_LANG_LABELS: Record<LanguageCode, string> = {
+  auto: 'the spoken language',
+  en: 'English',
+  de: 'German',
+  fr: 'French',
+  es: 'Spanish',
+  ar: 'Arabic',
+  tr: 'Turkish',
+  ru: 'Russian',
+  zh: 'Chinese',
+  ja: 'Japanese',
+  ko: 'Korean',
+  it: 'Italian',
+  pt: 'Portuguese',
+  hi: 'Hindi',
+  fa: 'Iranian Persian (fa-IR)',
+  prs: 'Afghan Dari Persian (fa-AF)',
+};
+
+export const SOURCE_LANGUAGE_LIST: LanguageCode[] = [
+  'auto',
+  'en',
+  'de',
+  'fr',
+  'es',
+  'ar',
+  'tr',
+  'ru',
+  'zh',
+  'ja',
+  'ko',
+  'it',
+  'pt',
+  'hi',
+  'fa',
+  'prs',
+];
+
+export const TARGET_LANGUAGE_LIST: TargetLanguageCode[] = ['fa', 'prs', 'en'];
 
 export function getPresetModelsForTier(
   tier: HardwareTierId,
-  targetLang: Exclude<LanguageCode, 'auto'>
+  targetLang: TargetLanguageCode
 ): { asrModelId: string; mtModelId: string; ttsModelId: string } {
   const spec = getTierSpec(tier);
   return {
     asrModelId: spec.asr.modelId,
     mtModelId: spec.mt.modelId,
-    ttsModelId:
-      targetLang === 'fa'
-        ? spec.tts.defaultPersianVoice
-        : spec.tts.defaultEnglishVoice,
+    ttsModelId: isPersianLanguage(targetLang)
+      ? spec.tts.defaultPersianVoice
+      : spec.tts.defaultEnglishVoice,
   };
 }
 

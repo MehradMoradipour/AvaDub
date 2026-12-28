@@ -1,9 +1,15 @@
 import { pipeline } from '@huggingface/transformers';
 import { normalizePersianText } from '../shared/persian';
+import { colloquializeIranianPersian } from '../shared/persian-g2p';
 import { buildTtsTranslationSystemPrompt } from '../shared/prompts';
 import type { ProgressCallback, TranslatorEngine } from '../shared/providers';
-import { findModelOption, NLLB_LANG_CODES } from '../shared/tiers';
-import type { HardwareTierId, LanguageCode } from '../shared/types';
+import { ENGLISH_LANG_LABELS, findModelOption, NLLB_LANG_CODES } from '../shared/tiers';
+import {
+  isPersianLanguage,
+  type HardwareTierId,
+  type LanguageCode,
+  type TargetLanguageCode,
+} from '../shared/types';
 import {
   configureTransformersEnv,
   createAggregateProgressTracker,
@@ -298,14 +304,24 @@ export class LocalTranslator implements TranslatorEngine {
   async translate(
     text: string,
     sourceLang: Exclude<LanguageCode, 'auto'>,
-    targetLang: Exclude<LanguageCode, 'auto'>,
+    targetLang: TargetLanguageCode,
     videoContext?: { title?: string; glossary?: string[] }
   ): Promise<string> {
     const trimmed = text.trim();
     if (!trimmed) return '';
     if (sourceLang === targetLang) {
-      return targetLang === 'fa' ? normalizePersianText(trimmed) : trimmed;
+      return isPersianLanguage(targetLang) ? normalizePersianText(trimmed) : trimmed;
     }
+
+    const postProcess = (raw: string): string => {
+      if (targetLang === 'fa') {
+        return colloquializeIranianPersian(normalizePersianText(raw));
+      }
+      if (targetLang === 'prs') {
+        return normalizePersianText(raw);
+      }
+      return raw.trim();
+    };
 
     // 1. Sharded WebGPU LLM via WebLLM (Gemma 2 2B / 9B)
     if (this.activeMode === 'webllm' && this.webllmEngine) {
@@ -314,21 +330,31 @@ export class LocalTranslator implements TranslatorEngine {
         this.targetModelId.includes('2b') ||
         this.targetModelId.includes('1.5B') ||
         this.targetModelId.includes('3B');
+      const srcLabel = ENGLISH_LANG_LABELS[sourceLang] || 'Source';
 
       let messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
       if (isGemma) {
-        // Gemma 2 IT has no native system role; a single clean user turn prevents translating prompt metadata!
+        // Gemma 2 IT has no native system role; a single clean user turn prevents translating prompt metadata
         const targetName =
           targetLang === 'fa'
-            ? 'natural everyday conversational spoken Persian (فارسی محاوره‌ای و روزمره, NOT formal written Persian; use spoken verbs like می‌خوایم، می‌تونید، قراره، یه)'
-            : 'natural everyday spoken English';
+            ? 'natural everyday spoken Iranian Persian (فارسی محاوره‌ای ایران و تهرانی, NOT Afghan Dari and NOT formal book Persian; use spoken Iranian verbs like می‌خوایم، می‌تونید، قراره، یه، خیلی، می‌شه)'
+            : targetLang === 'prs'
+              ? 'natural everyday spoken Afghan Dari Persian (فارسی دری روزمره افغانستان — Kabul style, NOT Iranian Tehrani slang)'
+              : 'natural everyday spoken English';
+        const outTag =
+          targetLang === 'fa'
+            ? 'Iranian Persian'
+            : targetLang === 'prs'
+              ? 'Afghan Dari'
+              : 'English';
         const promptText = isCompactModel
-          ? `Translate the English sentence below into ${targetName}. Output ONLY the translation without quotes, markdown, or extra words.\n\nEnglish: ${trimmed}\n${targetLang === 'fa' ? 'Persian' : 'English'}:`
-          : `${buildTtsTranslationSystemPrompt(targetLang, { compactModel: false })}\n\nEnglish: ${trimmed}\n${targetLang === 'fa' ? 'Persian' : 'English'}:`;
+          ? `Translate the ${srcLabel} sentence below into ${targetName}. Output ONLY the translation without quotes, markdown, or extra words.\n\n${srcLabel}: ${trimmed}\n${outTag}:`
+          : `${buildTtsTranslationSystemPrompt(targetLang, { sourceLang, compactModel: false })}\n\n${srcLabel}: ${trimmed}\n${outTag}:`;
         messages = [{ role: 'user', content: promptText }];
       } else {
         const systemPrompt = buildTtsTranslationSystemPrompt(targetLang, {
           ...videoContext,
+          sourceLang,
           compactModel: isCompactModel,
         });
         messages = [
@@ -349,8 +375,7 @@ export class LocalTranslator implements TranslatorEngine {
 
         const raw = completion.choices?.[0]?.message?.content ?? '';
         const cleaned = cleanLlmTranslation(raw);
-        const finalOut = targetLang === 'fa' ? normalizePersianText(cleaned) : cleaned;
-        return finalOut;
+        return postProcess(cleaned);
       } catch (err) {
         // Mid-video WebGPU OOM / device-lost recovery -> seamlessly switch to NLLB-200
         if (isGpuMemoryOrDeviceError(err)) {
@@ -373,25 +398,27 @@ export class LocalTranslator implements TranslatorEngine {
     if (this.activeMode === 'chrome') {
       const api = getChromeTranslatorApi();
       if (api) {
-        const pairKey = `${sourceLang}->${targetLang}`;
+        const chromeSrc = sourceLang === 'prs' ? 'fa' : sourceLang;
+        const chromeTgt = targetLang === 'prs' ? 'fa' : targetLang;
+        const pairKey = `${chromeSrc}->${chromeTgt}`;
         try {
           let session = this.chromeSessions.get(pairKey);
           if (!session) {
             const avail = await api.availability({
-              sourceLanguage: sourceLang,
-              targetLanguage: targetLang,
+              sourceLanguage: chromeSrc,
+              targetLanguage: chromeTgt,
             });
             if (avail !== 'unavailable') {
               session = await api.create({
-                sourceLanguage: sourceLang,
-                targetLanguage: targetLang,
+                sourceLanguage: chromeSrc,
+                targetLanguage: chromeTgt,
               });
               this.chromeSessions.set(pairKey, session);
             }
           }
           if (session) {
             const out = await session.translate(trimmed);
-            return targetLang === 'fa' ? normalizePersianText(out) : out.trim();
+            return postProcess(out);
           }
         } catch {
           // Fall back cleanly to NLLB
@@ -399,7 +426,7 @@ export class LocalTranslator implements TranslatorEngine {
       }
     }
 
-    // 3. In-browser NLLB-200 with repetition guards
+    // 3. In-browser NLLB-200 with repetition guards (pes_Arab = Iranian Persian, prs_Arab = Afghan Dari)
     if (!this.nllbPipeline) {
       await this.ensureNllb();
     }
@@ -416,7 +443,7 @@ export class LocalTranslator implements TranslatorEngine {
       ? result[0]?.translation_text ?? ''
       : result.translation_text ?? '';
 
-    return targetLang === 'fa' ? normalizePersianText(translated) : translated.trim();
+    return postProcess(translated);
   }
 
   async dispose(): Promise<void> {

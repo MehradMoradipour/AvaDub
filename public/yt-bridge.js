@@ -125,17 +125,18 @@
           if (!player || typeof player.getOption !== 'function') return false;
           const tracks = player.getOption('captions', 'tracklist');
           if (!Array.isArray(tracks) || tracks.length === 0) return false;
-          // Prefer exact manual track in prefLang, then ASR track in prefLang, then first track
           const match =
-            tracks.find(
-              (t) =>
-                String(t.languageCode || '').toLowerCase().startsWith(prefLang) &&
-                t.kind !== 'asr'
-            ) ||
-            tracks.find((t) =>
-              String(t.languageCode || '').toLowerCase().startsWith(prefLang)
-            ) ||
-            tracks[0];
+            prefLang === 'auto'
+              ? tracks.find((t) => t.kind !== 'asr') || tracks[0]
+              : tracks.find(
+                  (t) =>
+                    String(t.languageCode || '').toLowerCase().startsWith(prefLang) &&
+                    t.kind !== 'asr'
+                ) ||
+                tracks.find((t) =>
+                  String(t.languageCode || '').toLowerCase().startsWith(prefLang)
+                ) ||
+                tracks[0];
           if (match && typeof player.setOption === 'function') {
             player.setOption('captions', 'track', {});
             window.setTimeout(() => {
@@ -178,19 +179,20 @@
 
     const vid = getCurrentVideoId();
     if (!vid) return;
-    const prefLang =
-      event.data.lang && event.data.lang !== 'auto'
-        ? String(event.data.lang).toLowerCase()
-        : 'en';
+    const rawPref = event.data.lang ? String(event.data.lang).toLowerCase() : 'auto';
+    // YouTube labels both Iranian Persian and Dari tracks under 'fa'
+    const prefLang = rawPref === 'prs' ? 'fa' : rawPref;
 
-    const exactCached =
-      transcriptCache.get(`${vid}:${prefLang}`) ||
-      Array.from(transcriptCache.entries()).find(
-        ([k]) => k.startsWith(`${vid}:${prefLang}`)
-      )?.[1];
-    if (exactCached) {
-      emitEntry(exactCached);
-      return;
+    if (prefLang !== 'auto') {
+      const exactCached =
+        transcriptCache.get(`${vid}:${prefLang}`) ||
+        Array.from(transcriptCache.entries()).find(
+          ([k]) => k.startsWith(`${vid}:${prefLang}`)
+        )?.[1];
+      if (exactCached) {
+        emitEntry(exactCached);
+        return;
+      }
     }
 
     const anyCached = transcriptCache.get(`${vid}:latest`);

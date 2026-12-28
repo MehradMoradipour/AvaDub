@@ -1,5 +1,7 @@
 import {
+  colloquializeIranianPersian,
   expandNumbersToPersianSpeech,
+  type PersianDialect,
   transliterateLatinToPersianPhonetic,
   vocalizePersianForTts,
 } from './persian-g2p';
@@ -141,13 +143,22 @@ export function normalizePersianText(input: string): string {
 /**
  * Preprocesses normalized Persian text specifically for local Piper / espeak-ng TTS
  * to improve vowel clarity, natural clause pauses, and English tech-word pronunciation.
+ * Dialect 'fa' applies Iranian colloquial speech & phonology; 'prs' preserves Afghan Dari.
  */
-export function preparePersianForTts(input: string): string {
+export function preparePersianForTts(
+  input: string,
+  dialect: PersianDialect = 'fa'
+): string {
   let text = normalizePersianText(input);
   if (!text) return '';
 
   // Strip stray markdown formatting
   text = text.replace(/[*_`~#]+/g, ' ');
+
+  // Convert stiff formal/Dari verbs into everyday Iranian spoken forms when targeting Iran Persian
+  if (dialect === 'fa') {
+    text = colloquializeIranianPersian(text);
+  }
 
   // Convert Persian/Arabic digits to ASCII digits (espeak-ng Persian number rules parse ASCII cleanly)
   text = text.replace(/[۰-۹]/g, (d) => String(PERSIAN_DIGITS.indexOf(d)));
@@ -177,7 +188,7 @@ export function preparePersianForTts(input: string): string {
   );
 
   // Rule 5: Expand remaining numbers, years, and decimals into spoken Persian words
-  text = expandNumbersToPersianSpeech(text);
+  text = expandNumbersToPersianSpeech(text, dialect);
 
   // Convert ellipses and dashes into Persian commas for natural brief breathing pauses
   text = text
@@ -189,7 +200,7 @@ export function preparePersianForTts(input: string): string {
     .trim();
 
   // Rules 1-3: Apply local Persian G2P vowel & Ezafe vocalizer across ALL models (NLLB, Chrome, Gemma 2, Cloud)
-  return vocalizePersianForTts(text);
+  return vocalizePersianForTts(text, dialect);
 }
 
 /**
@@ -228,9 +239,12 @@ export function isRtlLanguage(lang: string): boolean {
   const normalized = lang.toLowerCase();
   return (
     normalized === 'fa' ||
+    normalized === 'prs' ||
     normalized.startsWith('fa-') ||
     normalized === 'pes_arab' ||
+    normalized === 'prs_arab' ||
     normalized === 'ar' ||
+    normalized === 'arb_arab' ||
     normalized === 'he' ||
     normalized === 'ur'
   );

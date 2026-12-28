@@ -12,12 +12,81 @@
  * with zero extra model downloads and <1 ms latency.
  */
 
+export type PersianDialect = 'fa' | 'prs';
+
 const DIACRITICS_RE = /[\u064B-\u0652\u0670]/;
 const PERSIAN_WORD_RE = /^[\u0600-\u06FF\u200C]+$/;
 
 const ZEB = '\u064E'; // َ (a)
 const ZIR = '\u0650'; // ِ (e / Ezafe)
 const PISH = '\u064F'; // ُ (o)
+
+/**
+ * Converts stiff formal/literary or Dari-leaning verb & lexical forms into
+ * authentic everyday Iranian Persian (فارسی محاوره‌ای ایران / تهرانی) for TTS dubbing.
+ */
+export function colloquializeIranianPersian(input: string): string {
+  if (!input) return '';
+  const wordMap: Record<string, string> = {
+    می‌شود: 'می‌شه',
+    نمی‌شود: 'نمی‌شه',
+    می‌کند: 'می‌کنه',
+    نمی‌کند: 'نمی‌کنه',
+    می‌کنند: 'می‌کنن',
+    نمی‌کنند: 'نمی‌کنن',
+    می‌توانم: 'می‌تونم',
+    نمی‌توانم: 'نمی‌تونم',
+    می‌توانی: 'می‌تونی',
+    می‌تواند: 'می‌تونه',
+    نمی‌تواند: 'نمی‌تونه',
+    می‌توانیم: 'می‌تونیم',
+    نمی‌توانیم: 'نمی‌تونیم',
+    می‌توانید: 'می‌تونید',
+    نمی‌توانید: 'نمی‌تونید',
+    می‌توانند: 'می‌تونن',
+    می‌خواهم: 'می‌خوام',
+    نمی‌خواهم: 'نمی‌خوام',
+    می‌خواهی: 'می‌خوای',
+    می‌خواهد: 'می‌خواد',
+    نمی‌خواهد: 'نمی‌خواد',
+    می‌خواهیم: 'می‌خوایم',
+    نمی‌خواهیم: 'نمی‌خوایم',
+    می‌خواهید: 'می‌خواید',
+    نمی‌خواهید: 'نمی‌خواید',
+    می‌خواهند: 'می‌خوان',
+    می‌دهم: 'می‌دم',
+    می‌دهد: 'می‌ده',
+    می‌دهیم: 'می‌دیم',
+    می‌دهید: 'می‌دید',
+    می‌دهند: 'می‌دن',
+    می‌گویم: 'می‌گم',
+    می‌گوید: 'می‌گه',
+    می‌گوییم: 'می‌گیم',
+    می‌گویید: 'می‌گید',
+    می‌گویند: 'می‌گن',
+    می‌باشد: 'هست',
+    نمی‌باشد: 'نیست',
+    بدهید: 'بدید',
+    بگذارید: 'بذارید',
+    بروید: 'برید',
+    برویم: 'بریم',
+    بیایید: 'بیاید',
+    بسیار: 'خیلی',
+    چگونه: 'چطوری',
+    اینها: 'اینا',
+    این‌ها: 'اینا',
+    آنها: 'اونا',
+    آن‌ها: 'اونا',
+    همچنان: 'همین‌طور',
+    استین: 'هستید',
+    هستین: 'هستید',
+  };
+
+  return input
+    .split(/(\s+|[،؛؟!.,:;()«»\-]+)/)
+    .map((tok) => (PERSIAN_WORD_RE.test(tok) ? (wordMap[tok] ?? tok) : tok))
+    .join('');
+}
 
 /**
  * Curated high-frequency Persian words where raw espeak-ng consistently
@@ -67,6 +136,23 @@ const PERSIAN_VOCAL_LEXICON: Record<string, string> = {
   شاید: 'شایَد',
   باید: 'بایَد',
   نباید: 'نَبایَد',
+  می‌شه: 'می‌شِه',
+  نمی‌شه: 'نِمی‌شِه',
+  می‌کنه: 'می‌کُنِه',
+  نمی‌کنه: 'نِمی‌کُنِه',
+  می‌کنن: 'می‌کُنَن',
+  می‌تونم: 'می‌تونَم',
+  می‌تونه: 'می‌تونِه',
+  می‌تونیم: 'می‌تونیم',
+  می‌تونید: 'می‌تونید',
+  می‌خوام: 'می‌خوام',
+  می‌خواد: 'می‌خواد',
+  می‌خوایم: 'می‌خوایم',
+  می‌خواید: 'می‌خواید',
+  می‌دم: 'می‌دَم',
+  می‌ده: 'می‌دِه',
+  می‌گه: 'می‌گِه',
+  چطوری: 'چِطوری',
   می‌شود: 'می‌شَوَد',
   نمی‌شود: 'نِمی‌شَوَد',
   می‌توانید: 'می‌تَوانید',
@@ -192,7 +278,7 @@ const PERSIAN_VOCAL_LEXICON: Record<string, string> = {
   مجموعه: 'مَجموعه',
   شماره: 'شُماره',
   اندازه: 'اَندازه',
-  دوره: 'دَوره',
+  دوره: 'دُوره',
   نکته: 'نُکته',
   نکات: 'نُکات',
   پروژه: 'پُروژه',
@@ -286,7 +372,7 @@ const PERSIAN_VOCAL_LEXICON: Record<string, string> = {
   کاربر: 'کاربَر',
   کاربران: 'کاربَران',
   مخاطب: 'مُخاطَب',
-  موضوع: 'مَوضوع',
+  موضوع: 'مُوضوع',
   نشان: 'نِشان',
   دسترسی: 'دَسترَسی',
   توضیح: 'توضیح',
@@ -451,9 +537,15 @@ export function appendEzafe(vocalizedWord: string, rawWord: string): string {
 /**
  * Applies multi-word Persian compound & Ezafe phrases, then per-word short-vowel
  * vocalization + grammatical Ezafe prediction for accurate Piper / espeak-ng TTS.
+ * Dialect 'fa' uses Iranian Tehrani phonology (spoken وُ 'o', rounded vowels);
+ * dialect 'prs' preserves Afghan Dari phonology (وَ 'va', Eastern diphthongs).
  */
-export function vocalizePersianForTts(input: string): string {
+export function vocalizePersianForTts(
+  input: string,
+  dialect: PersianDialect = 'fa'
+): string {
   if (!input || !input.trim()) return '';
+  const isDari = dialect === 'prs';
 
   // 1. High-confidence multi-word Persian Ezafe & compound phrases
   let text = input
@@ -498,10 +590,11 @@ export function vocalizePersianForTts(input: string): string {
     const baseWord = stripPersianDiacritics(rawToken);
     const alreadyVocalized = DIACRITICS_RE.test(rawToken);
 
-    // Standalone Persian connectors: و -> وَ، به -> بِه، که -> کِه
+    // Standalone Persian connectors:
+    // Iranian spoken و -> وُ ('o', NOT stiff/Dari 'va'); Dari keeps وَ ('va').
     if (!alreadyVocalized) {
       if (baseWord === 'و') {
-        tokens[idx] = `و${ZEB}`;
+        tokens[idx] = isDari ? `و${ZEB}` : `و${PISH}`;
         continue;
       }
       if (baseWord === 'به') {
@@ -514,10 +607,14 @@ export function vocalizePersianForTts(input: string): string {
       }
     }
 
-    // Apply curated short-vowel lexicon (keep existing diacritics if already marked)
+    // Apply curated short-vowel lexicon (with dialect-specific diphthongs for Dari)
     let vocalized = alreadyVocalized
       ? rawToken
-      : (PERSIAN_VOCAL_LEXICON[baseWord] ?? rawToken);
+      : isDari && baseWord === 'دوره'
+        ? 'دَوره'
+        : isDari && baseWord === 'موضوع'
+          ? 'مَوضوع'
+          : (PERSIAN_VOCAL_LEXICON[baseWord] ?? rawToken);
 
     // Check next adjacent Persian word for grammatical Ezafe (-e / -ye)
     if (wi + 1 < wordIndices.length) {
@@ -558,7 +655,7 @@ const FA_HUNDREDS = [
   '', 'صَد', 'دِویست', 'سیصَد', 'چَهارصَد', 'پانصَد', 'شِشصَد', 'هَفتصَد', 'هَشتصَد', 'نُهصَد',
 ];
 
-function underThousandToPersian(n: number): string {
+function underThousandToPersian(n: number, conj: string): string {
   if (n === 0) return '';
   const parts: string[] = [];
   const h = Math.floor(n / 100);
@@ -574,42 +671,54 @@ function underThousandToPersian(n: number): string {
       if (o > 0) parts.push(FA_ONES[o]);
     }
   }
-  return parts.join(' وَ ');
+  return parts.join(conj);
 }
 
 /**
  * Converts integer numbers (0..999,999, including years like 2027) into natural
  * spoken Persian words so ALL TTS engines pronounce numbers accurately.
+ * Iranian ('fa') uses spoken 'وُ' (-o); Dari ('prs') uses 'وَ' (va).
  */
-export function numberToPersianWords(n: number): string {
+export function numberToPersianWords(
+  n: number,
+  dialect: PersianDialect = 'fa'
+): string {
   if (!Number.isFinite(n) || n < 0) return String(n);
   const intVal = Math.floor(n);
   if (intVal === 0) return FA_ONES[0];
   if (intVal >= 1_000_000) return String(intVal);
 
+  const conj = dialect === 'prs' ? ' وَ ' : ' وُ ';
   const thousands = Math.floor(intVal / 1000);
   const rest = intVal % 1000;
   const parts: string[] = [];
   if (thousands > 0) {
-    parts.push(thousands === 1 ? 'هِزار' : `${underThousandToPersian(thousands)} هِزار`);
+    parts.push(
+      thousands === 1 ? 'هِزار' : `${underThousandToPersian(thousands, conj)} هِزار`
+    );
   }
   if (rest > 0) {
-    parts.push(underThousandToPersian(rest));
+    parts.push(underThousandToPersian(rest, conj));
   }
-  return parts.join(' وَ ');
+  return parts.join(conj);
 }
 
 /**
  * Expands standalone integers and decimals into spoken Persian words for TTS.
  */
-export function expandNumbersToPersianSpeech(input: string): string {
+export function expandNumbersToPersianSpeech(
+  input: string,
+  dialect: PersianDialect = 'fa'
+): string {
   return input
     // Decimals like 2.5 -> دو مُمَیِّز پَنج
     .replace(/\b(\d{1,4})\.(\d{1,2})\b/g, (_m, a: string, b: string) => {
-      return `${numberToPersianWords(Number(a))} مُمَیِّز ${numberToPersianWords(Number(b))}`;
+      return `${numberToPersianWords(Number(a), dialect)} مُمَیِّز ${numberToPersianWords(Number(b), dialect)}`;
     })
     // Integers up to 6 digits (including years like 2027)
-    .replace(/\b(\d{1,6})\b/g, (_m, d: string) => numberToPersianWords(Number(d)));
+    .replace(/\b(\d{1,6})\b/g, (_m, d: string) =>
+      numberToPersianWords(Number(d), dialect)
+    );
 }
 
 const LATIN_LETTER_NAMES_FA: Record<string, string> = {

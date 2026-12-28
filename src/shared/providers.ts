@@ -1,5 +1,10 @@
 import type { TranslationPromptContext } from './prompts';
-import type { HardwareTierId, LanguageCode, ModelProgress } from './types';
+import type {
+  HardwareTierId,
+  LanguageCode,
+  ModelProgress,
+  TargetLanguageCode,
+} from './types';
 export { buildTtsTranslationSystemPrompt } from './prompts';
 export type { TranslationPromptContext } from './prompts';
 
@@ -38,7 +43,7 @@ export interface TranslatorEngine {
   translate(
     text: string,
     sourceLang: Exclude<LanguageCode, 'auto'>,
-    targetLang: Exclude<LanguageCode, 'auto'>,
+    targetLang: TargetLanguageCode,
     videoContext?: TranslationPromptContext
   ): Promise<string>;
   dispose(): Promise<void>;
@@ -55,12 +60,12 @@ export interface TTSEngine {
   readonly isLocal: boolean;
   init(
     modelId: string,
-    targetLang: Exclude<LanguageCode, 'auto'>,
+    targetLang: TargetLanguageCode,
     onProgress?: ProgressCallback
   ): Promise<void>;
   synthesize(
     text: string,
-    targetLang: Exclude<LanguageCode, 'auto'>,
+    targetLang: TargetLanguageCode,
     options?: { rate?: number; volume?: number }
   ): Promise<TTSAudioOutput>;
   stop(): void;
@@ -77,7 +82,7 @@ export interface LiveStreamEngine {
   connect(config: {
     apiKey: string;
     sourceLang: LanguageCode;
-    targetLang: Exclude<LanguageCode, 'auto'>;
+    targetLang: TargetLanguageCode;
     voiceName?: string;
     systemPrompt?: string;
   }): Promise<void>;

@@ -11,7 +11,30 @@ export interface VideoSyncPayload {
 
 export type UiLanguage = 'fa' | 'en';
 
-export type LanguageCode = 'auto' | 'en' | 'fa';
+export type LanguageCode =
+  | 'auto'
+  | 'en'
+  | 'de'
+  | 'fr'
+  | 'es'
+  | 'ar'
+  | 'tr'
+  | 'ru'
+  | 'zh'
+  | 'ja'
+  | 'ko'
+  | 'it'
+  | 'pt'
+  | 'hi'
+  | 'fa'
+  | 'prs';
+
+export type TargetLanguageCode = 'fa' | 'prs' | 'en';
+
+export function isPersianLanguage(lang: string): boolean {
+  const norm = lang.toLowerCase();
+  return norm === 'fa' || norm === 'prs' || norm.startsWith('fa-');
+}
 
 export type HardwareTierId =
   | 'ultra-light'
@@ -117,7 +140,7 @@ export interface SubtitlePayload {
 export interface AvaDubSettings {
   uiLanguage: UiLanguage;
   sourceLang: LanguageCode;
-  targetLang: Exclude<LanguageCode, 'auto'>;
+  targetLang: TargetLanguageCode;
   outputMode: OutputMode;
   tier: HardwareTierId;
   asrModelId: string;
@@ -222,7 +245,7 @@ export type RuntimeMessage =
   | {
       type: 'AVADUB_PREVIEW_VOICE';
       voiceId: string;
-      targetLang: Exclude<LanguageCode, 'auto'>;
+      targetLang: TargetLanguageCode;
       rate: number;
       volume: number;
     }
@@ -246,7 +269,7 @@ export type RuntimeMessage =
   | {
       type: 'OFFSCREEN_PREVIEW_VOICE';
       voiceId: string;
-      targetLang: Exclude<LanguageCode, 'auto'>;
+      targetLang: TargetLanguageCode;
       rate: number;
       volume: number;
     }

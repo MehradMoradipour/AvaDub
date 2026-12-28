@@ -10,24 +10,28 @@ import {
   findModelOption,
   getPresetModelsForTier,
   MT_MODEL_OPTIONS,
+  SOURCE_LANGUAGE_LIST,
+  TARGET_LANGUAGE_LIST,
   TIER_LIST,
   TTS_MODEL_OPTIONS,
 } from '../shared/tiers';
-import type {
-  AsrProvider,
-  AvaDubSettings,
-  ExtensionStateSnapshot,
-  HardwareTierId,
-  LanguageCode,
-  LiveStep,
-  MtProvider,
-  OutputMode,
-  PipelineStage,
-  RuntimeMessage,
-  TtsProvider,
-  UiLanguage,
+import {
+  DEFAULT_SETTINGS,
+  isPersianLanguage,
+  type AsrProvider,
+  type AvaDubSettings,
+  type ExtensionStateSnapshot,
+  type HardwareTierId,
+  type LanguageCode,
+  type LiveStep,
+  type MtProvider,
+  type OutputMode,
+  type PipelineStage,
+  type RuntimeMessage,
+  type TargetLanguageCode,
+  type TtsProvider,
+  type UiLanguage,
 } from '../shared/types';
-import { DEFAULT_SETTINGS } from '../shared/types';
 
 function byId<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -556,14 +560,23 @@ function renderI18n(): void {
   byId('btn-swap-lang').setAttribute('aria-label', t.swapLanguages);
 
   const srcSelect = byId<HTMLSelectElement>('select-source-lang');
-  srcSelect.options[0].textContent = t.langEn;
-  srcSelect.options[1].textContent = t.langFa;
-  srcSelect.options[2].textContent = t.langAuto;
+  srcSelect.innerHTML = '';
+  for (const code of SOURCE_LANGUAGE_LIST) {
+    const opt = document.createElement('option');
+    opt.value = code;
+    opt.textContent = t.langNames[code];
+    srcSelect.appendChild(opt);
+  }
   srcSelect.value = settings.sourceLang;
 
   const tgtSelect = byId<HTMLSelectElement>('select-target-lang');
-  tgtSelect.options[0].textContent = t.langFa;
-  tgtSelect.options[1].textContent = t.langEn;
+  tgtSelect.innerHTML = '';
+  for (const code of TARGET_LANGUAGE_LIST) {
+    const opt = document.createElement('option');
+    opt.value = code;
+    opt.textContent = t.langNames[code];
+    tgtSelect.appendChild(opt);
+  }
   tgtSelect.value = settings.targetLang;
 
   byId('lbl-mixer-title').textContent = t.mixerTitle;
@@ -922,7 +935,9 @@ function bindEvents(): void {
       asrProvider: 'local',
       mtProvider: 'gemini',
       ttsProvider: 'local',
-      ttsModelId: settings.targetLang === 'fa' ? 'fa_IR-mana-medium' : 'en_US-hfc_female-medium',
+      ttsModelId: isPersianLanguage(settings.targetLang)
+        ? 'fa_IR-mana-medium'
+        : 'en_US-hfc_female-medium',
     });
   });
   byId('preset-gemini-studio').addEventListener('click', () => {
@@ -956,17 +971,25 @@ function bindEvents(): void {
     void updateSettings({ sourceLang: (e.target as HTMLSelectElement).value as LanguageCode });
   });
   byId<HTMLSelectElement>('select-target-lang').addEventListener('change', (e) => {
-    const val = (e.target as HTMLSelectElement).value as Exclude<LanguageCode, 'auto'>;
+    const val = (e.target as HTMLSelectElement).value as TargetLanguageCode;
     const preset = getPresetModelsForTier(settings.tier, val);
     void updateSettings({ targetLang: val, ttsModelId: preset.ttsModelId });
   });
 
   byId('btn-swap-lang').addEventListener('click', () => {
     const nextSource: LanguageCode = settings.targetLang;
-    const rawTarget: Exclude<LanguageCode, 'auto'> =
-      settings.sourceLang === 'fa' ? 'fa' : 'en';
-    const nextTarget =
-      rawTarget === nextSource ? (nextSource === 'fa' ? 'en' : 'fa') : rawTarget;
+    const srcAsTarget: TargetLanguageCode =
+      settings.sourceLang === 'fa' ||
+      settings.sourceLang === 'prs' ||
+      settings.sourceLang === 'en'
+        ? settings.sourceLang
+        : 'en';
+    const nextTarget: TargetLanguageCode =
+      srcAsTarget === nextSource
+        ? isPersianLanguage(nextSource)
+          ? 'en'
+          : 'fa'
+        : srcAsTarget;
     const preset = getPresetModelsForTier(settings.tier, nextTarget);
     void updateSettings({
       sourceLang: nextSource,

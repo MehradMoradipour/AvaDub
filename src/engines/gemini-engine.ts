@@ -1,9 +1,15 @@
 import { normalizePersianText } from '../shared/persian';
+import { colloquializeIranianPersian } from '../shared/persian-g2p';
 import {
   buildTtsTranslationSystemPrompt,
   type TranslationPromptContext,
 } from '../shared/prompts';
-import type { LanguageCode } from '../shared/types';
+import { ENGLISH_LANG_LABELS } from '../shared/tiers';
+import {
+  isPersianLanguage,
+  type LanguageCode,
+  type TargetLanguageCode,
+} from '../shared/types';
 import { pcmToWavBuffer } from './local-tts';
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -130,12 +136,7 @@ export async function geminiTranscribeAudio(
 ): Promise<string> {
   const wavBuf = pcmToWavBuffer(pcm16k, 16000);
   const b64 = arrayBufferToBase64(wavBuf);
-  const langHint =
-    sourceLang === 'en'
-      ? 'English'
-      : sourceLang === 'fa'
-        ? 'Persian (Farsi)'
-        : 'its spoken language';
+  const langHint = ENGLISH_LANG_LABELS[sourceLang] || 'the spoken language';
 
   const data = await callGeminiJson(GEMINI_TEXT_AUDIO_MODEL, apiKey, {
     contents: [
@@ -174,17 +175,18 @@ export async function geminiTranslateText(
   apiKey: string,
   text: string,
   sourceLang: Exclude<LanguageCode, 'auto'>,
-  targetLang: Exclude<LanguageCode, 'auto'>,
+  targetLang: TargetLanguageCode,
   videoContext?: TranslationPromptContext
 ): Promise<string> {
   const trimmed = text.trim();
   if (!trimmed) return '';
   if (sourceLang === targetLang) {
-    return targetLang === 'fa' ? normalizePersianText(trimmed) : trimmed;
+    return isPersianLanguage(targetLang) ? normalizePersianText(trimmed) : trimmed;
   }
 
   const systemPrompt = buildTtsTranslationSystemPrompt(targetLang, {
     ...videoContext,
+    sourceLang,
     compactModel: false,
   });
 
@@ -212,16 +214,20 @@ export async function geminiTranslateText(
       .replace(/^["«']+|["»']+$/g, '')
       .trim() ?? '';
 
-  return targetLang === 'fa' ? normalizePersianText(raw) : raw;
+  if (targetLang === 'fa') {
+    return colloquializeIranianPersian(normalizePersianText(raw));
+  }
+  return targetLang === 'prs' ? normalizePersianText(raw) : raw;
 }
 
 /**
- * Gemini 2.5 Flash Preview TTS: studio-quality human Persian / English voice synthesis.
+ * Gemini 2.5 Flash Preview TTS: studio-quality voice synthesis with explicit
+ * Tehran Iranian Persian (fa-IR) vs Kabul Afghan Dari (fa-AF) accent separation.
  */
 export async function geminiSynthesizeSpeech(
   apiKey: string,
   text: string,
-  targetLang: Exclude<LanguageCode, 'auto'>,
+  targetLang: TargetLanguageCode,
   voiceName = 'Aoede'
 ): Promise<ArrayBuffer> {
   const trimmed = text.trim();
@@ -229,8 +235,10 @@ export async function geminiSynthesizeSpeech(
 
   const instruction =
     targetLang === 'fa'
-      ? `Say the following Persian sentence naturally like a warm, clear native Iranian video narrator (do not add extra words):\n${trimmed}`
-      : `Say the following sentence naturally and clearly (do not add extra words):\n${trimmed}`;
+      ? `Read the following line aloud in an authentic, natural Tehran Iranian Persian (fa-IR) accent — like a native Iranian YouTuber. Strictly use Iranian Persian pronunciation (NOT Afghan Dari, NOT Tajik, NOT Arabic accent). Do not add any extra words:\n${trimmed}`
+      : targetLang === 'prs'
+        ? `Read the following line aloud in an authentic, natural Kabul Afghan Dari (fa-AF) accent — like a native Afghan narrator. Strictly use Afghan Dari pronunciation (NOT Iranian Tehrani accent). Do not add any extra words:\n${trimmed}`
+        : `Say the following sentence naturally and clearly (do not add extra words):\n${trimmed}`;
 
   const data = await callGeminiJson(GEMINI_TTS_MODEL, apiKey, {
     contents: [

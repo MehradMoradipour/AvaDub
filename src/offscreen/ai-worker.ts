@@ -5,10 +5,12 @@ import {
 import { LocalPersianEzafe } from '../engines/local-ezafe';
 import { LocalTranslator } from '../engines/local-translator';
 import { LocalTTS, setOrtWasmBaseUrl } from '../engines/local-tts';
-import type {
-  HardwareTierId,
-  LanguageCode,
-  ModelProgress,
+import {
+  isPersianLanguage,
+  type HardwareTierId,
+  type LanguageCode,
+  type ModelProgress,
+  type TargetLanguageCode,
 } from '../shared/types';
 
 export type WorkerRequest =
@@ -27,7 +29,7 @@ export type WorkerRequest =
       hasWebGPU: boolean;
       mtModelId: string;
       ttsModelId: string;
-      targetLang: Exclude<LanguageCode, 'auto'>;
+      targetLang: TargetLanguageCode;
       needMt?: boolean;
       needTts: boolean;
     }
@@ -43,14 +45,14 @@ export type WorkerRequest =
       type: 'TRANSLATE';
       text: string;
       sourceLang: Exclude<LanguageCode, 'auto'>;
-      targetLang: Exclude<LanguageCode, 'auto'>;
+      targetLang: TargetLanguageCode;
       videoContext?: { title?: string; glossary?: string[] };
     }
   | {
       id: number;
       type: 'INIT_TTS_ONLY';
       ttsModelId: string;
-      targetLang: Exclude<LanguageCode, 'auto'>;
+      targetLang: TargetLanguageCode;
     }
   | {
       id: number;
@@ -102,7 +104,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
           await tts.init(req.ttsModelId, req.targetLang, emitProgress);
           espeakVoice = tts.getEspeakVoice();
           useWebSpeech = tts.isUsingWebSpeech();
-          if (req.targetLang === 'fa' && !useWebSpeech) {
+          if (isPersianLanguage(req.targetLang) && !useWebSpeech) {
             neuralEzafeReady = await ezafe.init(workerWasmBaseUrl);
           }
         }
@@ -144,7 +146,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       }
       case 'INIT_TTS_ONLY': {
         await tts.init(req.ttsModelId, req.targetLang, emitProgress);
-        if (req.targetLang === 'fa' && !tts.isUsingWebSpeech()) {
+        if (isPersianLanguage(req.targetLang) && !tts.isUsingWebSpeech()) {
           await ezafe.init(workerWasmBaseUrl);
         }
         self.postMessage({

@@ -1,9 +1,14 @@
 import { normalizePersianText } from '../shared/persian';
+import { colloquializeIranianPersian } from '../shared/persian-g2p';
 import {
   buildTtsTranslationSystemPrompt,
   type TranslationPromptContext,
 } from '../shared/prompts';
-import type { LanguageCode } from '../shared/types';
+import {
+  isPersianLanguage,
+  type LanguageCode,
+  type TargetLanguageCode,
+} from '../shared/types';
 import { pcmToWavBuffer } from './local-tts';
 
 export const OPENAI_TTS_VOICES = [
@@ -38,7 +43,8 @@ export async function openaiTranscribeAudio(
   form.append('file', new Blob([wavBuf], { type: 'audio/wav' }), 'chunk.wav');
   form.append('model', 'whisper-1');
   if (sourceLang !== 'auto') {
-    form.append('language', sourceLang);
+    // OpenAI Whisper API uses ISO-639-1 2-letter codes ('prs' maps to 'fa')
+    form.append('language', sourceLang === 'prs' ? 'fa' : sourceLang);
   }
 
   const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
@@ -64,7 +70,7 @@ export async function openaiTranslateText(
   apiKey: string,
   text: string,
   sourceLang: Exclude<LanguageCode, 'auto'>,
-  targetLang: Exclude<LanguageCode, 'auto'>,
+  targetLang: TargetLanguageCode,
   videoContext?: TranslationPromptContext
 ): Promise<string> {
   const key = apiKey.trim();
@@ -74,11 +80,12 @@ export async function openaiTranslateText(
   const trimmed = text.trim();
   if (!trimmed) return '';
   if (sourceLang === targetLang) {
-    return targetLang === 'fa' ? normalizePersianText(trimmed) : trimmed;
+    return isPersianLanguage(targetLang) ? normalizePersianText(trimmed) : trimmed;
   }
 
   const systemPrompt = buildTtsTranslationSystemPrompt(targetLang, {
     ...videoContext,
+    sourceLang,
     compactModel: false,
   });
 
@@ -111,7 +118,10 @@ export async function openaiTranslateText(
     .replace(/\*{1,3}|`/g, '')
     .replace(/^["«']+|["»']+$/g, '')
     .trim();
-  return targetLang === 'fa' ? normalizePersianText(raw) : raw;
+  if (targetLang === 'fa') {
+    return colloquializeIranianPersian(normalizePersianText(raw));
+  }
+  return targetLang === 'prs' ? normalizePersianText(raw) : raw;
 }
 
 /**

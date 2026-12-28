@@ -41,9 +41,33 @@ import type {
   SessionStatus,
   StorageInventory,
   SubtitlePayload,
+  TargetLanguageCode,
   VideoSyncPayload,
 } from '../shared/types';
-import { DEFAULT_SETTINGS } from '../shared/types';
+import { DEFAULT_SETTINGS, isPersianLanguage } from '../shared/types';
+
+function resolveCaptionLang(rawLang?: string): Exclude<LanguageCode, 'auto'> {
+  const norm = (rawLang || '').toLowerCase();
+  if (norm === 'fa-af' || norm.startsWith('prs')) return 'prs';
+  if (norm.startsWith('fa')) return 'fa';
+  const prefix = norm.split('-')[0];
+  const supported: Array<Exclude<LanguageCode, 'auto'>> = [
+    'en', 'de', 'fr', 'es', 'ar', 'tr', 'ru', 'zh', 'ja', 'ko', 'it', 'pt', 'hi', 'fa', 'prs',
+  ];
+  return supported.find((c) => c === prefix) ?? 'en';
+}
+
+function guessScriptLang(text: string): Exclude<LanguageCode, 'auto'> {
+  if (/[\u3040-\u30FF]/.test(text)) return 'ja';
+  if (/[\uAC00-\uD7AF]/.test(text)) return 'ko';
+  if (/[\u4E00-\u9FFF]/.test(text)) return 'zh';
+  if (/[\u0400-\u04FF]/.test(text)) return 'ru';
+  if (/[\u0900-\u097F]/.test(text)) return 'hi';
+  if (/[\u0600-\u06FF]/.test(text)) {
+    return /[پچژگ]/.test(text) ? 'fa' : 'ar';
+  }
+  return 'en';
+}
 import type { WorkerRequest, WorkerResponse } from './ai-worker';
 import {
   LookAheadScheduler,
@@ -1104,7 +1128,7 @@ class OffscreenPipelineController {
   private async runTranslate(
     text: string,
     sourceLang: Exclude<LanguageCode, 'auto'>,
-    targetLang: Exclude<LanguageCode, 'auto'>,
+    targetLang: TargetLanguageCode,
     videoContext?: { title?: string; glossary?: string[] }
   ): Promise<string> {
     if (this.settings.mtProvider === 'gemini') {
@@ -1137,14 +1161,17 @@ class OffscreenPipelineController {
 
   private async runSynthesizeWav(
     translatedText: string,
-    targetLang: Exclude<LanguageCode, 'auto'>,
+    targetLang: TargetLanguageCode,
     baseRate: number,
     sourceDurationMs = 0,
     queueDepth = 0,
     maxRate = 1.35
   ): Promise<{ wavBuffer: ArrayBuffer | null; effectiveRate: number }> {
-    const cleanForCloud =
-      targetLang === 'fa' ? stripPersianDiacritics(translatedText) : translatedText;
+    const isPersian = isPersianLanguage(targetLang);
+    const persianDialect = targetLang === 'prs' ? 'prs' : 'fa';
+    const cleanForCloud = isPersian
+      ? stripPersianDiacritics(translatedText)
+      : translatedText;
 
     if (this.settings.ttsProvider === 'gemini') {
       const wav = await geminiSynthesizeSpeech(
@@ -1179,14 +1206,14 @@ class OffscreenPipelineController {
 
     await this.mtWorker.ensure();
     let prepared = translatedText;
-    if (targetLang === 'fa') {
+    if (isPersian) {
       // Layer 1: Real neural Persian Ezafe ONNX (abreza/persian-ezafe-albert, ~75 ms)
       const withNeuralEzafe = await this.mtWorker.call<string>({
         type: 'ADD_NEURAL_EZAFE',
         text: translatedText,
       });
-      // Layer 2: Short-vowel lexicon, phonetic English loanwords & spoken Persian numbers
-      prepared = preparePersianForTts(withNeuralEzafe);
+      // Layer 2: Dialect-aware Iranian/Dari phonology, colloquialization & spoken numbers
+      prepared = preparePersianForTts(withNeuralEzafe, persianDialect);
     }
 
     if (!prepared) return { wavBuffer: null, effectiveRate: baseRate };
@@ -1234,9 +1261,7 @@ class OffscreenPipelineController {
     const pack = this.scheduler.getPack();
     const effectiveSource: Exclude<LanguageCode, 'auto'> =
       this.settings.sourceLang === 'auto'
-        ? pack?.lang?.startsWith('fa')
-          ? 'fa'
-          : 'en'
+        ? resolveCaptionLang(pack?.lang)
         : this.settings.sourceLang;
 
     const mtStart = performance.now();
@@ -1272,10 +1297,9 @@ class OffscreenPipelineController {
     }
 
     this.updateTelemetry({ lastMtMs: mtMs, lastTtsMs: ttsMs });
-    const displayText =
-      this.settings.targetLang === 'fa'
-        ? stripPersianDiacritics(translatedText)
-        : translatedText;
+    const displayText = isPersianLanguage(this.settings.targetLang)
+      ? stripPersianDiacritics(translatedText)
+      : translatedText;
     return {
       cue,
       translatedText: displayText,
@@ -1292,7 +1316,10 @@ class OffscreenPipelineController {
       timestamp: Date.now(),
       sourceText: item.cue.text,
       translatedText: item.translatedText,
-      sourceLang: pack?.lang?.startsWith('fa') ? 'fa' : 'en',
+      sourceLang:
+        this.settings.sourceLang === 'auto'
+          ? resolveCaptionLang(pack?.lang)
+          : this.settings.sourceLang,
       targetLang: this.settings.targetLang,
       latencyMs: 0, // Pre-rendered ahead of playhead -> 0ms live lag!
       tier: this.settings.tier,
@@ -1323,12 +1350,20 @@ class OffscreenPipelineController {
           volume: this.settings.dubVolume,
         });
       } else if (this.useWebSpeech && typeof speechSynthesis !== 'undefined') {
-        const ttsText =
-          this.settings.targetLang === 'fa'
-            ? preparePersianForTts(item.translatedText)
-            : item.translatedText;
+        const isFa = isPersianLanguage(this.settings.targetLang);
+        const ttsText = isFa
+          ? preparePersianForTts(
+              item.translatedText,
+              this.settings.targetLang === 'prs' ? 'prs' : 'fa'
+            )
+          : item.translatedText;
         const utt = new SpeechSynthesisUtterance(ttsText);
-        utt.lang = this.settings.targetLang === 'fa' ? 'fa-IR' : 'en-US';
+        utt.lang =
+          this.settings.targetLang === 'fa'
+            ? 'fa-IR'
+            : this.settings.targetLang === 'prs'
+              ? 'fa-AF'
+              : 'en-US';
         utt.rate = item.effectiveRate;
         utt.volume = Math.min(1, this.settings.dubVolume);
         speechSynthesis.speak(utt);
@@ -1580,9 +1615,7 @@ class OffscreenPipelineController {
       await this.ensureWorkers();
       const effectiveSource: Exclude<LanguageCode, 'auto'> =
         this.settings.sourceLang === 'auto'
-          ? /[\u0600-\u06FF]/.test(sourceText)
-            ? 'fa'
-            : 'en'
+          ? guessScriptLang(sourceText)
           : this.settings.sourceLang;
 
       const pack = this.scheduler.getPack();
@@ -1598,10 +1631,9 @@ class OffscreenPipelineController {
 
       if (!translatedText) return null;
 
-      const displayText =
-        this.settings.targetLang === 'fa'
-          ? stripPersianDiacritics(translatedText)
-          : translatedText;
+      const displayText = isPersianLanguage(this.settings.targetLang)
+        ? stripPersianDiacritics(translatedText)
+        : translatedText;
 
       this.updateTelemetry({
         translatedText: displayText,
@@ -1661,13 +1693,21 @@ class OffscreenPipelineController {
           this.useWebSpeech &&
           typeof speechSynthesis !== 'undefined'
         ) {
-          const ttsText =
-            this.settings.targetLang === 'fa'
-              ? preparePersianForTts(translatedText)
-              : translatedText;
+          const isFa = isPersianLanguage(this.settings.targetLang);
+          const ttsText = isFa
+            ? preparePersianForTts(
+                translatedText,
+                this.settings.targetLang === 'prs' ? 'prs' : 'fa'
+              )
+            : translatedText;
           await new Promise<void>((resolve) => {
             const utt = new SpeechSynthesisUtterance(ttsText);
-            utt.lang = this.settings.targetLang === 'fa' ? 'fa-IR' : 'en-US';
+            utt.lang =
+              this.settings.targetLang === 'fa'
+                ? 'fa-IR'
+                : this.settings.targetLang === 'prs'
+                  ? 'fa-AF'
+                  : 'en-US';
             utt.rate = effectiveRate;
             utt.volume = Math.min(1, this.settings.dubVolume);
             utt.onend = () => resolve();
@@ -1701,14 +1741,18 @@ class OffscreenPipelineController {
 
   async previewVoice(
     voiceId: string,
-    targetLang: Exclude<LanguageCode, 'auto'>,
+    targetLang: TargetLanguageCode,
     rate = 1.0,
     volume = 1.0
   ): Promise<void> {
+    const isFa = isPersianLanguage(targetLang);
+    const persianDialect = targetLang === 'prs' ? 'prs' : 'fa';
     const rawSample =
       targetLang === 'fa'
-        ? 'سلام! این پیش‌نمایش صدای آواداب برای دوبله زنده ویدیو به فارسی محاوره‌ای است.'
-        : 'Hello! This is a preview of AvaDub voice.';
+        ? 'سلام! این تست صدای ایرانی آواداب برای دوبله زنده ویدیو به فارسی روزمره است.'
+        : targetLang === 'prs'
+          ? 'سلام! این نمونه صدای دری آواداب برای دوبله زنده ویدیو به فارسی دری است.'
+          : 'Hello! This is a preview of AvaDub voice.';
 
     this.log('info', 'tts', 'Previewing voice', {
       provider: this.settings.ttsProvider,
@@ -1733,9 +1777,10 @@ class OffscreenPipelineController {
       if (typeof speechSynthesis !== 'undefined') {
         speechSynthesis.cancel();
         const utt = new SpeechSynthesisUtterance(
-          targetLang === 'fa' ? preparePersianForTts(rawSample) : rawSample
+          isFa ? preparePersianForTts(rawSample, persianDialect) : rawSample
         );
-        utt.lang = targetLang === 'fa' ? 'fa-IR' : 'en-US';
+        utt.lang =
+          targetLang === 'fa' ? 'fa-IR' : targetLang === 'prs' ? 'fa-AF' : 'en-US';
         utt.rate = Math.max(0.75, Math.min(1.5, rate));
         utt.volume = Math.max(0, Math.min(1, volume));
         speechSynthesis.speak(utt);
@@ -1749,7 +1794,7 @@ class OffscreenPipelineController {
       ttsModelId: voiceId,
       targetLang,
     });
-    this.espeakVoice = info.espeakVoice || (targetLang === 'fa' ? 'fa' : 'en-us');
+    this.espeakVoice = info.espeakVoice || (isFa ? 'fa' : 'en-us');
     this.useWebSpeech = Boolean(info.useWebSpeech);
     this.storage = await inspectModelCache();
     this.emitState({ storage: this.storage });
@@ -1769,17 +1814,19 @@ class OffscreenPipelineController {
 
   async runBuiltInDemo(settings: AvaDubSettings): Promise<{ translatedText: string }> {
     this.settings = { ...settings };
+    const isFaTarget = isPersianLanguage(settings.targetLang);
+    const persianDialect = settings.targetLang === 'prs' ? 'prs' : 'fa';
     const sampleEn =
       'Welcome to AvaDub. Today we are going to build a Shopify store using Claude AI.';
     const sampleFa =
       'سلام! به آواداب خوش اومدید. امروز قراره یه فروشگاه آنلاین بسازیم.';
-    const sourceText = settings.targetLang === 'fa' ? sampleEn : sampleFa;
-    const effectiveSource: Exclude<LanguageCode, 'auto'> =
-      settings.targetLang === 'fa' ? 'en' : 'fa';
+    const sourceText = isFaTarget ? sampleEn : sampleFa;
+    const effectiveSource: Exclude<LanguageCode, 'auto'> = isFaTarget ? 'en' : 'fa';
 
     this.log('info', 'demo', 'Running built-in 3s pipeline demo', {
       mt: settings.mtProvider,
       tts: settings.ttsProvider,
+      targetLang: settings.targetLang,
     });
     const hw = this.hardware ?? (await this.detectHardware());
     const needLocalMt = settings.mtProvider === 'local';
@@ -1797,7 +1844,7 @@ class OffscreenPipelineController {
         needTts: needLocalTts,
       });
       if (needLocalTts) {
-        this.espeakVoice = info.espeakVoice || (settings.targetLang === 'fa' ? 'fa' : 'en-us');
+        this.espeakVoice = info.espeakVoice || (isFaTarget ? 'fa' : 'en-us');
         this.useWebSpeech = Boolean(info.useWebSpeech);
       }
       this.storage = await inspectModelCache();
@@ -1816,10 +1863,9 @@ class OffscreenPipelineController {
       }
     );
     const mtMs = Math.round(performance.now() - mtStart);
-    const displayText =
-      settings.targetLang === 'fa'
-        ? stripPersianDiacritics(translatedText)
-        : translatedText;
+    const displayText = isFaTarget
+      ? stripPersianDiacritics(translatedText)
+      : translatedText;
     this.updateTelemetry({ translatedText: displayText, lastMtMs: mtMs, step: 'speaking' });
 
     if (translatedText) {
@@ -1838,16 +1884,19 @@ class OffscreenPipelineController {
           volume: settings.dubVolume,
         });
       } else if (
-        settings.ttsProvider !== 'gemini' &&
+        settings.ttsProvider === 'local' &&
         this.useWebSpeech &&
         typeof speechSynthesis !== 'undefined'
       ) {
         const utt = new SpeechSynthesisUtterance(
-          settings.targetLang === 'fa'
-            ? preparePersianForTts(translatedText)
-            : translatedText
+          isFaTarget ? preparePersianForTts(translatedText, persianDialect) : translatedText
         );
-        utt.lang = settings.targetLang === 'fa' ? 'fa-IR' : 'en-US';
+        utt.lang =
+          settings.targetLang === 'fa'
+            ? 'fa-IR'
+            : settings.targetLang === 'prs'
+              ? 'fa-AF'
+              : 'en-US';
         utt.rate = settings.dubRate;
         utt.volume = Math.min(1, settings.dubVolume);
         speechSynthesis.speak(utt);

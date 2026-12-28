@@ -7,6 +7,7 @@ import {
   preparePersianForTts,
 } from '../src/shared/persian';
 import {
+  colloquializeIranianPersian,
   numberToPersianWords,
   stripPersianDiacritics,
   transliterateLatinToPersianPhonetic,
@@ -43,9 +44,13 @@ describe('Persian text normalization & ASR transcript cleaning', () => {
 
   it('detects RTL vs LTR languages and text direction accurately', () => {
     expect(isRtlLanguage('fa')).toBe(true);
+    expect(isRtlLanguage('prs')).toBe(true);
     expect(isRtlLanguage('fa-IR')).toBe(true);
     expect(isRtlLanguage('pes_Arab')).toBe(true);
+    expect(isRtlLanguage('prs_Arab')).toBe(true);
+    expect(isRtlLanguage('ar')).toBe(true);
     expect(isRtlLanguage('en')).toBe(false);
+    expect(isRtlLanguage('de')).toBe(false);
 
     expect(detectTextDirection('سلام دنیا')).toBe('rtl');
     expect(detectTextDirection('Hello world')).toBe('ltr');
@@ -63,25 +68,46 @@ describe('Persian text normalization & ASR transcript cleaning', () => {
     expect(out).toContain('پَنجاه درصد');
   });
 
-  it('expands years/numbers, clarifies connectors (و، به، که), and transliterates unknown English words for ALL models', () => {
-    expect(numberToPersianWords(2027)).toBe('دو هِزار وَ بیست وَ هَفت');
+  it('separates Iranian Persian (fa) vs Afghan Dari (prs) phonology, colloquialization, and multi-language prompts', () => {
+    // Iranian spoken numbers use 'وُ' (-o), Afghan Dari uses 'وَ' (va)
+    expect(numberToPersianWords(2027, 'fa')).toBe('دو هِزار وُ بیست وُ هَفت');
+    expect(numberToPersianWords(2027, 'prs')).toBe('دو هِزار وَ بیست وُ هَفت'.replace('وُ', 'وَ'));
     expect(transliterateLatinToPersianPhonetic('SDK')).toBe('اِس دی کِی');
     expect(transliterateLatinToPersianPhonetic('Cursor')).toMatch(/^[\u0600-\u06FF\u064B-\u0652]+$/);
 
-    const out = preparePersianForTts('در سال 2027 به Cursor که SDK دارد بروید');
-    expect(out).toContain('دو هِزار وَ بیست وَ هَفت');
-    expect(out).toContain('بِه');
-    expect(out).toContain('کِه');
-    expect(out).toContain('اِس دی کِی');
-    expect(out).not.toMatch(/[A-Za-z]/);
+    // Iranian colloquialization converts formal/Dari verbs & lexical forms into everyday Tehran speech
+    expect(colloquializeIranianPersian('این بسیار خوب می‌شود و می‌توانید شروع کنید')).toBe(
+      'این خیلی خوب می‌شه و می‌تونید شروع کنید'
+    );
 
-    const prompt = buildTtsTranslationSystemPrompt('fa', {
+    const iranianOut = preparePersianForTts('در سال 2027 به Cursor که SDK دارد بروید', 'fa');
+    expect(iranianOut).toContain('دو هِزار وُ بیست وُ هَفت');
+    expect(iranianOut).toContain('بِه');
+    expect(iranianOut).toContain('کِه');
+    expect(iranianOut).toContain('اِس دی کِی');
+    expect(iranianOut).toContain('برید');
+    expect(iranianOut).not.toMatch(/[A-Za-z]/);
+
+    // Dari preserves Dari diphthongs (دَوره) while Iranian uses دُوره
+    expect(vocalizePersianForTts('موضوع این دوره بسیار مهم است', 'fa')).toContain('دُوره');
+    expect(vocalizePersianForTts('موضوع این دوره بسیار مهم است', 'prs')).toContain('دَوره');
+
+    const irPrompt = buildTtsTranslationSystemPrompt('fa', {
+      sourceLang: 'de',
       title: 'Shopify Tutorial',
       glossary: ['Shopify', 'Claude'],
     });
-    expect(prompt).toContain('Short vowel diacritics');
-    expect(prompt).toContain('Ezafe');
-    expect(prompt).toContain('Shopify');
+    expect(irPrompt).toContain('German');
+    expect(irPrompt).toContain('Iranian Persian');
+    expect(irPrompt).toContain('NOT Afghan Dari');
+    expect(irPrompt).toContain('Shopify');
+
+    const dariPrompt = buildTtsTranslationSystemPrompt('prs', {
+      sourceLang: 'fr',
+    });
+    expect(dariPrompt).toContain('French');
+    expect(dariPrompt).toContain('Afghan Dari');
+    expect(dariPrompt).toContain('NOT use Iranian Tehrani slang');
   });
 
   it('adds accurate Persian short vowels and grammatical Ezafe (-e / -ye) for Piper TTS', () => {

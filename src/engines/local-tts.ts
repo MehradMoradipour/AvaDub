@@ -5,7 +5,10 @@ import type {
   TTSAudioOutput,
   TTSEngine,
 } from '../shared/providers';
-import type { LanguageCode } from '../shared/types';
+import {
+  isPersianLanguage,
+  type TargetLanguageCode,
+} from '../shared/types';
 import { PIPER_OPFS_DIR } from './model-cache';
 
 const HF_RHASSPY_PIPER_BASE =
@@ -24,8 +27,9 @@ export const PIPER_VOICE_URLS: Record<string, string> = {
   'en_US-lessac-medium': `${HF_RHASSPY_PIPER_BASE}/en/en_US/lessac/medium/en_US-lessac-medium.onnx`,
 };
 
-export const DEFAULT_PIPER_VOICES: Record<Exclude<LanguageCode, 'auto'>, string> = {
+export const DEFAULT_PIPER_VOICES: Record<TargetLanguageCode, string> = {
   fa: 'fa_IR-mana-medium',
+  prs: 'fa_IR-mana-medium',
   en: 'en_US-hfc_female-medium',
 };
 
@@ -162,7 +166,7 @@ export class LocalTTS implements TTSEngine {
 
   async init(
     modelId: string,
-    targetLang: Exclude<LanguageCode, 'auto'>,
+    targetLang: TargetLanguageCode,
     onProgress?: ProgressCallback
   ): Promise<void> {
     if (modelId === 'browser-speech-synthesis') {
@@ -323,11 +327,12 @@ export class LocalTTS implements TTSEngine {
 
   async synthesize(
     text: string,
-    targetLang: Exclude<LanguageCode, 'auto'>,
+    targetLang: TargetLanguageCode,
     options?: { rate?: number; volume?: number }
   ): Promise<TTSAudioOutput> {
-    const cleanText =
-      targetLang === 'fa' ? preparePersianForTts(text) : text.trim();
+    const cleanText = isPersianLanguage(targetLang)
+      ? preparePersianForTts(text, targetLang === 'prs' ? 'prs' : 'fa')
+      : text.trim();
     if (!cleanText) return {};
 
     await this.speakWithWebSpeech(cleanText, targetLang, options);
@@ -336,7 +341,7 @@ export class LocalTTS implements TTSEngine {
 
   private speakWithWebSpeech(
     text: string,
-    targetLang: Exclude<LanguageCode, 'auto'>,
+    targetLang: TargetLanguageCode,
     options?: { rate?: number; volume?: number }
   ): Promise<void> {
     if (typeof speechSynthesis === 'undefined') {
@@ -345,14 +350,16 @@ export class LocalTTS implements TTSEngine {
 
     return new Promise<void>((resolve) => {
       const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = targetLang === 'fa' ? 'fa-IR' : 'en-US';
+      utterance.lang =
+        targetLang === 'fa' ? 'fa-IR' : targetLang === 'prs' ? 'fa-AF' : 'en-US';
       utterance.rate = Math.max(0.75, Math.min(1.5, options?.rate ?? 1.0));
       utterance.volume = Math.max(0, Math.min(1, options?.volume ?? 1.0));
 
       const voices = speechSynthesis.getVoices();
-      const match = voices.find((v) =>
-        v.lang.toLowerCase().startsWith(targetLang.toLowerCase())
-      );
+      const voicePrefix = targetLang === 'prs' ? 'fa' : targetLang.toLowerCase();
+      const match =
+        voices.find((v) => v.lang.toLowerCase() === utterance.lang.toLowerCase()) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith(voicePrefix));
       if (match) {
         utterance.voice = match;
       }

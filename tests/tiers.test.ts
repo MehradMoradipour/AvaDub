@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   buildHardwareCapabilities,
   getTierSpec,
+  NLLB_LANG_CODES,
   recommendTierForHardware,
   resolveEffectiveDevice,
+  SOURCE_LANGUAGE_LIST,
   TIER_LIST,
+  WHISPER_LANG_NAMES,
 } from '../src/shared/tiers';
 
 describe('Scalable local hardware tiers', () => {
@@ -83,5 +86,16 @@ describe('Scalable local hardware tiers', () => {
     expect(caps.hardwareConcurrency).toBe(4);
     expect(caps.recommendedTier).toBe('balanced');
     expect(getTierSpec('max-quality').asr.modelId).toContain('whisper-large-v3-turbo');
+  });
+
+  it('maps Iranian Persian (pes_Arab), Afghan Dari (prs_Arab), and 14+ input languages for Whisper & NLLB', () => {
+    expect(NLLB_LANG_CODES.fa).toBe('pes_Arab');
+    expect(NLLB_LANG_CODES.prs).toBe('prs_Arab');
+    expect(SOURCE_LANGUAGE_LIST.length).toBeGreaterThanOrEqual(15);
+    for (const code of SOURCE_LANGUAGE_LIST) {
+      if (code === 'auto') continue;
+      expect(NLLB_LANG_CODES[code]).toBeTruthy();
+      expect(WHISPER_LANG_NAMES[code]).toBeTruthy();
+    }
   });
 });
