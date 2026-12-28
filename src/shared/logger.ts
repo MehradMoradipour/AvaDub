@@ -64,7 +64,7 @@ export function formatLogsAsReport(params: {
   version: string;
   browserUA: string;
   webgpu: boolean;
-  tier: string;
+  autoMode: boolean;
   asrModel: string;
   mtModel: string;
   ttsModel: string;
@@ -74,7 +74,7 @@ export function formatLogsAsReport(params: {
     `AvaDub Version: ${params.version}`,
     `Browser: ${params.browserUA}`,
     `WebGPU: ${params.webgpu ? 'Yes' : 'No'}`,
-    `Preset: ${params.tier}`,
+    `Auto: ${params.autoMode ? 'on' : 'off'}`,
     `Models: ASR=${params.asrModel} | MT=${params.mtModel} | TTS=${params.ttsModel}`,
     '--- Recent Logs ---',
   ];

@@ -23,7 +23,7 @@ describe('Diagnostic ring logger, redaction, and anti-loop filter', () => {
       version: '0.1.0',
       browserUA: 'Brave/132',
       webgpu: true,
-      tier: 'balanced',
+      autoMode: true,
       asrModel: 'onnx-community/whisper-base',
       mtModel: 'Xenova/nllb-200-distilled-600M',
       ttsModel: 'fa_IR-amir-medium',

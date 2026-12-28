@@ -3,11 +3,10 @@ import { cleanAsrTranscript } from '../shared/persian';
 import type { ASREngine, ASRResult, ProgressCallback } from '../shared/providers';
 import {
   findModelOption,
-  getTierSpec,
   resolveEffectiveDevice,
   WHISPER_LANG_NAMES,
 } from '../shared/tiers';
-import type { HardwareTierId, LanguageCode } from '../shared/types';
+import type { LanguageCode } from '../shared/types';
 
 type AsrPipelineFn = (
   audio: Float32Array,
@@ -103,22 +102,19 @@ export class LocalWhisperASR implements ASREngine {
 
   async init(
     modelId: string,
-    tier: HardwareTierId,
     hasWebGPU: boolean,
     onProgress?: ProgressCallback
   ): Promise<void> {
     configureTransformersEnv();
-    const resolvedId = modelId || getTierSpec(tier).asr.modelId;
-    const opt = findModelOption(resolvedId);
-    const preferredDevice = opt?.preferredDevice ?? getTierSpec(tier).asr.preferredDevice;
-    const dtype = opt?.dtype ?? getTierSpec(tier).asr.dtype;
-    const device = resolveEffectiveDevice(preferredDevice, hasWebGPU);
-    const cacheKey = `${resolvedId}:${device}:${dtype}`;
+    const option = findModelOption(modelId);
+    const dtype = option?.dtype ?? 'q8';
+    const device = resolveEffectiveDevice(option?.preferredDevice ?? 'webgpu', hasWebGPU);
+    const cacheKey = `${modelId}:${device}:${dtype}`;
 
     if (this.transcriber && this.loadedKey === cacheKey) {
       onProgress?.({
         stage: 'asr',
-        modelId: resolvedId,
+        modelId,
         status: 'ready',
         progress: 100,
       });
@@ -127,12 +123,12 @@ export class LocalWhisperASR implements ASREngine {
 
     onProgress?.({
       stage: 'asr',
-      modelId: resolvedId,
+      modelId,
       status: 'downloading',
       progress: 0,
     });
 
-    const tracker = createAggregateProgressTracker('asr', resolvedId, onProgress);
+    const tracker = createAggregateProgressTracker('asr', modelId, onProgress);
 
     const loadWithConfig = async (
       targetDevice: 'webgpu' | 'wasm',
@@ -142,7 +138,7 @@ export class LocalWhisperASR implements ASREngine {
         task: string,
         model: string,
         opts: Record<string, unknown>
-      ) => Promise<AsrPipelineFn>)('automatic-speech-recognition', resolvedId, {
+      ) => Promise<AsrPipelineFn>)('automatic-speech-recognition', modelId, {
         device: targetDevice,
         dtype: targetDtype,
         progress_callback: tracker,
@@ -150,16 +146,16 @@ export class LocalWhisperASR implements ASREngine {
     };
 
     try {
-      const targetDtype = targetDtypeForAsr(resolvedId, device, dtype);
+      const targetDtype = targetDtypeForAsr(modelId, device, dtype);
       this.transcriber = await loadWithConfig(device, targetDtype);
       this.loadedKey = cacheKey;
-      this.loadedModelId = resolvedId;
+      this.loadedModelId = modelId;
     } catch (firstErr) {
       try {
         // Fallback to universally available WASM q8/fp32 combination
         this.transcriber = await loadWithConfig('wasm', 'q8');
-        this.loadedKey = `${resolvedId}:wasm:q8`;
-        this.loadedModelId = resolvedId;
+        this.loadedKey = `${modelId}:wasm:q8`;
+        this.loadedModelId = modelId;
       } catch (err) {
         const message =
           err instanceof Error
@@ -169,18 +165,18 @@ export class LocalWhisperASR implements ASREngine {
               : String(err);
         onProgress?.({
           stage: 'asr',
-          modelId: resolvedId,
+          modelId,
           status: 'error',
           progress: 0,
           error: message,
         });
-        throw new Error(`ASR (${resolvedId}): ${message}`);
+        throw new Error(`ASR (${modelId}): ${message}`);
       }
     }
 
     onProgress?.({
       stage: 'asr',
-      modelId: resolvedId,
+      modelId,
       status: 'ready',
       progress: 100,
     });

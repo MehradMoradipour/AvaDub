@@ -28,12 +28,17 @@
     "offscreen",
     "storage",
     "activeTab",
-    "scripting"
+    "scripting",
+    "system.memory"
+  ],
+  "optional_permissions": [
+    "downloads"
   ],
   "host_permissions": [
     "https://huggingface.co/*",
     "https://*.hf.co/*",
     "https://raw.githubusercontent.com/*",
+    "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/*",
     "https://api.github.com/*",
     "https://generativelanguage.googleapis.com/*",
     "https://api.openai.com/*",

@@ -1,0 +1,19 @@
+[package]
+name = "avadub-translator"
+version = "0.1.0"
+edition = "2021"
+license = "MPL-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+fxtranslate = { version = "=0.5.1", default-features = false, features = ["lean-embed"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

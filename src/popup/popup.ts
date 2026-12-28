@@ -627,7 +627,7 @@ function getReport(): string {
     version: getAppVersion(),
     browserUA: navigator.userAgent,
     webgpu: Boolean(state?.hardware?.hasWebGPU),
-    tier: settings.tier,
+    autoMode: settings.autoMode,
     asrModel: settings.asrModelId,
     mtModel: settings.mtModelId,
     ttsModel: settings.ttsModelId,
@@ -719,7 +719,7 @@ function bindEvents(): void {
   onClick('export', exportSubtitles);
 
   onClick('download-start', () =>
-    run({ type: 'AVADUB_PRELOAD_TIER', tier: store.settings.tier, settings: store.settings })
+    run({ type: 'AVADUB_PRELOAD_MODELS', settings: store.settings })
   );
   onClick('download-cancel', () => run({ type: 'AVADUB_CANCEL_DOWNLOAD' }));
   onClick('delete-all', async () => {

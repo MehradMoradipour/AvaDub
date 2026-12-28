@@ -18,7 +18,6 @@ describe('Floating Shadow DOM subtitle overlay', () => {
         sourceLang: 'en',
         targetLang: 'fa',
         latencyMs: 1200,
-        tier: 'balanced',
       },
       { ...DEFAULT_SETTINGS, enableSubtitles: true, showSourceSubtitle: true }
     );
@@ -47,7 +46,6 @@ describe('Floating Shadow DOM subtitle overlay', () => {
         sourceLang: 'en',
         targetLang: 'fa',
         latencyMs: 900,
-        tier: 'ultra-light',
       },
       { ...DEFAULT_SETTINGS, enableSubtitles: true }
     );
@@ -69,7 +67,6 @@ describe('Floating Shadow DOM subtitle overlay', () => {
         sourceLang: 'en',
         targetLang: 'fa',
         latencyMs: 500,
-        tier: 'balanced',
       },
       { ...DEFAULT_SETTINGS, uiFontSize: 'large', subtitleFontSize: 26, uiFontFamily: 'tahoma' }
     );

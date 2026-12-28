@@ -9,7 +9,7 @@ import {
 
 const INFO: SessionInfo = {
   appVersion: '0.3.0',
-  preset: 'balanced',
+  preset: 'auto',
   sourceLang: 'en',
   targetLang: 'fa',
   models: { hearing: 'whisper', translation: 'nllb', voice: 'mana' },

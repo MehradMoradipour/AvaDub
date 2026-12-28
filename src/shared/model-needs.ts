@@ -1,5 +1,12 @@
-import { findModelOption } from './tiers';
+import { getFirefoxModelId, getTranslationRoute } from './firefox-models';
+import { FIREFOX_MODEL_ID, findModelOption } from './tiers';
 import type { AvaDubSettings, StorageInventory } from './types';
+
+/** The small translator reaches other languages through English, with one more model. */
+function getTranslationModelIds({ mtModelId, sourceLang, targetLang }: AvaDubSettings): string[] {
+  if (mtModelId !== FIREFOX_MODEL_ID || sourceLang === 'auto') return [mtModelId];
+  return getTranslationRoute(sourceLang, targetLang).map(getFirefoxModelId);
+}
 
 /**
  * Local models the current settings need but the computer does not have yet.
@@ -12,7 +19,7 @@ export function getMissingModels(
 ): { missingCount: number; missingMB: number } {
   const ids = [
     ...(needsListening && settings.asrProvider === 'local' ? [settings.asrModelId] : []),
-    ...(settings.mtProvider === 'local' ? [settings.mtModelId] : []),
+    ...(settings.mtProvider === 'local' ? getTranslationModelIds(settings) : []),
     ...(settings.outputMode !== 'subtitles' && settings.ttsProvider === 'local'
       ? [settings.ttsModelId]
       : []),

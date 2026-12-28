@@ -1,28 +1,29 @@
 import { pipeline } from '@huggingface/transformers';
-import {
-  checkChromeTranslatorSupport,
-  type ChromeTranslatorSession,
-  getChromeTranslatorApi,
-} from '../shared/chrome-translator';
 import { normalizePersianText } from '../shared/persian';
-export { checkChromeTranslatorSupport };
 import { colloquializeIranianPersian } from '../shared/persian-g2p';
 import { buildTtsTranslationSystemPrompt } from '../shared/prompts';
-import type { ProgressCallback, TranslatorEngine } from '../shared/providers';
-import { ENGLISH_LANG_LABELS, findModelOption, NLLB_LANG_CODES } from '../shared/tiers';
+import type {
+  ProgressCallback,
+  TranslationLanguages,
+  TranslatorEngine,
+} from '../shared/providers';
+import {
+  ENGLISH_LANG_LABELS,
+  findCustomModel,
+  findModelOption,
+  FIREFOX_MODEL_ID,
+  NLLB_LANG_CODES,
+} from '../shared/tiers';
 import {
   isPersianLanguage,
-  type HardwareTierId,
   type LanguageCode,
   type TargetLanguageCode,
 } from '../shared/types';
+import { FirefoxTranslator } from './firefox-translator';
 import {
   configureTransformersEnv,
   createAggregateProgressTracker,
 } from './local-asr';
-
-const NLLB_DEFAULT_MODEL = 'Xenova/nllb-200-distilled-600M';
-const WEBLLM_SAFE_FALLBACK_MODEL = 'gemma-2-2b-it-q4f16_1-MLC-1k';
 
 function isGpuMemoryOrDeviceError(err: unknown): boolean {
   const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
@@ -84,76 +85,93 @@ function cleanLlmTranslation(raw: string): string {
 }
 
 export class LocalTranslator implements TranslatorEngine {
-  readonly id = 'local-browser-mt-and-webllm';
+  readonly id = 'local-translator';
   readonly isLocal = true;
 
+  private readonly firefox: FirefoxTranslator;
   private nllbPipeline: MtPipelineFn | null = null;
   private webllmEngine: WebLlmEngineLike | null = null;
   private loadedKey: string | null = null;
-  private chromeSessions = new Map<string, ChromeTranslatorSession>();
-  private activeMode: 'nllb' | 'webllm' | 'chrome' = 'nllb';
-  private targetModelId = NLLB_DEFAULT_MODEL;
+  private activeMode: 'firefox' | 'nllb' | 'webllm' = 'firefox';
+  private targetModelId = FIREFOX_MODEL_ID;
+  private onProgress: ProgressCallback | undefined;
+
+  constructor(extensionBaseUrl: string) {
+    this.firefox = new FirefoxTranslator(extensionBaseUrl);
+  }
 
   async init(
     modelId: string,
-    _tier: HardwareTierId,
     hasWebGPU: boolean,
+    languages: TranslationLanguages,
     onProgress?: ProgressCallback
   ): Promise<void> {
-    configureTransformersEnv();
+    this.onProgress = onProgress;
+    const kind = findModelOption(modelId)?.mtKind;
 
-    const opt = findModelOption(modelId);
-    const kind = opt?.mtKind ?? (modelId.includes('-MLC') ? 'webllm' : 'nllb');
-
-    if (kind === 'chrome') {
-      const supported = await checkChromeTranslatorSupport('en', 'fa');
-      if (supported) {
-        this.activeMode = 'chrome';
-        onProgress?.({
-          stage: 'mt',
-          modelId: 'chrome-built-in-translator',
-          status: 'ready',
-          progress: 100,
-        });
-        return;
-      }
-      this.activeMode = 'nllb';
-      this.targetModelId = NLLB_DEFAULT_MODEL;
-      await this.ensureNllb(onProgress);
-      return;
-    }
-
-    if (kind === 'webllm') {
-      if (!hasWebGPU) {
-        // Graceful fallback to NLLB-200 on CPU-only devices
-        this.activeMode = 'nllb';
-        this.targetModelId = NLLB_DEFAULT_MODEL;
-        await this.ensureNllb(onProgress);
-        return;
-      }
+    if (kind === 'webllm' && hasWebGPU) {
       this.activeMode = 'webllm';
       this.targetModelId = modelId;
       try {
         await this.ensureWebLlm(modelId, onProgress);
+        return;
       } catch (err) {
-        // GPU/VRAM OOM safety net: fall back to lightweight Gemma 2 2B WebLLM (never silently poison WASM heap with 475MB NLLB!)
-        if (isGpuMemoryOrDeviceError(err) && modelId !== WEBLLM_SAFE_FALLBACK_MODEL) {
-          try {
-            this.targetModelId = WEBLLM_SAFE_FALLBACK_MODEL;
-            await this.ensureWebLlm(WEBLLM_SAFE_FALLBACK_MODEL, onProgress);
-            return;
-          } catch {
-            // Surface original model error clearly instead of crashing WASM with NLLB OOM
-          }
-        }
-        throw err;
+        if (!isGpuMemoryOrDeviceError(err)) throw err;
+        console.warn('[AvaDub] The graphics card could not load the model', err);
       }
+    }
+
+    if (kind === 'nllb') {
+      this.activeMode = 'nllb';
+      this.targetModelId = modelId;
+      await this.ensureNllb(onProgress);
       return;
     }
 
-    this.activeMode = 'nllb';
-    this.targetModelId = modelId || NLLB_DEFAULT_MODEL;
-    await this.ensureNllb(onProgress);
+    await this.useFirefox(languages);
+  }
+
+  /** The small translator needs no graphics card, so it is also the way out after a GPU error. */
+  private async useFirefox({ source, target }: TranslationLanguages): Promise<void> {
+    await this.releaseWebLlm();
+    this.nllbPipeline = null;
+    this.loadedKey = null;
+    this.activeMode = 'firefox';
+    this.targetModelId = FIREFOX_MODEL_ID;
+    this.onProgress?.({ stage: 'mt', modelId: FIREFOX_MODEL_ID, status: 'loading', progress: 0 });
+    await this.loadFirefox(source, target);
+    this.onProgress?.({ stage: 'mt', modelId: FIREFOX_MODEL_ID, status: 'ready', progress: 100 });
+  }
+
+  /** Languages other than English need one more download, on their first use. */
+  private async loadFirefox(
+    sourceLang: Exclude<LanguageCode, 'auto'>,
+    targetLang: TargetLanguageCode
+  ): Promise<void> {
+    let downloaded = false;
+    await this.firefox.load(sourceLang, targetLang, (loadedBytes, totalBytes) => {
+      downloaded = true;
+      this.onProgress?.({
+        stage: 'mt',
+        modelId: FIREFOX_MODEL_ID,
+        status: 'downloading',
+        progress: totalBytes > 0 ? Math.min(99, Math.round((loadedBytes * 100) / totalBytes)) : 0,
+        loadedBytes,
+        totalBytes,
+      });
+    });
+    if (downloaded) {
+      this.onProgress?.({ stage: 'mt', modelId: FIREFOX_MODEL_ID, status: 'ready', progress: 100 });
+    }
+  }
+
+  private async releaseWebLlm(): Promise<void> {
+    try {
+      await this.webllmEngine?.unload();
+    } catch {
+      // A lost graphics device cannot be unloaded any more
+    }
+    this.webllmEngine = null;
   }
 
   private async ensureWebLlm(
@@ -166,20 +184,21 @@ export class LocalTranslator implements TranslatorEngine {
       return;
     }
 
-    if (this.webllmEngine) {
-      try {
-        await this.webllmEngine.unload();
-      } catch {
-        // Ignore unload errors
-      }
-      this.webllmEngine = null;
-    }
+    await this.releaseWebLlm();
 
     onProgress?.({ stage: 'mt', modelId, status: 'downloading', progress: 0 });
 
     try {
       const webllm = await import('@mlc-ai/web-llm');
+      const own = findCustomModel(modelId);
+      const appConfig = { ...webllm.prebuiltAppConfig };
+      if (own?.url && own.engineUrl) {
+        appConfig.model_list = [
+          { model_id: modelId, model: own.url, model_lib: own.engineUrl },
+        ];
+      }
       const engine = await webllm.CreateMLCEngine(modelId, {
+        appConfig,
         initProgressCallback: (report) => {
           const pct = Math.max(0, Math.min(99, Math.round((report.progress ?? 0) * 100)));
           const lower = (report.text || '').toLowerCase();
@@ -217,6 +236,7 @@ export class LocalTranslator implements TranslatorEngine {
   }
 
   private async ensureNllb(onProgress?: ProgressCallback): Promise<void> {
+    configureTransformersEnv();
     const modelId = this.targetModelId;
     const cacheKey = `nllb:${modelId}:wasm:q8`;
 
@@ -225,14 +245,7 @@ export class LocalTranslator implements TranslatorEngine {
       return;
     }
 
-    if (this.webllmEngine) {
-      try {
-        await this.webllmEngine.unload();
-      } catch {
-        // Ignore unload errors
-      }
-      this.webllmEngine = null;
-    }
+    await this.releaseWebLlm();
 
     onProgress?.({ stage: 'mt', modelId, status: 'downloading', progress: 0 });
     const tracker = createAggregateProgressTracker('mt', modelId, onProgress);
@@ -342,53 +355,19 @@ export class LocalTranslator implements TranslatorEngine {
         const cleaned = cleanLlmTranslation(raw);
         return postProcess(cleaned);
       } catch (err) {
-        // Cleanly release GPU buffers and surface the error so offscreen.ts can reset the worker cleanly
-        if (isGpuMemoryOrDeviceError(err)) {
-          try {
-            await this.webllmEngine.unload();
-          } catch {
-            // Ignore
-          }
-          this.webllmEngine = null;
-          this.loadedKey = null;
-        }
-        throw err;
+        if (!isGpuMemoryOrDeviceError(err)) throw err;
+        // The graphics card gave up: keep dubbing with the small translator
+        console.warn('[AvaDub] Graphics card error, using the small translator', err);
+        await this.useFirefox({ source: sourceLang, target: targetLang });
       }
     }
 
-    // 2. Chrome Built-in Translator API
-    if (this.activeMode === 'chrome') {
-      const api = getChromeTranslatorApi();
-      if (api) {
-        const chromeSrc = sourceLang === 'prs' ? 'fa' : sourceLang;
-        const chromeTgt = targetLang === 'prs' ? 'fa' : targetLang;
-        const pairKey = `${chromeSrc}->${chromeTgt}`;
-        try {
-          let session = this.chromeSessions.get(pairKey);
-          if (!session) {
-            const avail = await api.availability({
-              sourceLanguage: chromeSrc,
-              targetLanguage: chromeTgt,
-            });
-            if (avail !== 'unavailable') {
-              session = await api.create({
-                sourceLanguage: chromeSrc,
-                targetLanguage: chromeTgt,
-              });
-              this.chromeSessions.set(pairKey, session);
-            }
-          }
-          if (session) {
-            const out = await session.translate(trimmed);
-            return postProcess(out);
-          }
-        } catch {
-          // Fall back cleanly to NLLB
-        }
-      }
+    if (this.activeMode !== 'nllb') {
+      await this.loadFirefox(sourceLang, targetLang);
+      return postProcess(await this.firefox.translate(trimmed, sourceLang, targetLang));
     }
 
-    // 3. In-browser NLLB-200 with repetition guards (pes_Arab = Iranian Persian, prs_Arab = Afghan Dari)
+    // 2. NLLB-200 with repetition guards (pes_Arab = Iranian Persian, prs_Arab = Afghan Dari)
     if (!this.nllbPipeline) {
       await this.ensureNllb();
     }
@@ -409,18 +388,8 @@ export class LocalTranslator implements TranslatorEngine {
   }
 
   async dispose(): Promise<void> {
-    for (const session of this.chromeSessions.values()) {
-      session.destroy?.();
-    }
-    this.chromeSessions.clear();
-    if (this.webllmEngine) {
-      try {
-        await this.webllmEngine.unload();
-      } catch {
-        // Ignore unload errors
-      }
-      this.webllmEngine = null;
-    }
+    await this.releaseWebLlm();
+    this.firefox.dispose();
     this.nllbPipeline = null;
     this.loadedKey = null;
   }

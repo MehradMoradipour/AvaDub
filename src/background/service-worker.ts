@@ -3,9 +3,24 @@ import {
   type SessionRecord,
   upsertSession,
 } from '../shared/session-log';
+import {
+  findModelOption,
+  GEMINI_TEXT_MODEL_OPTIONS,
+  GEMINI_TTS_MODEL_OPTIONS,
+  NLLB_MODEL_ID,
+  setCustomModels,
+} from '../shared/tiers';
 import { isYouTubeUrl } from '../shared/transcript';
+import {
+  getLogFileName,
+  NO_COMPARISON,
+  TRANSLATION_LOG_STORAGE_KEY,
+  type TranslationLog,
+} from '../shared/translation-log';
 import type {
+  AutoResult,
   AvaDubSettings,
+  DeviceMemory,
   ExtensionStateSnapshot,
   RuntimeMessage,
   SubtitlePayload,
@@ -13,8 +28,11 @@ import type {
 import { DEFAULT_SETTINGS } from '../shared/types';
 
 const STORAGE_KEY = 'avadub_settings_v1';
+/** Last result of Auto, kept over a restart of the browser. */
+const AUTO_RESULT_KEY = 'avadub_auto_result_v1';
 const SUBTITLES_KEY = 'avadub_session_subtitles_v1';
 const OFFSCREEN_PATH = 'offscreen.html';
+const OLD_DEFAULT_MT_MODEL_ID = NLLB_MODEL_ID;
 
 let currentSettings: AvaDubSettings = { ...DEFAULT_SETTINGS };
 let settingsLoaded = false;
@@ -46,25 +64,52 @@ let state: ExtensionStateSnapshot = {
     lastTtsMs: 0,
     modelsMemoryState: 'unloaded',
   },
+  auto: { phase: 'idle', result: null },
+  comparison: NO_COMPARISON,
   audioLevel: 0,
 };
+
+/** Settings from an older version can name models that are gone. */
+function migrateSettings(stored: Partial<AvaDubSettings>): Partial<AvaDubSettings> {
+  const migrated = { ...stored };
+  // Before Auto existed, everyone had chosen the models by hand or kept the default
+  if (stored.autoMode === undefined) {
+    const keptDefaults =
+      stored.mtModelId === OLD_DEFAULT_MT_MODEL_ID &&
+      stored.asrModelId === DEFAULT_SETTINGS.asrModelId;
+    migrated.autoMode = keptDefaults;
+    if (keptDefaults) migrated.mtModelId = DEFAULT_SETTINGS.mtModelId;
+  }
+  setCustomModels(migrated.customModels ?? []);
+  if (migrated.mtModelId && !findModelOption(migrated.mtModelId)) {
+    migrated.mtModelId = DEFAULT_SETTINGS.mtModelId;
+  }
+  for (const [name, options] of [
+    ['geminiModelId', GEMINI_TEXT_MODEL_OPTIONS],
+    ['geminiTtsModelId', GEMINI_TTS_MODEL_OPTIONS],
+  ] as const) {
+    if (!options.some(({ id }) => id === migrated[name])) delete migrated[name];
+  }
+  return migrated;
+}
+
+async function readMemory(): Promise<DeviceMemory | null> {
+  try {
+    const { capacity, availableCapacity } = await chrome.system.memory.getInfo();
+    return {
+      totalMB: Math.round(capacity / 1048576),
+      freeMB: Math.round(availableCapacity / 1048576),
+    };
+  } catch {
+    return null;
+  }
+}
 
 async function loadSettings(): Promise<AvaDubSettings> {
   if (settingsLoaded) return currentSettings;
   const stored = await chrome.storage.local.get(STORAGE_KEY);
   const raw = stored[STORAGE_KEY] as Partial<AvaDubSettings> | undefined;
-  currentSettings = { ...DEFAULT_SETTINGS, ...(raw ?? {}) };
-  // Migrate removed/experimental legacy non-MLC models back to verified local translators
-  // (Preserve verified sharded WebLLM models such as Qwen2.5-*-Instruct-*-MLC!)
-  const mtId = currentSettings.mtModelId;
-  const isLegacyRemovedMt =
-    mtId.startsWith('onnx-community/Qwen') ||
-    mtId.startsWith('onnx-community/gemma') ||
-    mtId.startsWith('ollama:') ||
-    (mtId.startsWith('Qwen2.5-') && !mtId.includes('-MLC'));
-  if (isLegacyRemovedMt) {
-    currentSettings.mtModelId = 'Xenova/nllb-200-distilled-600M';
-  }
+  currentSettings = { ...DEFAULT_SETTINGS, ...(raw && migrateSettings(raw)) };
   // Disable obsolete legacy DOM CC scraper (replaced by 45s Look-Ahead Transcript Engine)
   currentSettings.useYoutubeCaptions = false;
   settingsLoaded = true;
@@ -88,7 +133,17 @@ async function hasOffscreenDocument(): Promise<boolean> {
   return existingContexts.length > 0;
 }
 
-async function ensureOffscreenDocument(): Promise<void> {
+let offscreenCreation: Promise<void> | null = null;
+
+/** Several messages can need the document at once, and it only answers after it has loaded. */
+function ensureOffscreenDocument(): Promise<void> {
+  offscreenCreation ??= createOffscreenDocument().finally(() => {
+    offscreenCreation = null;
+  });
+  return offscreenCreation;
+}
+
+async function createOffscreenDocument(): Promise<void> {
   if (await hasOffscreenDocument()) {
     return;
   }
@@ -102,6 +157,11 @@ async function ensureOffscreenDocument(): Promise<void> {
     justification:
       'Capture tab audio, run local WebGPU/WASM AI speech-to-text, translation, and neural dubbing.',
   });
+  // It cannot read the storage itself, and it needs the added models from the start
+  await chrome.runtime.sendMessage({
+    type: 'OFFSCREEN_UPDATE_SETTINGS',
+    settings: await loadSettings(),
+  } satisfies RuntimeMessage);
 }
 
 /**
@@ -158,7 +218,13 @@ function whenRestored(): Promise<void> {
     await loadSettings();
     const stored = await chrome.storage.session.get(SUBTITLES_KEY);
     sessionSubtitles = (stored[SUBTITLES_KEY] as SubtitlePayload[] | undefined) ?? [];
-    state = { ...state, recentSubtitles: sessionSubtitles.slice(-8).reverse() };
+    const local = await chrome.storage.local.get(AUTO_RESULT_KEY);
+    const result = (local[AUTO_RESULT_KEY] as AutoResult | undefined) ?? null;
+    state = {
+      ...state,
+      recentSubtitles: sessionSubtitles.slice(-8).reverse(),
+      auto: { phase: result ? 'done' : 'idle', result },
+    };
     await syncStateFromOffscreen();
   })().catch((err) => {
     console.warn('[AvaDub] Could not restore the session state', err);
@@ -185,6 +251,19 @@ function saveSessionRecord(record: SessionRecord): void {
     .catch((err) => {
       console.warn('[AvaDub] Could not save the session record', err);
     });
+}
+
+/** Keeps the last log for the model comparison and writes it to the download folder. */
+async function saveTranslationLog(log: TranslationLog): Promise<void> {
+  await chrome.storage.local.set({ [TRANSLATION_LOG_STORAGE_KEY]: log });
+  // The settings page asks for this permission when developer mode is switched on
+  if (!(await chrome.permissions.contains({ permissions: ['downloads'] }))) return;
+  await chrome.downloads.download({
+    url: `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(log, null, 2))}`,
+    filename: getLogFileName(log),
+    conflictAction: 'uniquify',
+    saveAs: false,
+  });
 }
 
 async function notifyContentTab(tabId: number, msg: RuntimeMessage): Promise<void> {
@@ -299,6 +378,7 @@ async function startTabDubbing(
     tabId,
     settings: currentSettings,
     captionsPossible,
+    memory: await readMemory(),
   } satisfies RuntimeMessage)) as { ok?: boolean; error?: string };
 
   if (!response?.ok) {
@@ -375,6 +455,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
   // Only these senders wait for an answer
   return (
     message.type.startsWith('AVADUB_') ||
+    message.type === 'OFFSCREEN_AUTO_DONE' ||
     message.type === 'CONTENT_REQUEST_STOP' ||
     message.type === 'CONTENT_UPDATE_SETTING_PATCH'
   );
@@ -434,13 +515,73 @@ function handleMessage(
       })().catch((err) => sendResponse({ ok: false, error: String(err) }));
       return;
     }
-    case 'AVADUB_PRELOAD_TIER': {
+    case 'AVADUB_CHECK_MODEL_LINK': {
+      void (async () => {
+        await ensureOffscreenDocument();
+        sendResponse(
+          await chrome.runtime.sendMessage({
+            type: 'OFFSCREEN_CHECK_MODEL_LINK',
+            link: message.link,
+          } satisfies RuntimeMessage)
+        );
+      })().catch((err) => sendResponse({ ok: false, error: String(err) }));
+      return;
+    }
+    case 'AVADUB_COMPARE_MODELS': {
+      void (async () => {
+        if (state.isRunning) throw new Error('Stop the dub before the comparison');
+        const stored = await chrome.storage.local.get(TRANSLATION_LOG_STORAGE_KEY);
+        const log = stored[TRANSLATION_LOG_STORAGE_KEY] as TranslationLog | undefined;
+        if (!log) throw new Error('There is no translation log yet');
+        await ensureOffscreenDocument();
+        await chrome.runtime.sendMessage({
+          type: 'OFFSCREEN_COMPARE_MODELS',
+          settings: currentSettings,
+          log,
+          modelIds: message.modelIds,
+        } satisfies RuntimeMessage);
+        sendResponse({ ok: true });
+      })().catch((err) =>
+        sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) })
+      );
+      return;
+    }
+    case 'OFFSCREEN_TRANSLATION_LOG': {
+      void saveTranslationLog(message.log).catch((err) => {
+        console.warn('[AvaDub] Could not save the translation log', err);
+      });
+      return;
+    }
+    case 'AVADUB_RUN_AUTO': {
+      void (async () => {
+        if (state.isRunning) throw new Error('Stop the dub before the test');
+        await ensureOffscreenDocument();
+        await chrome.runtime.sendMessage({
+          type: 'OFFSCREEN_RUN_AUTO',
+          settings: currentSettings,
+          memory: await readMemory(),
+          allowLargeDownload: Boolean(message.allowLargeDownload),
+        } satisfies RuntimeMessage);
+        sendResponse({ ok: true });
+      })().catch((err) =>
+        sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) })
+      );
+      return;
+    }
+    case 'OFFSCREEN_AUTO_DONE': {
+      void (async () => {
+        await saveSettings(message.settings);
+        await chrome.storage.local.set({ [AUTO_RESULT_KEY]: message.result });
+        sendResponse({ ok: true });
+      })();
+      return;
+    }
+    case 'AVADUB_PRELOAD_MODELS': {
       void (async () => {
         currentSettings = await saveSettings(message.settings);
         await ensureOffscreenDocument();
         const res = await chrome.runtime.sendMessage({
-          type: 'OFFSCREEN_PRELOAD_TIER',
-          tier: message.tier,
+          type: 'OFFSCREEN_PRELOAD_MODELS',
           settings: currentSettings,
         } satisfies RuntimeMessage);
         sendResponse(res ?? { ok: true });
@@ -643,10 +784,14 @@ function handleMessage(
         senderTabId !== undefined &&
         senderTabId === state.activeTabId
       ) {
-        void chrome.runtime.sendMessage({
-          type: 'OFFSCREEN_VIDEO_SYNC',
-          sync: message.sync,
-        } satisfies RuntimeMessage);
+        void (async () => {
+          const memory = message.sync.event === 'navigate' ? await readMemory() : undefined;
+          await chrome.runtime.sendMessage({
+            type: 'OFFSCREEN_VIDEO_SYNC',
+            sync: message.sync,
+            memory,
+          } satisfies RuntimeMessage);
+        })();
       }
       return;
     }

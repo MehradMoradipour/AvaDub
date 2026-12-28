@@ -2,9 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { getTranslations } from '../src/shared/i18n';
 import { getMissingModels } from '../src/shared/model-needs';
 import { describeStatus, STATUS_DETAIL } from '../src/shared/status-text';
-import { findModelOption } from '../src/shared/tiers';
+import { findModelOption, NLLB_MODEL_ID } from '../src/shared/tiers';
 import { isYouTubeUrl } from '../src/shared/transcript';
-import { DEFAULT_SETTINGS, type ExtensionStateSnapshot } from '../src/shared/types';
+import { NO_COMPARISON } from '../src/shared/translation-log';
+import {
+  DEFAULT_SETTINGS,
+  type AvaDubSettings,
+  type ExtensionStateSnapshot,
+} from '../src/shared/types';
 
 const t = getTranslations('en');
 const approxMB = (id: string) => findModelOption(id)?.approxMB ?? 0;
@@ -26,6 +31,8 @@ function createState(patch: Partial<ExtensionStateSnapshot>): ExtensionStateSnap
       tts: { ...model, stage: 'tts' },
     },
     recentSubtitles: [],
+    auto: { phase: 'idle', result: null },
+    comparison: NO_COMPARISON,
     logs: [],
     telemetry: {
       step: 'hearing',
@@ -42,16 +49,21 @@ function createState(patch: Partial<ExtensionStateSnapshot>): ExtensionStateSnap
 }
 
 describe('Toolbar popup', () => {
-  it('counts the listening model only when the video needs it', () => {
-    const { asrModelId, mtModelId, ttsModelId } = DEFAULT_SETTINGS;
-    const withCaptions = approxMB(mtModelId) + approxMB(ttsModelId);
-    expect(getMissingModels(DEFAULT_SETTINGS, null, false).missingMB).toBe(withCaptions);
-    expect(getMissingModels(DEFAULT_SETTINGS, null).missingMB).toBe(
-      withCaptions + approxMB(asrModelId)
+  it('counts only what the video needs and what is not there yet', () => {
+    const { asrModelId, ttsModelId } = DEFAULT_SETTINGS;
+    const missingMB = (patch: Partial<AvaDubSettings>, needsListening = false) =>
+      getMissingModels({ ...DEFAULT_SETTINGS, ...patch }, null, needsListening).missingMB;
+
+    expect(missingMB({})).toBe(approxMB(ttsModelId));
+    expect(missingMB({}, true)).toBe(approxMB(ttsModelId) + approxMB(asrModelId));
+    // The small translator is part of the extension, other languages need one more model
+    expect(missingMB({ outputMode: 'subtitles' })).toBe(0);
+    expect(missingMB({ outputMode: 'subtitles', sourceLang: 'de' })).toBe(
+      approxMB('firefox-de-en')
     );
-    expect(
-      getMissingModels({ ...DEFAULT_SETTINGS, outputMode: 'subtitles' }, null, false).missingMB
-    ).toBe(approxMB(mtModelId));
+    expect(missingMB({ outputMode: 'subtitles', mtModelId: NLLB_MODEL_ID })).toBe(
+      approxMB(NLLB_MODEL_ID)
+    );
   });
 
   it('knows which pages can have captions', () => {

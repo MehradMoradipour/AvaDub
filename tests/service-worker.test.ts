@@ -69,7 +69,6 @@ const subtitle = (id: string) => ({
     sourceLang: 'en',
     targetLang: 'fa',
     latencyMs: 1,
-    tier: 'balanced' as const,
   },
 });
 

@@ -5,9 +5,11 @@ import {
 import { LocalPersianEzafe } from '../engines/local-ezafe';
 import { LocalTranslator } from '../engines/local-translator';
 import { LocalTTS, setOrtWasmBaseUrl } from '../engines/local-tts';
+import { checkModelLink } from '../engines/model-link';
+import { setCustomModels } from '../shared/tiers';
 import {
   isPersianLanguage,
-  type HardwareTierId,
+  type CustomModel,
   type LanguageCode,
   type ModelProgress,
   type TargetLanguageCode,
@@ -15,20 +17,21 @@ import {
 
 export type WorkerRequest =
   | { id: number; type: 'INIT_ENV'; wasmBaseUrl: string }
+  | { id: number; type: 'SET_CUSTOM_MODELS'; models: CustomModel[] }
+  | { id: number; type: 'CHECK_MODEL_LINK'; link: string }
   | {
       id: number;
       type: 'PRELOAD_ASR';
-      tier: HardwareTierId;
       hasWebGPU: boolean;
       asrModelId: string;
     }
   | {
       id: number;
       type: 'PRELOAD_MT_TTS';
-      tier: HardwareTierId;
       hasWebGPU: boolean;
       mtModelId: string;
       ttsModelId: string;
+      sourceLang: LanguageCode;
       targetLang: TargetLanguageCode;
       needMt?: boolean;
       needTts: boolean;
@@ -68,7 +71,7 @@ export type WorkerResponse =
   | { id: number; type: 'RESULT'; ok: false; error: string };
 
 const asr = new LocalWhisperASR();
-const translator = new LocalTranslator();
+const translator = new LocalTranslator(new URL('./', self.location.href).href);
 const tts = new LocalTTS();
 const ezafe = new LocalPersianEzafe();
 let workerWasmBaseUrl = '';
@@ -88,14 +91,32 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         self.postMessage({ id: req.id, type: 'RESULT', ok: true, data: true } satisfies WorkerResponse);
         break;
       }
+      case 'SET_CUSTOM_MODELS': {
+        setCustomModels(req.models);
+        self.postMessage({ id: req.id, type: 'RESULT', ok: true, data: true } satisfies WorkerResponse);
+        break;
+      }
+      case 'CHECK_MODEL_LINK': {
+        const data = await checkModelLink(req.link);
+        self.postMessage({ id: req.id, type: 'RESULT', ok: true, data } satisfies WorkerResponse);
+        break;
+      }
       case 'PRELOAD_ASR': {
-        await asr.init(req.asrModelId, req.tier, req.hasWebGPU, emitProgress);
+        await asr.init(req.asrModelId, req.hasWebGPU, emitProgress);
         self.postMessage({ id: req.id, type: 'RESULT', ok: true, data: true } satisfies WorkerResponse);
         break;
       }
       case 'PRELOAD_MT_TTS': {
         if (req.needMt !== false) {
-          await translator.init(req.mtModelId, req.tier, req.hasWebGPU, emitProgress);
+          await translator.init(
+            req.mtModelId,
+            req.hasWebGPU,
+            {
+              source: req.sourceLang === 'auto' ? 'en' : req.sourceLang,
+              target: req.targetLang,
+            },
+            emitProgress
+          );
         }
         let espeakVoice = 'fa';
         let useWebSpeech = true;

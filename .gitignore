@@ -11,3 +11,7 @@ coverage/
 *.key
 *.crx
 secrets.*
+
+# Downloaded by scripts/fetch-translation-model.mjs
+public/models/
+native/**/target/

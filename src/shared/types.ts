@@ -1,6 +1,8 @@
 import type { LogEntry } from './logger';
 import type { SessionRecord } from './session-log';
+import type { SelectableModelOption } from './tiers';
 import type { VideoContextPack } from './transcript';
+import type { ComparisonState, TranslationLog } from './translation-log';
 
 export interface VideoSyncPayload {
   videoId: string;
@@ -38,12 +40,6 @@ export function isPersianLanguage(lang: string): boolean {
   const norm = lang.toLowerCase();
   return norm === 'fa' || norm === 'prs' || norm.startsWith('fa-');
 }
-
-export type HardwareTierId =
-  | 'ultra-light'
-  | 'balanced'
-  | 'high-quality'
-  | 'max-quality';
 
 export type OutputMode = 'subtitles' | 'dub-and-subtitles' | 'dub-only';
 
@@ -115,8 +111,35 @@ export interface HardwareCapabilities {
   hasWebGPU: boolean;
   deviceMemoryGB: number;
   hardwareConcurrency: number;
-  supportsChromeTranslator: boolean;
-  recommendedTier: HardwareTierId;
+  /** Half-precision numbers on the graphics card. Most ready-made models need them. */
+  hasShaderF16: boolean;
+}
+
+/** Main memory of the computer, measured by the browser. */
+export interface DeviceMemory {
+  totalMB: number;
+  freeMB: number;
+}
+
+export type AutoPhase = 'idle' | 'checking' | 'downloading' | 'testing' | 'done' | 'error';
+
+export interface AutoChoice {
+  presetId: string;
+  /** Why this choice fits the computer, ready to show. */
+  reason: Record<UiLanguage, string>;
+  downloadMB: number;
+}
+
+export interface AutoResult extends AutoChoice {
+  /** Seconds of work per second of speech. Below 1 keeps up with the video. */
+  workPerSpeechSecond: number | null;
+  /** A better choice that needs a large download first. */
+  upgrade: AutoChoice | null;
+}
+
+export interface AutoState {
+  phase: AutoPhase;
+  result: AutoResult | null;
 }
 
 export interface ModelProgress {
@@ -153,7 +176,15 @@ export interface SubtitlePayload {
   sourceLang: string;
   targetLang: string;
   latencyMs: number;
-  tier: HardwareTierId;
+}
+
+/** A model the user added with a link from Hugging Face. */
+export interface CustomModel extends SelectableModelOption {
+  stage: PipelineStage;
+  /** Address of the voice file or of the language model. */
+  url?: string;
+  /** Program file that runs a language model on the graphics card. */
+  engineUrl?: string;
 }
 
 export interface AvaDubSettings {
@@ -163,7 +194,8 @@ export interface AvaDubSettings {
   sourceLang: LanguageCode;
   targetLang: TargetLanguageCode;
   outputMode: OutputMode;
-  tier: HardwareTierId;
+  /** The app chooses the models and takes lighter ones when memory runs low. */
+  autoMode: boolean;
   asrModelId: string;
   mtModelId: string;
   ttsModelId: string;
@@ -203,8 +235,10 @@ export interface AvaDubSettings {
   minSilenceMs: number;
   persianVoiceId: string;
   englishVoiceId: string;
-  preferChromeTranslator: boolean;
   subtitleFontSize: number; // 14..32 px
+  customModels: CustomModel[];
+  /** Writes every translated line with its timing to a file on this computer. */
+  developerMode: boolean;
 }
 
 export const DEFAULT_SETTINGS: AvaDubSettings = {
@@ -214,9 +248,9 @@ export const DEFAULT_SETTINGS: AvaDubSettings = {
   sourceLang: 'en',
   targetLang: 'fa',
   outputMode: 'dub-and-subtitles',
-  tier: 'balanced',
+  autoMode: true,
   asrModelId: 'onnx-community/whisper-base',
-  mtModelId: 'Xenova/nllb-200-distilled-600M',
+  mtModelId: 'firefox-en-fa',
   ttsModelId: 'fa_IR-mana-medium',
   engineMode: 'local',
   translationSourceMode: 'srt-lookahead',
@@ -254,8 +288,9 @@ export const DEFAULT_SETTINGS: AvaDubSettings = {
   minSilenceMs: 520,
   persianVoiceId: 'fa_IR-mana-medium',
   englishVoiceId: 'en_US-hfc_female-medium',
-  preferChromeTranslator: false,
   subtitleFontSize: 20,
+  customModels: [],
+  developerMode: false,
 };
 
 export interface ExtensionStateSnapshot {
@@ -271,6 +306,8 @@ export interface ExtensionStateSnapshot {
   recentSubtitles: SubtitlePayload[];
   logs: LogEntry[];
   telemetry: LiveTelemetry;
+  auto: AutoState;
+  comparison: ComparisonState;
   apiUsage?: ApiUsageStats;
   audioLevel: number;
 }
@@ -282,7 +319,13 @@ export type RuntimeMessage =
   | { type: 'AVADUB_START_TAB'; tabId: number; settings: AvaDubSettings }
   | { type: 'AVADUB_STOP' }
   | { type: 'AVADUB_UPDATE_SETTINGS'; settings: Partial<AvaDubSettings> }
-  | { type: 'AVADUB_PRELOAD_TIER'; tier: HardwareTierId; settings: AvaDubSettings }
+  | { type: 'AVADUB_PRELOAD_MODELS'; settings: AvaDubSettings }
+  /** Answers at once. The progress and the result arrive in the state under `auto`. */
+  | { type: 'AVADUB_RUN_AUTO'; allowLargeDownload?: boolean }
+  /** Answers with a ModelLinkResult from src/engines/model-link.ts. */
+  | { type: 'AVADUB_CHECK_MODEL_LINK'; link: string }
+  /** Runs the lines of the last video through these models. Progress is in `comparison`. */
+  | { type: 'AVADUB_COMPARE_MODELS'; modelIds: string[] }
   | { type: 'AVADUB_CANCEL_DOWNLOAD' }
   | { type: 'AVADUB_CLEAR_CACHE' }
   | { type: 'AVADUB_CLEAR_LOGS' }
@@ -305,12 +348,28 @@ export type RuntimeMessage =
       settings: AvaDubSettings;
       /** False on pages that never deliver captions, so the app listens right away. */
       captionsPossible: boolean;
+      memory: DeviceMemory | null;
     }
   | { type: 'OFFSCREEN_SESSION_RECORD'; record: SessionRecord }
   | { type: 'OFFSCREEN_GET_STATE' }
   | { type: 'OFFSCREEN_STOP_CAPTURE' }
   | { type: 'OFFSCREEN_UPDATE_SETTINGS'; settings: AvaDubSettings }
-  | { type: 'OFFSCREEN_PRELOAD_TIER'; tier: HardwareTierId; settings: AvaDubSettings }
+  | { type: 'OFFSCREEN_PRELOAD_MODELS'; settings: AvaDubSettings }
+  | {
+      type: 'OFFSCREEN_RUN_AUTO';
+      settings: AvaDubSettings;
+      memory: DeviceMemory | null;
+      allowLargeDownload: boolean;
+    }
+  | { type: 'OFFSCREEN_CHECK_MODEL_LINK'; link: string }
+  | {
+      type: 'OFFSCREEN_COMPARE_MODELS';
+      settings: AvaDubSettings;
+      log: TranslationLog;
+      modelIds: string[];
+    }
+  | { type: 'OFFSCREEN_TRANSLATION_LOG'; log: TranslationLog }
+  | { type: 'OFFSCREEN_AUTO_DONE'; settings: Partial<AvaDubSettings>; result: AutoResult }
   | { type: 'OFFSCREEN_CANCEL_DOWNLOAD' }
   | { type: 'OFFSCREEN_CLEAR_CACHE' }
   | { type: 'OFFSCREEN_CLEAR_LOGS' }
@@ -339,6 +398,7 @@ export type RuntimeMessage =
   | { type: 'CONTENT_VIDEO_TRANSCRIPT'; pack: VideoContextPack }
   | { type: 'CONTENT_VIDEO_SYNC'; sync: VideoSyncPayload }
   | { type: 'OFFSCREEN_VIDEO_TRANSCRIPT'; pack: VideoContextPack }
-  | { type: 'OFFSCREEN_VIDEO_SYNC'; sync: VideoSyncPayload }
+  /** The memory comes with the start of the next video. */
+  | { type: 'OFFSCREEN_VIDEO_SYNC'; sync: VideoSyncPayload; memory?: DeviceMemory | null }
   | { type: 'CONTENT_YT_CAPTION'; text: string }
   | { type: 'OFFSCREEN_YT_CAPTION'; text: string };
