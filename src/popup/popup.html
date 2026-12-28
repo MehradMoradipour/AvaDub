@@ -51,6 +51,15 @@
       </div>
 
       <div class="shell-body">
+        <!-- Slim GitHub Release Update Banner (shown only when a newer GitHub Release exists) -->
+        <section id="update-banner" class="update-bar hidden" role="status">
+          <span id="lbl-update-text" class="update-text"></span>
+          <div class="update-actions">
+            <a id="link-update-dl" class="update-cta" href="https://github.com/MehradMoradipour/AvaDub/releases/latest" target="_blank" rel="noopener noreferrer"></a>
+            <button id="btn-update-dismiss" class="onb-close" type="button" aria-label="Close">×</button>
+          </div>
+        </section>
+
         <!-- TAB 1: LIVE -->
         <main id="panel-live" class="panel">
           <!-- Slim 1-Row Starter Banner (auto-hides once any model is cached or API key saved) -->
@@ -453,7 +462,15 @@
           </div>
         </section>
 
-        <footer id="footer-privacy" class="footer"></footer>
+        <footer class="footer">
+          <div id="footer-privacy"></div>
+          <div class="footer-meta">
+            <span id="footer-version" class="mono">v0.2.0</span>
+            <span aria-hidden="true">·</span>
+            <button id="btn-check-updates" class="footer-link-btn" type="button"></button>
+            <span id="update-status-note" class="footer-ok hidden"></span>
+          </div>
+        </footer>
       </div>
     </div>
 

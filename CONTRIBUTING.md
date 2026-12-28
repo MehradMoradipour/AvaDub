@@ -37,15 +37,27 @@ npm run package     # Build + generate release/avadub-chrome-v*.zip
 
 ---
 
-## Branch & Pull Request Workflow
+## Branch, Version Backup & Release Workflow
 
-1. Create a focused branch off `main`:
+1. **Mandatory Version Backup Branch Policy:**
+   - Every working version **must be preserved in its own backup branch** before bumping the version (`package.json` + `public/manifest.json`) or starting a major refactor.
+   - Branch naming convention: `backup/v<version>-<short-label>` (for example, `backup/v0.2.0-pre-polish` or `backup/v0.2.0-stable`).
+   - Create & push it from the last verified green `main` commit before bumping:
+     ```bash
+     git checkout main && git pull
+     git branch backup/v0.2.0-stable
+     git push -u origin backup/v0.2.0-stable
+     ```
+   - Even though Git history allows reverting commits, dedicated `backup/v*` branches let all contributors inspect, compare, or switch back to any working version in seconds.
+2. **Feature / Fix Branches:** Create a focused branch off `main`:
    - `feat/<short-name>` (new feature)
    - `fix/<short-name>` (bug fix)
    - `docs/<short-name>` (documentation)
-2. Keep PRs small and focused on one clear goal.
-3. Make sure all local checks pass before opening a PR:
+3. Keep PRs small and focused on one clear goal.
+4. Make sure all local checks pass before opening a PR:
    ```bash
    npm run typecheck && npm test && npm run build
    ```
-4. GitHub Actions (`.github/workflows/ci-release.yml`) will automatically run typecheck, unit tests, and MV3 bundle verification on every PR.
+5. **Automated GitHub Releases (Gated by 3-OS CI):**
+   - GitHub Actions (`.github/workflows/ci-release.yml`) runs typecheck, automated tests, and packaging on **Linux, macOS, and Windows**.
+   - Only **after all 3 OS jobs pass**, pushing a `v*` tag (or bumping `package.json` + `public/manifest.json` on `main` to a new version) automatically publishes `avadub-chrome-v<version>.zip` + `SHA256SUMS.txt` to [GitHub Releases](https://github.com/MehradMoradipour/AvaDub/releases), where existing users' extensions automatically detect the update.

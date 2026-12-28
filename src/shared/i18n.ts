@@ -136,6 +136,11 @@ export interface Translations {
   apiUsageLimitNote: string;
   genderFemale: string;
   genderMale: string;
+  updateAvailablePrefix: string;
+  updateDownloadBtn: string;
+  checkUpdatesBtn: string;
+  checkingUpdatesBtn: string;
+  upToDateNote: string;
   footerPrivacy: string;
 }
 
@@ -333,6 +338,11 @@ export const I18N: Record<UiLanguage, Translations> = {
     apiUsageLimitNote: 'نکته: صدای Gemini رایگان فقط ۱۰ خط در روز دارد؛ برای استفاده نامحدود «ترکیبی رایگان ★» را انتخاب کنید.',
     genderFemale: 'گوینده: زن',
     genderMale: 'گوینده: مرد',
+    updateAvailablePrefix: 'نسخه جدید منتشر شد:',
+    updateDownloadBtn: 'دانلود ZIP ↗',
+    checkUpdatesBtn: 'بررسی آپدیت',
+    checkingUpdatesBtn: 'در حال بررسی...',
+    upToDateNote: 'به‌روز است ✓',
     footerPrivacy: 'محلی روی مرورگر یا کلید شخصی شما — بدون سرور واسطه',
   },
   en: {
@@ -528,6 +538,11 @@ export const I18N: Record<UiLanguage, Translations> = {
     apiUsageLimitNote: 'Tip: Free Gemini TTS is capped at 10 lines/day by Google. Use "Hybrid Free ★" for unlimited dubbing.',
     genderFemale: 'Speaker: Female',
     genderMale: 'Speaker: Male',
+    updateAvailablePrefix: 'New version available:',
+    updateDownloadBtn: 'Download ZIP ↗',
+    checkUpdatesBtn: 'Check updates',
+    checkingUpdatesBtn: 'Checking...',
+    upToDateNote: 'Up to date ✓',
     footerPrivacy: 'Local in Browser or Your Own API Keys — Zero Middleman Server',
   },
 };

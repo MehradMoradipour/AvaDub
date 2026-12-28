@@ -38,6 +38,10 @@ import {
   type TtsProvider,
   type UiLanguage,
 } from '../shared/types';
+import {
+  checkLatestGitHubRelease,
+  type ReleaseUpdateInfo,
+} from '../shared/update-checker';
 
 function byId<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -54,6 +58,35 @@ let settings: AvaDubSettings = { ...DEFAULT_SETTINGS };
 let state: ExtensionStateSnapshot | null = null;
 let activeTab: PopupTab = isFullSettingsPage ? 'models' : 'live';
 let onboardingDismissed = false;
+let updateDismissed = false;
+let latestReleaseInfo: ReleaseUpdateInfo | null = null;
+
+function getCurrentExtensionVersion(): string {
+  return typeof chrome !== 'undefined' && chrome.runtime?.getManifest
+    ? chrome.runtime.getManifest().version
+    : '0.2.0';
+}
+
+function renderUpdateBanner(): void {
+  const t = getTranslations(settings.uiLanguage);
+  byId('footer-version').textContent = `v${getCurrentExtensionVersion()}`;
+  const checkBtn = byId<HTMLButtonElement>('btn-check-updates');
+  if (!checkBtn.disabled) {
+    checkBtn.textContent = t.checkUpdatesBtn;
+  }
+
+  const banner = byId('update-banner');
+  if (!latestReleaseInfo?.updateAvailable || updateDismissed) {
+    banner.classList.add('hidden');
+    return;
+  }
+  byId('lbl-update-text').textContent =
+    `${t.updateAvailablePrefix} v${latestReleaseInfo.latestVersion}`;
+  const link = byId<HTMLAnchorElement>('link-update-dl');
+  link.textContent = t.updateDownloadBtn;
+  link.href = latestReleaseInfo.downloadUrl;
+  banner.classList.remove('hidden');
+}
 
 // Render diff guards prevent tearing down untouched DOM trees on state updates
 let lastTranscriptSig = '';
@@ -691,6 +724,7 @@ function renderI18n(): void {
   const demoBtn = byId<HTMLButtonElement>('btn-run-demo');
   if (!demoBtn.disabled) demoBtn.textContent = t.demoBtn;
   byId('footer-privacy').textContent = t.footerPrivacy;
+  renderUpdateBanner();
 
   byId('btn-ui-fa').classList.toggle('active', settings.uiLanguage === 'fa');
   byId('btn-ui-en').classList.toggle('active', settings.uiLanguage === 'en');
@@ -1214,6 +1248,35 @@ function bindEvents(): void {
     byId('onboarding-card').classList.add('hidden');
   });
 
+  byId('btn-update-dismiss').addEventListener('click', () => {
+    updateDismissed = true;
+    byId('update-banner').classList.add('hidden');
+  });
+
+  byId('btn-check-updates').addEventListener('click', () => {
+    const btn = byId<HTMLButtonElement>('btn-check-updates');
+    const note = byId('update-status-note');
+    const t = getTranslations(settings.uiLanguage);
+    btn.disabled = true;
+    btn.textContent = t.checkingUpdatesBtn;
+    note.classList.add('hidden');
+    updateDismissed = false;
+    void checkLatestGitHubRelease(getCurrentExtensionVersion(), true)
+      .then((info) => {
+        latestReleaseInfo = info;
+        renderUpdateBanner();
+        if (info && !info.updateAvailable) {
+          note.textContent = getTranslations(settings.uiLanguage).upToDateNote;
+          note.classList.remove('hidden');
+          window.setTimeout(() => note.classList.add('hidden'), 3200);
+        }
+      })
+      .finally(() => {
+        btn.disabled = false;
+        btn.textContent = getTranslations(settings.uiLanguage).checkUpdatesBtn;
+      });
+  });
+
   byId('btn-onb-download').addEventListener('click', () => {
     const recTier: HardwareTierId = state?.hardware?.hasWebGPU ? 'high-quality' : 'balanced';
     const preset = getPresetModelsForTier(recTier, settings.targetLang);
@@ -1480,6 +1543,14 @@ async function init(): Promise<void> {
       .sendMessage({ type: 'AVADUB_INSPECT_STORAGE' } satisfies RuntimeMessage)
       .then(() => syncState());
   }
+
+  // Passive cached check (6h TTL) against GitHub Releases for newer extension versions
+  void checkLatestGitHubRelease(getCurrentExtensionVersion()).then((info) => {
+    if (info) {
+      latestReleaseInfo = info;
+      renderUpdateBanner();
+    }
+  });
 
   // Real-time push updates from Offscreen Document (zero polling when idle!)
   if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {

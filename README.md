@@ -63,10 +63,11 @@ Independently combine **Local** and **Cloud API** engines for Speech (ASR), Tran
 
 ## Quick Start (Load in Chrome or Brave)
 
-### Option A: Download Pre-Built Zip from GitHub Actions
-1. Open the **Actions** tab on GitHub, select the latest green run, and download the `avadub-chrome-extension` artifact.
+### Option A: Download Latest Release Zip (Recommended)
+1. Open **[GitHub Releases](https://github.com/MehradMoradipour/AvaDub/releases/latest)** and download `avadub-chrome-v*.zip` (automatically built & published only after all Linux, macOS, and Windows tests pass).
 2. Unzip it to a folder on your computer.
 3. Open `chrome://extensions` or `brave://extensions`, enable **Developer mode**, click **Load unpacked**, and select the unzipped folder.
+4. AvaDub automatically checks GitHub Releases (cached every 6 hours) and displays a 1-click download alert inside the extension whenever a newer version is released.
 
 ### Option B: Build Locally
 ```bash
