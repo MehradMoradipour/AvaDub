@@ -160,6 +160,7 @@ function render(): void {
 
   const problem = startError ?? (state?.status === 'error' ? state.lastError : null);
   byId('problem').hidden = !problem;
+  byId('status').hidden = Boolean(problem);
   byId('problem-text').textContent = t.stepHeadlines.error;
   byId('problem-detail').textContent = problem;
 
