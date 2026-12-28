@@ -25,6 +25,12 @@ import {
   createAggregateProgressTracker,
 } from './local-asr';
 
+const SPOKEN_STYLE: Record<TargetLanguageCode, string> = {
+  fa: 'everyday spoken Persian, the way people talk in Tehran',
+  prs: 'everyday spoken Dari, the way people talk in Kabul',
+  en: 'everyday spoken English',
+};
+
 function isGpuMemoryOrDeviceError(err: unknown): boolean {
   const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
   return (
@@ -310,22 +316,11 @@ export class LocalTranslator implements TranslatorEngine {
 
       let messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
       if (isGemma) {
-        // Gemma IT models work cleanest with a single user turn (prevents prompt/metadata leaks)
-        const targetName =
-          targetLang === 'fa'
-            ? 'natural everyday spoken Iranian Persian (فارسی محاوره‌ای ایران و تهرانی, NOT Afghan Dari and NOT formal book Persian; use spoken Iranian verbs like می‌خوایم، می‌تونید، قراره، یه، خیلی، می‌شه)'
-            : targetLang === 'prs'
-              ? 'natural everyday spoken Afghan Dari Persian (فارسی دری روزمره افغانستان — Kabul style, NOT Iranian Tehrani slang)'
-              : 'natural everyday spoken English';
-        const outTag =
-          targetLang === 'fa'
-            ? 'Iranian Persian'
-            : targetLang === 'prs'
-              ? 'Afghan Dari'
-              : 'English';
+        // Gemma works best with a single user turn. Small models also need a short request: a list
+        // of spoken verbs in the prompt ends up in translations where it does not belong.
         const promptText = isCompactModel
-          ? `Translate the ${srcLabel} sentence below into ${targetName}. Output ONLY the translation without quotes, markdown, or extra words.\n\n${srcLabel}: ${trimmed}\n${outTag}:`
-          : `${buildTtsTranslationSystemPrompt(targetLang, { sourceLang, compactModel: false })}\n\n${srcLabel}: ${trimmed}\n${outTag}:`;
+          ? `Translate this ${srcLabel} video line into ${SPOKEN_STYLE[targetLang]}. Output only the translation.\n\n${trimmed}`
+          : `${buildTtsTranslationSystemPrompt(targetLang, { sourceLang, compactModel: false })}\n\n${srcLabel}: ${trimmed}\nTranslation:`;
         messages = [{ role: 'user', content: promptText }];
       } else {
         const systemPrompt = buildTtsTranslationSystemPrompt(targetLang, {

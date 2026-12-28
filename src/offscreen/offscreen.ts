@@ -980,6 +980,8 @@ class OffscreenPipelineController {
     memory: DeviceMemory | null
   ): Promise<void> {
     await this.stopCapture();
+    // The dub goes first: a running Auto test or model comparison ends here
+    this.cancelCount += 1;
     const sessionToken = ++this.activeSessionToken;
 
     const apiKeyOrModelChanged =
@@ -1376,6 +1378,16 @@ class OffscreenPipelineController {
     return { ...settings, mtModelId: FIREFOX_MODEL_ID };
   }
 
+  /** True while a dub, a download, the Auto test or a comparison needs the models. */
+  private get isBusy(): boolean {
+    return (
+      this.isRunning ||
+      this.isDownloading ||
+      this.comparison.phase === 'running' ||
+      ['checking', 'downloading', 'testing'].includes(this.auto?.phase ?? 'idle')
+    );
+  }
+
   private cancelRelease(): void {
     if (this.releaseTimer !== null) clearTimeout(this.releaseTimer);
     this.releaseTimer = null;
@@ -1385,7 +1397,7 @@ class OffscreenPipelineController {
   private scheduleRelease(): void {
     this.cancelRelease();
     this.releaseTimer = setTimeout(() => {
-      if (this.isRunning || this.isDownloading) return;
+      if (this.isBusy) return;
       this.unloadModels();
       this.log('info', 'models', 'Freed the memory of unused models');
     }, RELEASE_AFTER_MS);
@@ -1469,7 +1481,7 @@ class OffscreenPipelineController {
     log: TranslationLog,
     modelIds: string[]
   ): Promise<void> {
-    if (this.isRunning || this.isDownloading) return;
+    if (this.isBusy) return;
     const lines = pickLinesToCompare(log);
     const cancelCount = this.cancelCount;
     const sourceLang = log.sourceLang === 'auto' ? 'en' : log.sourceLang;
@@ -1507,8 +1519,10 @@ class OffscreenPipelineController {
       }
       this.setComparison({ phase: isCancelled ? 'idle' : 'error' });
     } finally {
-      this.settings = settings;
-      this.unloadModels();
+      if (!this.isRunning) {
+        this.settings = settings;
+        this.unloadModels();
+      }
     }
   }
 
@@ -1528,18 +1542,22 @@ class OffscreenPipelineController {
     memory: DeviceMemory | null,
     allowLargeDownload: boolean
   ): Promise<void> {
-    if (this.isRunning || this.isDownloading) return;
+    if (this.isBusy) return;
     const cancelCount = this.cancelCount;
+    const stopIfCancelled = () => {
+      if (cancelCount !== this.cancelCount) throw new Error('Cancelled');
+    };
     try {
       const choice = await chooseSetup(settings, memory, allowLargeDownload, {
         setPhase: (phase) => this.setAuto(phase),
         detectHardware: () => this.detectHardware(),
         isDownloaded: (modelId) => Boolean(this.storage?.models[modelId]?.cached),
         load: async (candidate) => {
+          stopIfCancelled();
           await this.preloadModels(candidate, false);
-          if (cancelCount !== this.cancelCount) throw new Error('Cancelled');
+          stopIfCancelled();
         },
-        measureWork: (candidate) => this.measureWork(candidate),
+        measureWork: (candidate) => this.measureWork(candidate, stopIfCancelled),
         measureGraphicsSpeed,
       });
       this.log('info', 'auto', 'Setup chosen', {
@@ -1567,7 +1585,10 @@ class OffscreenPipelineController {
   }
 
   /** Seconds of work per second of speech, measured like a video with captions. */
-  private async measureWork(settings: AvaDubSettings): Promise<number | null> {
+  private async measureWork(
+    settings: AvaDubSettings,
+    stopIfCancelled: () => void
+  ): Promise<number | null> {
     const isPersian = isPersianLanguage(settings.targetLang);
     const [warmUp, ...lines] = isPersian ? TEST_LINES.en : TEST_LINES.fa;
     const process = async (line: string) => {
@@ -1575,6 +1596,7 @@ class OffscreenPipelineController {
       if (settings.enableDubbing) {
         await this.runSynthesizeWav(text, settings.targetLang, settings.dubRate);
       }
+      stopIfCancelled();
     };
     await process(warmUp);
     const start = performance.now();
