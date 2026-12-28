@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { detectSpeakerGender } from '../src/audio/voice-gender';
+import {
+  AZURE_TTS_VOICES,
+  buildAzureSsml,
+  ELEVENLABS_VOICES,
+} from '../src/engines/cloud-providers';
 import { parseGeminiRateLimit } from '../src/engines/gemini-engine';
 
 function synthVoiceWave(f0Hz: number, durationSec = 0.5, sampleRate = 16000): Float32Array {
@@ -51,5 +56,21 @@ Please retry in 18.204429428s.`;
     expect(rpm.isDailyLimit).toBe(false);
     expect(rpm.limitNum).toBe(15);
     expect(rpm.retryAfterSec).toBe(19);
+  });
+
+  it('builds safe Iranian Persian Azure SSML for Dilara/Farid and includes custom ElevenLabs voice option', () => {
+    const ssml = buildAzureSsml('سلام & خوش اومدید <تست>!', 'fa-IR-DilaraNeural', 1.15);
+    expect(ssml).toContain('xml:lang="fa-IR"');
+    expect(ssml).toContain('name="fa-IR-DilaraNeural"');
+    expect(ssml).toContain('rate="+15%"');
+    expect(ssml).toContain('سلام &amp; خوش اومدید &lt;تست&gt;!');
+
+    const maleSsml = buildAzureSsml('تست صدای فرید', 'fa-IR-FaridNeural', 0.9);
+    expect(maleSsml).toContain('name="fa-IR-FaridNeural"');
+    expect(maleSsml).toContain('rate="-10%"');
+
+    expect(AZURE_TTS_VOICES.some((v) => v.id === 'fa-IR-DilaraNeural')).toBe(true);
+    expect(AZURE_TTS_VOICES.some((v) => v.id === 'fa-IR-FaridNeural')).toBe(true);
+    expect(ELEVENLABS_VOICES.some((v) => v.id === 'custom')).toBe(true);
   });
 });

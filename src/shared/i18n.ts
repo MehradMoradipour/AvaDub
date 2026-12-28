@@ -94,6 +94,7 @@ export interface Translations {
   sourceModeSrt: string;
   sourceModeLiveAudio: string;
   providerLocal: string;
+  providerAzure: string;
   providerGemini: string;
   providerOpenAi: string;
   providerElevenLabs: string;
@@ -115,8 +116,11 @@ export interface Translations {
   geminiKeyPlaceholder: string;
   geminiGetKeyLink: string;
   moreKeysTitle: string;
+  azureKeyPlaceholder: string;
+  azureGetKeyLink: string;
   openaiKeyPlaceholder: string;
   elevenlabsKeyPlaceholder: string;
+  elevenlabsCustomVoicePlaceholder: string;
   apiBadgeActive: string;
   apiBadgeKeyNeeded: string;
   apiKeySavedBadge: string;
@@ -282,6 +286,7 @@ export const I18N: Record<UiLanguage, Translations> = {
     sourceModeSrt: 'زیرنویس SRT · بدون تاخیر',
     sourceModeLiveAudio: 'صدای زنده · لحظه‌ای',
     providerLocal: 'محلی',
+    providerAzure: 'Azure ایرانی',
     providerGemini: 'Gemini',
     providerOpenAi: 'OpenAI',
     providerElevenLabs: 'ElevenLabs',
@@ -302,9 +307,12 @@ export const I18N: Record<UiLanguage, Translations> = {
     geminiCardTitle: 'کلیدهای API (فقط روی سیستم شما)',
     geminiKeyPlaceholder: 'کلید رایگان Gemini را اینجا بزنید (AIza...)',
     geminiGetKeyLink: 'دریافت رایگان ↗',
-    moreKeysTitle: 'کلیدهای بیشتر (OpenAI / ElevenLabs)',
+    moreKeysTitle: 'کلیدهای بیشتر (Azure ایرانی / OpenAI / ElevenLabs)',
+    azureKeyPlaceholder: 'کلید رایگان Azure Speech (۵۰۰هزار کاراکتر/ماه)',
+    azureGetKeyLink: 'رایگان ۵۰۰K ↗',
     openaiKeyPlaceholder: 'کلید OpenAI (sk-...)',
     elevenlabsKeyPlaceholder: 'کلید ElevenLabs',
+    elevenlabsCustomVoicePlaceholder: 'شناسه صدای دلخواه ایرانی ElevenLabs (اختیاری)',
     apiBadgeActive: 'API · ۰ MB',
     apiBadgeKeyNeeded: 'نیاز به کلید',
     apiKeySavedBadge: 'کلید ذخیره شد ✓',
@@ -468,6 +476,7 @@ export const I18N: Record<UiLanguage, Translations> = {
     sourceModeSrt: 'SRT Transcript · 0s Lag',
     sourceModeLiveAudio: 'Live Audio · Real-Time',
     providerLocal: 'Local',
+    providerAzure: 'Azure Iran',
     providerGemini: 'Gemini',
     providerOpenAi: 'OpenAI',
     providerElevenLabs: 'ElevenLabs',
@@ -488,9 +497,12 @@ export const I18N: Record<UiLanguage, Translations> = {
     geminiCardTitle: 'API Keys (Stored Locally Only)',
     geminiKeyPlaceholder: 'Paste free Gemini API key (AIza...)',
     geminiGetKeyLink: 'Get Free Key ↗',
-    moreKeysTitle: 'More API Keys (OpenAI / ElevenLabs)',
+    moreKeysTitle: 'More Keys (Azure Iranian / OpenAI / ElevenLabs)',
+    azureKeyPlaceholder: 'Free Azure Speech key (500K chars/mo)',
+    azureGetKeyLink: 'Free 500K ↗',
     openaiKeyPlaceholder: 'OpenAI API key (sk-...)',
     elevenlabsKeyPlaceholder: 'ElevenLabs API key',
+    elevenlabsCustomVoicePlaceholder: 'Custom ElevenLabs Iranian Voice ID (optional)',
     apiBadgeActive: 'API · 0 MB',
     apiBadgeKeyNeeded: 'Key needed',
     apiKeySavedBadge: 'Key saved ✓',

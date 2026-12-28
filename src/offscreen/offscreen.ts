@@ -7,6 +7,7 @@ import {
 } from '../audio/vad-chunker';
 import { detectSpeakerGender } from '../audio/voice-gender';
 import {
+  azureSynthesizeSpeech,
   elevenlabsSynthesizeSpeech,
   openaiSynthesizeSpeech,
   openaiTranscribeAudio,
@@ -452,10 +453,16 @@ class OffscreenPipelineController {
   }
 
   private resolveGenderAwareVoice(
-    provider: 'local' | 'gemini' | 'openai' | 'elevenlabs',
+    provider: 'local' | 'azure' | 'gemini' | 'openai' | 'elevenlabs',
     targetLang: TargetLanguageCode
   ): string {
     const g = this.settings.autoGenderVoice ? this.detectedGender : 'unknown';
+    const isFa = isPersianLanguage(targetLang);
+    if (provider === 'azure') {
+      if (g === 'male') return isFa ? 'fa-IR-FaridNeural' : 'en-US-GuyNeural';
+      if (g === 'female') return isFa ? 'fa-IR-DilaraNeural' : 'en-US-JennyNeural';
+      return this.settings.azureVoiceName || (isFa ? 'fa-IR-DilaraNeural' : 'en-US-JennyNeural');
+    }
     if (provider === 'gemini') {
       if (g === 'male') return 'Puck';
       if (g === 'female') return 'Aoede';
@@ -467,12 +474,15 @@ class OffscreenPipelineController {
       return this.settings.openaiVoiceName || 'nova';
     }
     if (provider === 'elevenlabs') {
+      // Respect user's explicit custom Iranian voice ID unless auto-gender overrides with built-ins
+      if (this.settings.elevenlabsVoiceId === 'custom' && this.settings.elevenlabsCustomVoiceId?.trim()) {
+        return this.settings.elevenlabsCustomVoiceId.trim();
+      }
       if (g === 'male') return 'pNInz6obpgDQGcFmaJgB'; // Adam
       if (g === 'female') return '21m00Tcm4TlvDq8ikWAM'; // Rachel
       return this.settings.elevenlabsVoiceId || '21m00Tcm4TlvDq8ikWAM';
     }
     // Local Piper voices
-    const isFa = isPersianLanguage(targetLang);
     if (g === 'male') return isFa ? 'fa_IR-ganji-medium' : 'en_US-lessac-medium';
     if (g === 'female') return isFa ? 'fa_IR-mana-medium' : 'en_US-hfc_female-medium';
     return this.settings.ttsModelId;
@@ -1418,6 +1428,18 @@ class OffscreenPipelineController {
         }
       }
     }
+    if (this.settings.ttsProvider === 'azure') {
+      const voiceName = this.resolveGenderAwareVoice('azure', targetLang);
+      this.recordApiCall('azure', voiceName);
+      const mp3 = await azureSynthesizeSpeech(
+        this.settings.azureSpeechKey,
+        this.settings.azureSpeechRegion,
+        cleanForCloud,
+        voiceName,
+        baseRate
+      );
+      return { wavBuffer: mp3, effectiveRate: 1.0 };
+    }
     if (this.settings.ttsProvider === 'openai') {
       this.recordApiCall('openai', 'tts-1');
       const voiceName = this.resolveGenderAwareVoice('openai', targetLang);
@@ -1435,7 +1457,8 @@ class OffscreenPipelineController {
       const mp3 = await elevenlabsSynthesizeSpeech(
         this.settings.elevenlabsApiKey,
         cleanForCloud,
-        voiceId
+        voiceId,
+        this.settings.elevenlabsCustomVoiceId
       );
       return { wavBuffer: mp3, effectiveRate: 1.0 };
     }

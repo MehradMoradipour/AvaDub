@@ -18,11 +18,30 @@ export const OPENAI_TTS_VOICES = [
   { id: 'shimmer', labelEn: 'Shimmer (Clear Female)', labelFa: 'Shimmer (زن — شفاف)' },
 ] as const;
 
+export const AZURE_TTS_VOICES = [
+  { id: 'fa-IR-DilaraNeural', labelEn: 'Dilara · Iranian Female ★', labelFa: 'دلارا · زن ایرانی ★' },
+  { id: 'fa-IR-FaridNeural', labelEn: 'Farid · Iranian Male ★', labelFa: 'فرید · مرد ایرانی ★' },
+  { id: 'en-US-JennyNeural', labelEn: 'Jenny · English Female', labelFa: 'Jenny · زن انگلیسی' },
+  { id: 'en-US-GuyNeural', labelEn: 'Guy · English Male', labelFa: 'Guy · مرد انگلیسی' },
+] as const;
+
+export const AZURE_SPEECH_REGIONS = [
+  'eastus',
+  'westeurope',
+  'germanywestcentral',
+  'westus2',
+  'northeurope',
+  'uksouth',
+  'uaenorth',
+  'southeastasia',
+] as const;
+
 export const ELEVENLABS_VOICES = [
-  { id: '21m00Tcm4TlvDq8ikWAM', labelEn: 'Rachel (Natural Female)', labelFa: 'Rachel (زن — طبیعی)' },
-  { id: 'pNInz6obpgDQGcFmaJgB', labelEn: 'Adam (Deep Male)', labelFa: 'Adam (مرد — عمیق)' },
-  { id: 'EXAVITQu4vr4xnSDxMaL', labelEn: 'Bella (Warm Female)', labelFa: 'Bella (زن — گرم)' },
-  { id: 'TxGEqnHWrfWFTfGW9XjX', labelEn: 'Josh (Young Male)', labelFa: 'Josh (مرد — جوان)' },
+  { id: '21m00Tcm4TlvDq8ikWAM', labelEn: 'Rachel · Natural Female', labelFa: 'Rachel · زن طبیعی' },
+  { id: 'pNInz6obpgDQGcFmaJgB', labelEn: 'Adam · Deep Male', labelFa: 'Adam · مرد عمیق' },
+  { id: 'EXAVITQu4vr4xnSDxMaL', labelEn: 'Bella · Warm Female', labelFa: 'Bella · زن گرم' },
+  { id: 'TxGEqnHWrfWFTfGW9XjX', labelEn: 'Josh · Young Male', labelFa: 'Josh · مرد جوان' },
+  { id: 'custom', labelEn: 'Custom Voice ID (Iranian ★)', labelFa: 'شناسه صدای دلخواه ایرانی ★' },
 ] as const;
 
 /**
@@ -165,12 +184,88 @@ export async function openaiSynthesizeSpeech(
 }
 
 /**
+ * Escapes XML special characters for safe Microsoft Azure SSML payloads.
+ */
+function escapeXml(input: string): string {
+  return input
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+/**
+ * Builds clean Azure SSML with explicit Iranian Persian (fa-IR) or English locale
+ * and natural prosody rate adjustment.
+ */
+export function buildAzureSsml(
+  text: string,
+  voiceName = 'fa-IR-DilaraNeural',
+  speed = 1.0
+): string {
+  const safeVoice = /^[a-zA-Z0-9-]+$/.test(voiceName) ? voiceName : 'fa-IR-DilaraNeural';
+  const lang = safeVoice.startsWith('en-') ? 'en-US' : 'fa-IR';
+  const clamped = Math.max(0.75, Math.min(1.5, speed));
+  const ratePct = Math.round((clamped - 1) * 100);
+  const rateStr = `${ratePct >= 0 ? '+' : ''}${ratePct}%`;
+  return `<speak version="1.0" xml:lang="${lang}"><voice name="${safeVoice}"><prosody rate="${rateStr}">${escapeXml(text.trim())}</prosody></voice></speak>`;
+}
+
+/**
+ * Microsoft Azure AI Speech Neural TTS adapter (500,000 chars/month Free F0 tier).
+ * Supports native Iranian Persian voices: fa-IR-DilaraNeural (Female) & fa-IR-FaridNeural (Male).
+ */
+export async function azureSynthesizeSpeech(
+  apiKey: string,
+  region: string,
+  text: string,
+  voiceName = 'fa-IR-DilaraNeural',
+  speed = 1.0
+): Promise<ArrayBuffer> {
+  const key = apiKey.trim();
+  if (!key) {
+    throw new Error('Azure Speech key is missing. Add your free F0 key in the Models tab.');
+  }
+  const cleanRegion = (region || 'eastus').trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
+  if (!cleanRegion) {
+    throw new Error('Azure Speech region is missing (e.g. eastus or westeurope).');
+  }
+  const trimmed = text.trim();
+  if (!trimmed) return new ArrayBuffer(0);
+
+  const ssml = buildAzureSsml(trimmed, voiceName, speed);
+  const res = await fetch(
+    `https://${cleanRegion}.tts.speech.microsoft.com/cognitiveservices/v1`,
+    {
+      method: 'POST',
+      headers: {
+        'Ocp-Apim-Subscription-Key': key,
+        'Content-Type': 'application/ssml+xml; charset=utf-8',
+        'X-Microsoft-OutputFormat': 'audio-24khz-48kbitrate-mono-mp3',
+        'User-Agent': 'AvaDubExtension/0.1.0',
+      },
+      body: ssml,
+    }
+  );
+
+  if (!res.ok) {
+    const errText = (await res.text().catch(() => '')).slice(0, 180);
+    throw new Error(
+      `Azure Speech error (${res.status})${errText ? `: ${errText}` : ' — check key & region'}`
+    );
+  }
+  return await res.arrayBuffer();
+}
+
+/**
  * ElevenLabs Multilingual v2 TTS adapter (MP3 output decoded seamlessly by AudioContext.decodeAudioData).
  */
 export async function elevenlabsSynthesizeSpeech(
   apiKey: string,
   text: string,
-  voiceId = '21m00Tcm4TlvDq8ikWAM'
+  voiceId = '21m00Tcm4TlvDq8ikWAM',
+  customVoiceId = ''
 ): Promise<ArrayBuffer> {
   const key = apiKey.trim();
   if (!key) {
@@ -179,7 +274,12 @@ export async function elevenlabsSynthesizeSpeech(
   const trimmed = text.trim();
   if (!trimmed) return new ArrayBuffer(0);
 
-  const resolvedVoice = voiceId || '21m00Tcm4TlvDq8ikWAM';
+  const resolvedVoice =
+    voiceId === 'custom' && customVoiceId.trim()
+      ? customVoiceId.trim()
+      : voiceId && voiceId !== 'custom'
+        ? voiceId
+        : customVoiceId.trim() || '21m00Tcm4TlvDq8ikWAM';
   const res = await fetch(
     `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(resolvedVoice)}`,
     {

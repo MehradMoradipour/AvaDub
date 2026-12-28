@@ -47,8 +47,8 @@ export type OutputMode = 'subtitles' | 'dub-and-subtitles' | 'dub-only';
 export type EngineMode = 'local' | 'byok';
 export type AsrProvider = 'local' | 'gemini' | 'openai';
 export type MtProvider = 'local' | 'gemini' | 'openai';
-export type TtsProvider = 'local' | 'gemini' | 'openai' | 'elevenlabs';
-export type StageProvider = 'local' | 'gemini' | 'openai' | 'elevenlabs';
+export type TtsProvider = 'local' | 'azure' | 'gemini' | 'openai' | 'elevenlabs';
+export type StageProvider = 'local' | 'azure' | 'gemini' | 'openai' | 'elevenlabs';
 export type TranslationSourceMode = 'srt-lookahead' | 'live-audio';
 
 export type AudioSourceMode = 'tab' | 'mic';
@@ -173,6 +173,10 @@ export interface AvaDubSettings {
   openaiVoiceName: string;
   elevenlabsApiKey: string;
   elevenlabsVoiceId: string;
+  elevenlabsCustomVoiceId: string;
+  azureSpeechKey: string;
+  azureSpeechRegion: string;
+  azureVoiceName: string;
   autoGenderVoice: boolean;
   audioSource: AudioSourceMode;
   enableDubbing: boolean;
@@ -215,6 +219,10 @@ export const DEFAULT_SETTINGS: AvaDubSettings = {
   openaiVoiceName: 'nova',
   elevenlabsApiKey: '',
   elevenlabsVoiceId: '21m00Tcm4TlvDq8ikWAM',
+  elevenlabsCustomVoiceId: '',
+  azureSpeechKey: '',
+  azureSpeechRegion: 'eastus',
+  azureVoiceName: 'fa-IR-DilaraNeural',
   autoGenderVoice: false,
   audioSource: 'tab',
   enableDubbing: true,

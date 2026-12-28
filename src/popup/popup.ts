@@ -1,4 +1,9 @@
-import { ELEVENLABS_VOICES, OPENAI_TTS_VOICES } from '../engines/cloud-providers';
+import {
+  AZURE_SPEECH_REGIONS,
+  AZURE_TTS_VOICES,
+  ELEVENLABS_VOICES,
+  OPENAI_TTS_VOICES,
+} from '../engines/cloud-providers';
 import { GEMINI_TTS_VOICES } from '../engines/gemini-engine';
 import { formatBytes } from '../engines/model-cache';
 import { getDirection, getTranslations } from '../shared/i18n';
@@ -133,6 +138,7 @@ function buildDiagnosticReportText(): string {
 }
 
 function hasKeyForProvider(provider: string): boolean {
+  if (provider === 'azure') return Boolean(settings.azureSpeechKey?.trim());
   if (provider === 'gemini') return Boolean(settings.geminiApiKey?.trim());
   if (provider === 'openai') return Boolean(settings.openaiApiKey?.trim());
   if (provider === 'elevenlabs') return Boolean(settings.elevenlabsApiKey?.trim());
@@ -240,7 +246,16 @@ function populateModelSelects(): void {
 
   // Dynamically show either Local Piper voices OR the selected Cloud API's voices
   const ttsSel = byId<HTMLSelectElement>('select-tts-model');
-  if (settings.ttsProvider === 'gemini') {
+  if (settings.ttsProvider === 'azure') {
+    ttsSel.innerHTML = '';
+    for (const v of AZURE_TTS_VOICES) {
+      const el = document.createElement('option');
+      el.value = v.id;
+      el.textContent = isFa ? v.labelFa : v.labelEn;
+      ttsSel.appendChild(el);
+    }
+    ttsSel.value = settings.azureVoiceName || 'fa-IR-DilaraNeural';
+  } else if (settings.ttsProvider === 'gemini') {
     ttsSel.innerHTML = '';
     for (const v of GEMINI_TTS_VOICES) {
       const el = document.createElement('option');
@@ -523,9 +538,10 @@ function renderI18n(): void {
 
   const ttsProv = byId<HTMLSelectElement>('select-tts-provider');
   ttsProv.options[0].textContent = t.providerLocal;
-  ttsProv.options[1].textContent = t.providerGemini;
-  ttsProv.options[2].textContent = t.providerElevenLabs;
-  ttsProv.options[3].textContent = t.providerOpenAi;
+  ttsProv.options[1].textContent = t.providerAzure;
+  ttsProv.options[2].textContent = t.providerGemini;
+  ttsProv.options[3].textContent = t.providerElevenLabs;
+  ttsProv.options[4].textContent = t.providerOpenAi;
 
   byId('lbl-api-presets-title').textContent = t.apiPresetsTitle;
   byId('lbl-p-hybrid').textContent = t.presetHybridFree;
@@ -570,8 +586,25 @@ function renderI18n(): void {
   syncInputVal('input-gemini-key', settings.geminiApiKey || '', t.geminiKeyPlaceholder);
   byId('link-gemini-key').textContent = t.geminiGetKeyLink;
   byId('lbl-more-keys').textContent = t.moreKeysTitle;
+  syncInputVal('input-azure-key', settings.azureSpeechKey || '', t.azureKeyPlaceholder);
+  byId('link-azure-key').textContent = t.azureGetKeyLink;
+  const regionSel = byId<HTMLSelectElement>('select-azure-region');
+  if (regionSel.options.length === 0) {
+    for (const r of AZURE_SPEECH_REGIONS) {
+      const opt = document.createElement('option');
+      opt.value = r;
+      opt.textContent = r;
+      regionSel.appendChild(opt);
+    }
+  }
+  regionSel.value = settings.azureSpeechRegion || 'eastus';
   syncInputVal('input-openai-key', settings.openaiApiKey || '', t.openaiKeyPlaceholder);
   syncInputVal('input-elevenlabs-key', settings.elevenlabsApiKey || '', t.elevenlabsKeyPlaceholder);
+  syncInputVal(
+    'input-elevenlabs-custom-voice',
+    settings.elevenlabsCustomVoiceId || '',
+    t.elevenlabsCustomVoicePlaceholder
+  );
 
   byId('lbl-step-hear').textContent = t.stepHear;
   byId('lbl-step-text').textContent = t.stepText;
@@ -745,6 +778,7 @@ function renderState(): void {
   const apiBadge = byId('badge-api-keys');
   const hasAnyKey = Boolean(
     settings.geminiApiKey?.trim() ||
+      settings.azureSpeechKey?.trim() ||
       settings.openaiApiKey?.trim() ||
       settings.elevenlabsApiKey?.trim()
   );
@@ -752,6 +786,16 @@ function renderState(): void {
     apiBadge.textContent = t.apiBadgeKeyNeeded;
     apiBadge.className = 'pill-badge needs-dl';
     byId<HTMLDetailsElement>('api-keys-details').open = true;
+    const needsSecondaryKey =
+      (settings.ttsProvider === 'azure' && !settings.azureSpeechKey?.trim()) ||
+      (settings.ttsProvider === 'elevenlabs' && !settings.elevenlabsApiKey?.trim()) ||
+      ((settings.asrProvider === 'openai' ||
+        settings.mtProvider === 'openai' ||
+        settings.ttsProvider === 'openai') &&
+        !settings.openaiApiKey?.trim());
+    if (needsSecondaryKey) {
+      byId<HTMLDetailsElement>('more-keys-details').open = true;
+    }
   } else if (hasAnyKey) {
     apiBadge.textContent = t.apiKeySavedBadge;
     apiBadge.className = 'pill-badge cached';
@@ -973,7 +1017,12 @@ function bindEvents(): void {
 
   const bindApiKeyInput = (
     id: string,
-    field: 'geminiApiKey' | 'openaiApiKey' | 'elevenlabsApiKey'
+    field:
+      | 'geminiApiKey'
+      | 'azureSpeechKey'
+      | 'openaiApiKey'
+      | 'elevenlabsApiKey'
+      | 'elevenlabsCustomVoiceId'
   ) => {
     let timer: number | undefined;
     const el = byId<HTMLInputElement>(id);
@@ -988,8 +1037,13 @@ function bindEvents(): void {
     el.addEventListener('change', saveNow);
   };
   bindApiKeyInput('input-gemini-key', 'geminiApiKey');
+  bindApiKeyInput('input-azure-key', 'azureSpeechKey');
   bindApiKeyInput('input-openai-key', 'openaiApiKey');
   bindApiKeyInput('input-elevenlabs-key', 'elevenlabsApiKey');
+  bindApiKeyInput('input-elevenlabs-custom-voice', 'elevenlabsCustomVoiceId');
+  byId<HTMLSelectElement>('select-azure-region').addEventListener('change', (e) => {
+    void updateSettings({ azureSpeechRegion: (e.target as HTMLSelectElement).value });
+  });
 
   // 1-Click Smart Presets (honest quotas, zero 2-key traps)
   byId('preset-hybrid-free').addEventListener('click', () => {
@@ -1173,12 +1227,18 @@ function bindEvents(): void {
   });
   byId<HTMLSelectElement>('select-tts-model').addEventListener('change', (e) => {
     const val = (e.target as HTMLSelectElement).value;
-    if (settings.ttsProvider === 'gemini') {
+    if (settings.ttsProvider === 'azure') {
+      void updateSettings({ azureVoiceName: val });
+    } else if (settings.ttsProvider === 'gemini') {
       void updateSettings({ geminiVoiceName: val });
     } else if (settings.ttsProvider === 'openai') {
       void updateSettings({ openaiVoiceName: val });
     } else if (settings.ttsProvider === 'elevenlabs') {
       void updateSettings({ elevenlabsVoiceId: val });
+      if (val === 'custom') {
+        byId<HTMLDetailsElement>('api-keys-details').open = true;
+        byId<HTMLDetailsElement>('more-keys-details').open = true;
+      }
     } else {
       void updateSettings({ ttsModelId: val });
     }

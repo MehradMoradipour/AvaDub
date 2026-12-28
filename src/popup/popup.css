@@ -1107,6 +1107,21 @@ input[type='range'] {
   background: #d0ebfd;
 }
 
+.region-select {
+  height: 30px;
+  width: 78px;
+  flex-shrink: 0;
+  background: var(--surface-subtle);
+  color: var(--ink);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-ctrl);
+  padding: 0 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  outline: none;
+  direction: ltr;
+}
+
 .more-keys-summary {
   cursor: pointer;
   font-size: 10.5px;
@@ -1524,7 +1539,7 @@ input[type='range'] {
   }
 
   .shell-body {
-    padding: 8px 9px 10px;
+    padding: 8px 9px max(10px, env(safe-area-inset-bottom));
   }
 
   .prov-select {
@@ -1549,5 +1564,42 @@ input[type='range'] {
 
   .onb-body {
     display: none;
+  }
+}
+
+/* Mobile & Touchscreen Usability (Android Kiwi/Edge/Mises, iOS Orion, Touch Windows/iPad) */
+@media (pointer: coarse) {
+  button,
+  select,
+  input,
+  summary {
+    touch-action: manipulation;
+  }
+
+  .ctrl-select,
+  .prov-select,
+  .api-input,
+  .region-select,
+  .api-link-btn,
+  .test-btn,
+  .del-btn,
+  .mini-btn {
+    min-height: 36px;
+  }
+
+  .cta-btn,
+  .demo-btn,
+  .dl-btn {
+    min-height: 40px;
+  }
+
+  .seg-btn,
+  .nav-tab,
+  .preset-btn {
+    min-height: 32px;
+  }
+
+  .shell-body {
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
   }
 }

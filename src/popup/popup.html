@@ -269,9 +269,26 @@
                   rel="noopener noreferrer"
                 ></a>
               </div>
-              <details class="more-keys">
+              <details id="more-keys-details" class="more-keys">
                 <summary id="lbl-more-keys" class="more-keys-summary"></summary>
                 <div class="more-keys-body">
+                  <div class="api-key-row">
+                    <input
+                      id="input-azure-key"
+                      class="api-input"
+                      type="password"
+                      autocomplete="off"
+                      spellcheck="false"
+                    />
+                    <select id="select-azure-region" class="region-select" aria-label="Azure Region"></select>
+                    <a
+                      id="link-azure-key"
+                      class="api-link-btn"
+                      href="https://portal.azure.com/#create/Microsoft.CognitiveServicesSpeechServices"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    ></a>
+                  </div>
                   <input
                     id="input-openai-key"
                     class="api-input"
@@ -283,6 +300,13 @@
                     id="input-elevenlabs-key"
                     class="api-input"
                     type="password"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                  <input
+                    id="input-elevenlabs-custom-voice"
+                    class="api-input"
+                    type="text"
                     autocomplete="off"
                     spellcheck="false"
                   />
@@ -352,6 +376,7 @@
               <div class="stage-ctrl">
                 <select id="select-tts-provider" class="prov-select" aria-label="Voice Provider">
                   <option value="local">Local</option>
+                  <option value="azure">Azure Iran</option>
                   <option value="gemini">Gemini</option>
                   <option value="elevenlabs">ElevenLabs</option>
                   <option value="openai">OpenAI</option>

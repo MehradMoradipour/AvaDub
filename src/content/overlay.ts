@@ -225,8 +225,21 @@ class SubtitleOverlay {
         color: #f8fafc;
         cursor: grab;
         pointer-events: auto;
+        touch-action: none;
         user-select: text;
         font-family: "Vazirmatn", "Vazir", "Segoe UI", Tahoma, system-ui, sans-serif;
+      }
+      @media (max-width: 600px) {
+        .avadub-pill {
+          flex-wrap: wrap;
+          justify-content: center;
+          max-width: 94vw;
+          padding: 5px 8px;
+        }
+        .avadub-box {
+          padding: 9px 13px;
+          max-width: 94vw;
+        }
       }
       .avadub-box.visible {
         display: flex;
@@ -379,39 +392,40 @@ class SubtitleOverlay {
 
   private enableDrag(host: HTMLElement, handle: HTMLElement): void {
     let dragging = false;
+    let activePointerId: number | null = null;
     let startX = 0;
     let startY = 0;
     let origLeft = 0;
     let origTop = 0;
 
-    handle.addEventListener('mousedown', (e: MouseEvent) => {
-      if (e.button !== 0) return;
+    const beginDrag = (clientX: number, clientY: number) => {
       dragging = true;
       const rect = host.getBoundingClientRect();
       host.style.left = `${rect.left}px`;
       host.style.top = `${rect.top}px`;
       host.style.bottom = 'auto';
       host.style.transform = 'none';
-      startX = e.clientX;
-      startY = e.clientY;
+      startX = clientX;
+      startY = clientY;
       origLeft = rect.left;
       origTop = rect.top;
       handle.style.cursor = 'grabbing';
-    });
+    };
 
-    window.addEventListener('mousemove', (e: MouseEvent) => {
+    const moveDrag = (clientX: number, clientY: number) => {
       if (!dragging) return;
-      const dx = e.clientX - startX;
-      const dy = e.clientY - startY;
+      const dx = clientX - startX;
+      const dy = clientY - startY;
       const nextLeft = Math.max(8, Math.min(window.innerWidth - 80, origLeft + dx));
       const nextTop = Math.max(8, Math.min(window.innerHeight - 50, origTop + dy));
       host.style.left = `${nextLeft}px`;
       host.style.top = `${nextTop}px`;
-    });
+    };
 
-    window.addEventListener('mouseup', () => {
+    const endDrag = () => {
       if (!dragging) return;
       dragging = false;
+      activePointerId = null;
       handle.style.cursor = 'grab';
       try {
         const rect = host.getBoundingClientRect();
@@ -422,7 +436,31 @@ class SubtitleOverlay {
       } catch {
         // Ignore storage errors
       }
+    };
+
+    // Unified Pointer Events support desktop mouse, Windows pen, and Android/iOS touchscreens
+    handle.addEventListener('pointerdown', (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      activePointerId = e.pointerId;
+      try {
+        handle.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore in jsdom
+      }
+      beginDrag(e.clientX, e.clientY);
     });
+
+    window.addEventListener('pointermove', (e: PointerEvent) => {
+      if (activePointerId !== null && e.pointerId !== activePointerId) return;
+      moveDrag(e.clientX, e.clientY);
+    });
+
+    window.addEventListener('pointerup', (e: PointerEvent) => {
+      if (activePointerId !== null && e.pointerId !== activePointerId) return;
+      endDrag();
+    });
+
+    window.addEventListener('pointercancel', endDrag);
   }
 
   showStatus(status: SessionStatus, detail: string, isRunning: boolean): void {
