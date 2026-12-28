@@ -1,3 +1,5 @@
+import { pcmToWavBuffer, wrapPcm16ToWav } from '../audio/wav';
+import { GEMINI_TTS_VOICES } from '../shared/cloud-catalog';
 import { normalizePersianText } from '../shared/persian';
 import { colloquializeIranianPersian } from '../shared/persian-g2p';
 import {
@@ -10,7 +12,7 @@ import {
   type LanguageCode,
   type TargetLanguageCode,
 } from '../shared/types';
-import { pcmToWavBuffer } from './local-tts';
+export { GEMINI_TTS_VOICES, wrapPcm16ToWav };
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const DEFAULT_GEMINI_TEXT_MODEL = 'gemini-2.5-flash-lite';
@@ -75,14 +77,6 @@ export function parseGeminiRateLimit(errorText: string): ParsedRateLimit {
   };
 }
 
-export const GEMINI_TTS_VOICES = [
-  { id: 'Aoede', labelEn: 'Aoede (Warm Female)', labelFa: 'Aoede (زن — گرم و طبیعی)' },
-  { id: 'Kore', labelEn: 'Kore (Clear Female)', labelFa: 'Kore (زن — شفاف)' },
-  { id: 'Puck', labelEn: 'Puck (Friendly Male)', labelFa: 'Puck (مرد — صمیمی)' },
-  { id: 'Charon', labelEn: 'Charon (Deep Male)', labelFa: 'Charon (مرد — عمیق)' },
-  { id: 'Fenrir', labelEn: 'Fenrir (Energetic Male)', labelFa: 'Fenrir (مرد — پرانرژی)' },
-] as const;
-
 function arrayBufferToBase64(buf: ArrayBuffer): string {
   const bytes = new Uint8Array(buf);
   let binary = '';
@@ -100,36 +94,6 @@ function base64ToUint8Array(b64: string): Uint8Array {
     out[i] = bin.charCodeAt(i);
   }
   return out;
-}
-
-/**
- * Wraps raw 16-bit signed little-endian mono PCM (returned by Gemini TTS at 24 kHz)
- * into a standard 44-byte RIFF WAV ArrayBuffer playable by Web Audio API.
- */
-export function wrapPcm16ToWav(pcmBytes: Uint8Array, sampleRate = 24000): ArrayBuffer {
-  const headerBytes = 44;
-  const buf = new ArrayBuffer(headerBytes + pcmBytes.byteLength);
-  const view = new DataView(buf);
-  const writeAscii = (off: number, str: string) => {
-    for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
-  };
-
-  writeAscii(0, 'RIFF');
-  view.setUint32(4, buf.byteLength - 8, true);
-  writeAscii(8, 'WAVE');
-  writeAscii(12, 'fmt ');
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true); // PCM
-  view.setUint16(22, 1, true); // mono
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  writeAscii(36, 'data');
-  view.setUint32(40, pcmBytes.byteLength, true);
-
-  new Uint8Array(buf, headerBytes).set(pcmBytes);
-  return buf;
 }
 
 function parseSampleRateFromMime(mimeType?: string): number {

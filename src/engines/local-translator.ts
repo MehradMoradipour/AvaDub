@@ -1,5 +1,11 @@
 import { pipeline } from '@huggingface/transformers';
+import {
+  checkChromeTranslatorSupport,
+  type ChromeTranslatorSession,
+  getChromeTranslatorApi,
+} from '../shared/chrome-translator';
 import { normalizePersianText } from '../shared/persian';
+export { checkChromeTranslatorSupport };
 import { colloquializeIranianPersian } from '../shared/persian-g2p';
 import { buildTtsTranslationSystemPrompt } from '../shared/prompts';
 import type { ProgressCallback, TranslatorEngine } from '../shared/providers';
@@ -31,22 +37,6 @@ function isGpuMemoryOrDeviceError(err: unknown): boolean {
   );
 }
 
-interface ChromeTranslatorSession {
-  translate(input: string): Promise<string>;
-  destroy?: () => void;
-}
-
-interface ChromeTranslatorApi {
-  availability(options: {
-    sourceLanguage: string;
-    targetLanguage: string;
-  }): Promise<'readily' | 'available' | 'downloadable' | 'downloading' | 'unavailable'>;
-  create(options: {
-    sourceLanguage: string;
-    targetLanguage: string;
-  }): Promise<ChromeTranslatorSession>;
-}
-
 interface WebLlmChatCompletion {
   choices?: Array<{ message?: { content?: string | null } }>;
 }
@@ -71,28 +61,6 @@ type MtPipelineFn = (
   text: string,
   options?: Record<string, unknown>
 ) => Promise<Array<{ translation_text?: string }> | { translation_text?: string }>;
-
-function getChromeTranslatorApi(): ChromeTranslatorApi | null {
-  const g = globalThis as unknown as { Translator?: ChromeTranslatorApi };
-  return g.Translator ?? null;
-}
-
-export async function checkChromeTranslatorSupport(
-  sourceLang: Exclude<LanguageCode, 'auto'> = 'en',
-  targetLang: Exclude<LanguageCode, 'auto'> = 'fa'
-): Promise<boolean> {
-  const api = getChromeTranslatorApi();
-  if (!api || typeof api.availability !== 'function') return false;
-  try {
-    const status = await api.availability({
-      sourceLanguage: sourceLang,
-      targetLanguage: targetLang,
-    });
-    return status !== 'unavailable';
-  } catch {
-    return false;
-  }
-}
 
 function cleanLlmTranslation(raw: string): string {
   return (

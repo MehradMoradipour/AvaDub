@@ -2,10 +2,10 @@ import {
   AZURE_SPEECH_REGIONS,
   AZURE_TTS_VOICES,
   ELEVENLABS_VOICES,
+  GEMINI_TTS_VOICES,
   OPENAI_TTS_VOICES,
-} from '../engines/cloud-providers';
-import { GEMINI_TTS_VOICES } from '../engines/gemini-engine';
-import { formatBytes } from '../engines/model-cache';
+} from '../shared/cloud-catalog';
+import { formatBytes } from '../shared/format';
 import { getDirection, getTranslations } from '../shared/i18n';
 import { buildGitHubIssueUrl, formatLogsAsReport } from '../shared/logger';
 import { isRtlLanguage } from '../shared/persian';
@@ -54,6 +54,12 @@ let settings: AvaDubSettings = { ...DEFAULT_SETTINGS };
 let state: ExtensionStateSnapshot | null = null;
 let activeTab: PopupTab = isFullSettingsPage ? 'models' : 'live';
 let onboardingDismissed = false;
+
+// Render diff guards prevent tearing down untouched DOM trees on state updates
+let lastTranscriptSig = '';
+let lastLogsSig = '';
+let lastPresetsSig = '';
+let fallbackPollTimer: number | null = null;
 
 function showError(message: string | null): void {
   const wrap = byId('error-wrap');
@@ -448,8 +454,12 @@ function renderStageRow(stage: PipelineStage, modelId: string): void {
 
 function renderPresets(): void {
   const t = getTranslations(settings.uiLanguage);
-  const container = byId<HTMLDivElement>('tier-list');
   const recommended = state?.hardware?.recommendedTier ?? 'balanced';
+  const sig = `${settings.uiLanguage}|${settings.tier}|${recommended}`;
+  if (sig === lastPresetsSig) return;
+  lastPresetsSig = sig;
+
+  const container = byId<HTMLDivElement>('tier-list');
   container.innerHTML = '';
 
   byId('lbl-preset-desc').textContent = t.tiers[settings.tier].subtitle;
@@ -478,8 +488,13 @@ function renderPresets(): void {
 
 function renderLogs(): void {
   const t = getTranslations(settings.uiLanguage);
-  const box = byId('logs-list');
   const logs = state?.logs ?? [];
+  const lastLog = logs[logs.length - 1];
+  const sig = `${settings.uiLanguage}|${logs.length}|${lastLog?.ts ?? 0}|${lastLog?.message ?? ''}`;
+  if (sig === lastLogsSig) return;
+  lastLogsSig = sig;
+
+  const box = byId('logs-list');
   box.innerHTML = '';
 
   if (logs.length === 0) {
@@ -490,7 +505,9 @@ function renderLogs(): void {
     return;
   }
 
-  for (const entry of [...logs].reverse().slice(0, 60)) {
+  const frag = document.createDocumentFragment();
+  for (let i = logs.length - 1, count = 0; i >= 0 && count < 60; i--, count++) {
+    const entry = logs[i];
     const line = document.createElement('div');
     line.className = `log-line ${entry.level}`;
     const time = new Date(entry.ts).toISOString().slice(11, 19);
@@ -502,8 +519,9 @@ function renderLogs(): void {
           .join(' ')
       : '';
     line.textContent = `[${time}] [${entry.scope}] ${entry.message}${meta}`;
-    box.appendChild(line);
+    frag.appendChild(line);
   }
+  box.appendChild(frag);
 }
 
 function renderI18n(): void {
@@ -877,37 +895,63 @@ function renderState(): void {
     showError(state.lastError);
   }
 
-  const list = byId('transcript-list');
-  list.innerHTML = '';
   const items = state?.recentSubtitles ?? [];
-  if (items.length === 0) {
-    const empty = document.createElement('p');
-    empty.className = 'feed-empty';
-    empty.textContent = t.noTranscriptYet;
-    list.appendChild(empty);
-  } else {
-    for (const item of items) {
-      const card = document.createElement('div');
-      card.className = 'feed-item';
+  const transcriptSig =
+    items.length === 0
+      ? `empty|${settings.uiLanguage}`
+      : `${settings.uiLanguage}|${items.length}|${items[0].id}|${items[items.length - 1].id}`;
+  if (transcriptSig !== lastTranscriptSig) {
+    lastTranscriptSig = transcriptSig;
+    const list = byId('transcript-list');
+    list.innerHTML = '';
+    if (items.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'feed-empty';
+      empty.textContent = t.noTranscriptYet;
+      list.appendChild(empty);
+    } else {
+      const frag = document.createDocumentFragment();
+      for (const item of items) {
+        const card = document.createElement('div');
+        card.className = 'feed-item';
 
-      const target = document.createElement('div');
-      target.className = 'feed-target';
-      target.dir = isRtlLanguage(item.targetLang) ? 'rtl' : 'ltr';
-      target.textContent = item.translatedText;
-      card.appendChild(target);
+        const target = document.createElement('div');
+        target.className = 'feed-target';
+        target.dir = isRtlLanguage(item.targetLang) ? 'rtl' : 'ltr';
+        target.textContent = item.translatedText;
+        card.appendChild(target);
 
-      const src = document.createElement('div');
-      src.className = 'feed-source';
-      src.dir = isRtlLanguage(item.sourceLang) ? 'rtl' : 'ltr';
-      src.textContent = `${item.sourceText} • ${formatMs(item.latencyMs)}`;
-      card.appendChild(src);
+        const src = document.createElement('div');
+        src.className = 'feed-source';
+        src.dir = isRtlLanguage(item.sourceLang) ? 'rtl' : 'ltr';
+        src.textContent = `${item.sourceText} • ${formatMs(item.latencyMs)}`;
+        card.appendChild(src);
 
-      list.appendChild(card);
+        frag.appendChild(card);
+      }
+      list.appendChild(frag);
     }
   }
 
   if (activeTab === 'logs') {
     renderLogs();
+  }
+  syncAdaptiveFallbackPoller();
+}
+
+/**
+ * Push updates arrive via chrome.runtime.onMessage (OFFSCREEN_STATE_EVENT).
+ * Only run a gentle 1500 ms fallback poll while actively running/downloading (0 polling when idle!).
+ */
+function syncAdaptiveFallbackPoller(): void {
+  const active = Boolean(state?.isRunning || state?.isDownloading);
+  if (active && fallbackPollTimer === null) {
+    fallbackPollTimer = window.setInterval(() => {
+      void syncState();
+    }, 1500);
+  } else if (!active && fallbackPollTimer !== null) {
+    window.clearInterval(fallbackPollTimer);
+    fallbackPollTimer = null;
   }
 }
 
@@ -1222,20 +1266,32 @@ function bindEvents(): void {
     void updateSettings({ useYoutubeCaptions: (e.target as HTMLInputElement).checked });
   });
 
+  let sliderSaveTimer: number | undefined;
+  const debouncedSliderPatch = (patch: Partial<AvaDubSettings>) => {
+    settings = { ...settings, ...patch };
+    window.clearTimeout(sliderSaveTimer);
+    sliderSaveTimer = window.setTimeout(() => {
+      void chrome.runtime.sendMessage({
+        type: 'AVADUB_UPDATE_SETTINGS',
+        settings: patch,
+      } satisfies RuntimeMessage);
+    }, 80);
+  };
+
   byId<HTMLInputElement>('range-orig-vol').addEventListener('input', (e) => {
     const v = Number((e.target as HTMLInputElement).value) / 100;
     byId('val-orig-vol').textContent = `${Math.round(v * 100)}%`;
-    void updateSettings({ originalVolume: v });
+    debouncedSliderPatch({ originalVolume: v });
   });
   byId<HTMLInputElement>('range-dub-vol').addEventListener('input', (e) => {
     const v = Number((e.target as HTMLInputElement).value) / 100;
     byId('val-dub-vol').textContent = `${Math.round(v * 100)}%`;
-    void updateSettings({ dubVolume: v });
+    debouncedSliderPatch({ dubVolume: v });
   });
   byId<HTMLInputElement>('range-dub-rate').addEventListener('input', (e) => {
     const v = Number((e.target as HTMLInputElement).value) / 100;
     byId('val-dub-rate').textContent = `${v.toFixed(2)}x`;
-    void updateSettings({ dubRate: v });
+    debouncedSliderPatch({ dubRate: v });
   });
 
   byId<HTMLSelectElement>('select-asr-model').addEventListener('change', (e) => {
@@ -1425,9 +1481,35 @@ async function init(): Promise<void> {
       .then(() => syncState());
   }
 
-  window.setInterval(() => {
-    void syncState();
-  }, 400);
+  // Real-time push updates from Offscreen Document (zero polling when idle!)
+  if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
+    chrome.runtime.onMessage.addListener((message: RuntimeMessage) => {
+      if (message.type === 'OFFSCREEN_STATE_EVENT' && state) {
+        state = {
+          ...state,
+          ...message.state,
+          models: message.state.models
+            ? { ...state.models, ...message.state.models }
+            : state.models,
+        };
+        renderPresets();
+        renderState();
+      } else if (message.type === 'OFFSCREEN_SUBTITLE_EVENT' && state) {
+        state = {
+          ...state,
+          recentSubtitles: [message.subtitle, ...state.recentSubtitles].slice(0, 8),
+        };
+        renderState();
+      }
+    });
+  }
+
+  window.addEventListener('unload', () => {
+    if (fallbackPollTimer !== null) {
+      window.clearInterval(fallbackPollTimer);
+      fallbackPollTimer = null;
+    }
+  });
 }
 
 void init();

@@ -21,70 +21,105 @@ const ZEB = '\u064E'; // َ (a)
 const ZIR = '\u0650'; // ِ (e / Ezafe)
 const PISH = '\u064F'; // ُ (o)
 
+const TOKEN_SPLIT_RE = /(\s+|[،؛؟!.,:;()«»\-]+)/;
+const WHITESPACE_ONLY_RE = /^\s+$/;
+const PISH_ZIR_RE = new RegExp(`${PISH}${ZIR}`, 'g');
+
+const COLLOQUIAL_WORD_MAP: Record<string, string> = {
+  می‌شود: 'می‌شه',
+  نمی‌شود: 'نمی‌شه',
+  می‌کند: 'می‌کنه',
+  نمی‌کند: 'نمی‌کنه',
+  می‌کنند: 'می‌کنن',
+  نمی‌کنند: 'نمی‌کنن',
+  می‌توانم: 'می‌تونم',
+  نمی‌توانم: 'نمی‌تونم',
+  می‌توانی: 'می‌تونی',
+  می‌تواند: 'می‌تونه',
+  نمی‌تواند: 'نمی‌تونه',
+  می‌توانیم: 'می‌تونیم',
+  نمی‌توانیم: 'نمی‌تونیم',
+  می‌توانید: 'می‌تونید',
+  نمی‌توانید: 'نمی‌تونید',
+  می‌توانند: 'می‌تونن',
+  می‌خواهم: 'می‌خوام',
+  نمی‌خواهم: 'نمی‌خوام',
+  می‌خواهی: 'می‌خوای',
+  می‌خواهد: 'می‌خواد',
+  نمی‌خواهد: 'نمی‌خواد',
+  می‌خواهیم: 'می‌خوایم',
+  نمی‌خواهیم: 'نمی‌خوایم',
+  می‌خواهید: 'می‌خواید',
+  نمی‌خواهید: 'نمی‌خواید',
+  می‌خواهند: 'می‌خوان',
+  می‌دهم: 'می‌دم',
+  می‌دهد: 'می‌ده',
+  می‌دهیم: 'می‌دیم',
+  می‌دهید: 'می‌دید',
+  می‌دهند: 'می‌دن',
+  می‌گویم: 'می‌گم',
+  می‌گوید: 'می‌گه',
+  می‌گوییم: 'می‌گیم',
+  می‌گویید: 'می‌گید',
+  می‌گویند: 'می‌گن',
+  می‌باشد: 'هست',
+  نمی‌باشد: 'نیست',
+  بدهید: 'بدید',
+  بگذارید: 'بذارید',
+  بروید: 'برید',
+  برویم: 'بریم',
+  بیایید: 'بیاید',
+  بسیار: 'خیلی',
+  چگونه: 'چطوری',
+  اینها: 'اینا',
+  این‌ها: 'اینا',
+  آنها: 'اونا',
+  آن‌ها: 'اونا',
+  همچنان: 'همین‌طور',
+  استین: 'هستید',
+  هستین: 'هستید',
+};
+
+const PRONOUNCED_FINAL_H = new Set([
+  'ده', 'نه', 'به', 'مه', 'ره', 'شبیه', 'توجیه', 'تنبیه', 'فقیه', 'مکروه', 'اندوه', 'گروه', 'کوه',
+]);
+
+const LATIN_DIGRAPHS: ReadonlyArray<readonly [string, string]> = [
+  ['tion', 'شِن'],
+  ['sion', 'ژِن'],
+  ['ch', 'چ'],
+  ['sh', 'ش'],
+  ['th', 'ت'],
+  ['ph', 'ف'],
+  ['kh', 'خ'],
+  ['gh', 'ق'],
+  ['zh', 'ژ'],
+  ['oo', 'و'],
+  ['ee', 'ی'],
+  ['ea', 'ی'],
+  ['ou', 'او'],
+  ['ai', 'اِی'],
+  ['ay', 'اِی'],
+  ['ck', 'ک'],
+  ['qu', 'کو'],
+];
+
+const LATIN_SINGLES: Record<string, string> = {
+  a: 'ا', b: 'ب', c: 'ک', d: 'د', e: 'ِ', f: 'ف', g: 'گ', h: 'ه',
+  i: 'ی', j: 'ج', k: 'ک', l: 'ل', m: 'م', n: 'ن', o: 'و', p: 'پ',
+  q: 'ک', r: 'ر', s: 'س', t: 'ت', u: 'و', v: 'و', w: 'و', x: 'کس',
+  y: 'ی', z: 'ز',
+};
+
 /**
  * Converts stiff formal/literary or Dari-leaning verb & lexical forms into
  * authentic everyday Iranian Persian (فارسی محاوره‌ای ایران / تهرانی) for TTS dubbing.
  */
 export function colloquializeIranianPersian(input: string): string {
   if (!input) return '';
-  const wordMap: Record<string, string> = {
-    می‌شود: 'می‌شه',
-    نمی‌شود: 'نمی‌شه',
-    می‌کند: 'می‌کنه',
-    نمی‌کند: 'نمی‌کنه',
-    می‌کنند: 'می‌کنن',
-    نمی‌کنند: 'نمی‌کنن',
-    می‌توانم: 'می‌تونم',
-    نمی‌توانم: 'نمی‌تونم',
-    می‌توانی: 'می‌تونی',
-    می‌تواند: 'می‌تونه',
-    نمی‌تواند: 'نمی‌تونه',
-    می‌توانیم: 'می‌تونیم',
-    نمی‌توانیم: 'نمی‌تونیم',
-    می‌توانید: 'می‌تونید',
-    نمی‌توانید: 'نمی‌تونید',
-    می‌توانند: 'می‌تونن',
-    می‌خواهم: 'می‌خوام',
-    نمی‌خواهم: 'نمی‌خوام',
-    می‌خواهی: 'می‌خوای',
-    می‌خواهد: 'می‌خواد',
-    نمی‌خواهد: 'نمی‌خواد',
-    می‌خواهیم: 'می‌خوایم',
-    نمی‌خواهیم: 'نمی‌خوایم',
-    می‌خواهید: 'می‌خواید',
-    نمی‌خواهید: 'نمی‌خواید',
-    می‌خواهند: 'می‌خوان',
-    می‌دهم: 'می‌دم',
-    می‌دهد: 'می‌ده',
-    می‌دهیم: 'می‌دیم',
-    می‌دهید: 'می‌دید',
-    می‌دهند: 'می‌دن',
-    می‌گویم: 'می‌گم',
-    می‌گوید: 'می‌گه',
-    می‌گوییم: 'می‌گیم',
-    می‌گویید: 'می‌گید',
-    می‌گویند: 'می‌گن',
-    می‌باشد: 'هست',
-    نمی‌باشد: 'نیست',
-    بدهید: 'بدید',
-    بگذارید: 'بذارید',
-    بروید: 'برید',
-    برویم: 'بریم',
-    بیایید: 'بیاید',
-    بسیار: 'خیلی',
-    چگونه: 'چطوری',
-    اینها: 'اینا',
-    این‌ها: 'اینا',
-    آنها: 'اونا',
-    آن‌ها: 'اونا',
-    همچنان: 'همین‌طور',
-    استین: 'هستید',
-    هستین: 'هستید',
-  };
-
   return input
-    .split(/(\s+|[،؛؟!.,:;()«»\-]+)/)
-    .map((tok) => (PERSIAN_WORD_RE.test(tok) ? (wordMap[tok] ?? tok) : tok))
+    .split(TOKEN_SPLIT_RE)
+    .map((tok) => (PERSIAN_WORD_RE.test(tok) ? (COLLOQUIAL_WORD_MAP[tok] ?? tok) : tok))
     .join('');
 }
 
@@ -514,9 +549,6 @@ export function appendEzafe(vocalizedWord: string, rawWord: string): string {
   }
 
   // Silent ه (e.g. صفحه، دکمه، کلمه، نسخه، مرحله) -> یِ; exclude pronounced final ه (ماه، راه، فروشگاه، ده، شبیه)
-  const PRONOUNCED_FINAL_H = new Set([
-    'ده', 'نه', 'به', 'مه', 'ره', 'شبیه', 'توجیه', 'تنبیه', 'فقیه', 'مکروه', 'اندوه', 'گروه', 'کوه',
-  ]);
   const endsInAhOrOh = rawWord.endsWith('اه') || rawWord.endsWith('وه');
   if (rawWord.endsWith('ه') && !PRONOUNCED_FINAL_H.has(rawWord) && !endsInAhOrOh) {
     return `${vocalizedWord}\u200Cی${ZIR}`;
@@ -568,7 +600,7 @@ export function vocalizePersianForTts(
     .replace(/\bیک\b/g, 'یِک');
 
   // 2. Tokenize preserving punctuation so Ezafe never crosses commas/periods
-  const tokens = text.split(/(\s+|[،؛؟!.,:;()«»\-]+)/).filter((t) => t.length > 0);
+  const tokens = text.split(TOKEN_SPLIT_RE).filter((t) => t.length > 0);
   const wordIndices: number[] = [];
   for (let i = 0; i < tokens.length; i++) {
     if (PERSIAN_WORD_RE.test(tokens[i])) {
@@ -579,7 +611,7 @@ export function vocalizePersianForTts(
   // Helper: check if only whitespace sits between two word token indices
   const isAdjacentWords = (idxA: number, idxB: number): boolean => {
     for (let k = idxA + 1; k < idxB; k++) {
-      if (!/^\s+$/.test(tokens[k])) return false;
+      if (!WHITESPACE_ONLY_RE.test(tokens[k])) return false;
     }
     return true;
   };
@@ -641,7 +673,7 @@ export function vocalizePersianForTts(
     tokens[idx] = vocalized;
   }
 
-  return tokens.join('').replace(new RegExp(`${PISH}${ZIR}`, 'g'), ZIR);
+  return tokens.join('').replace(PISH_ZIR_RE, ZIR);
 }
 
 const FA_ONES = [
@@ -747,38 +779,11 @@ export function transliterateLatinToPersianPhonetic(word: string): string {
   }
 
   const lower = clean.toLowerCase();
-  const digraphs: Array<[string, string]> = [
-    ['tion', 'شِن'],
-    ['sion', 'ژِن'],
-    ['ch', 'چ'],
-    ['sh', 'ش'],
-    ['th', 'ت'],
-    ['ph', 'ف'],
-    ['kh', 'خ'],
-    ['gh', 'ق'],
-    ['zh', 'ژ'],
-    ['oo', 'و'],
-    ['ee', 'ی'],
-    ['ea', 'ی'],
-    ['ou', 'او'],
-    ['ai', 'اِی'],
-    ['ay', 'اِی'],
-    ['ck', 'ک'],
-    ['qu', 'کو'],
-  ];
-
-  const singles: Record<string, string> = {
-    a: 'ا', b: 'ب', c: 'ک', d: 'د', e: 'ِ', f: 'ف', g: 'گ', h: 'ه',
-    i: 'ی', j: 'ج', k: 'ک', l: 'ل', m: 'م', n: 'ن', o: 'و', p: 'پ',
-    q: 'ک', r: 'ر', s: 'س', t: 'ت', u: 'و', v: 'و', w: 'و', x: 'کس',
-    y: 'ی', z: 'ز',
-  };
-
   let out = '';
   let i = 0;
   while (i < lower.length) {
     let matched = false;
-    for (const [pat, rep] of digraphs) {
+    for (const [pat, rep] of LATIN_DIGRAPHS) {
       if (lower.startsWith(pat, i)) {
         out += rep;
         i += pat.length;
@@ -797,7 +802,7 @@ export function transliterateLatinToPersianPhonetic(word: string): string {
     } else if (ch === 'e' && i === lower.length - 1 && lower.length > 2) {
       // Silent final 'e' in English (e.g. "store", "code", "stripe")
     } else {
-      out += singles[ch] ?? '';
+      out += LATIN_SINGLES[ch] ?? '';
     }
     i++;
   }

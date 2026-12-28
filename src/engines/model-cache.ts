@@ -1,5 +1,7 @@
+import { formatBytes } from '../shared/format';
 import { ALL_LOCAL_MODEL_IDS, findModelOption } from '../shared/tiers';
 import type { CachedModelInfo, StorageInventory } from '../shared/types';
+export { formatBytes };
 
 export const TRANSFORMERS_CACHE_NAME = 'transformers-cache';
 export const WEBLLM_CACHE_NAMES = ['webllm/model', 'webllm/config', 'webllm/wasm'] as const;
@@ -7,14 +9,32 @@ export const PIPER_OPFS_DIR = 'avadub-piper';
 export const VAD_OPFS_DIR = 'avadub-vad';
 export const G2P_OPFS_DIR = 'avadub-g2p';
 
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toFixed(0)} KB`;
-  const mb = kb / 1024;
-  if (mb < 1024) return `${mb.toFixed(1)} MB`;
-  return `${(mb / 1024).toFixed(2)} GB`;
+const TRANSFORMERS_MATCHERS = ALL_LOCAL_MODEL_IDS.filter((id) => id.includes('/')).map((id) => ({
+  id,
+  needle: `/${id}/`,
+}));
+
+const WEBLLM_MATCHERS = ALL_LOCAL_MODEL_IDS.filter(
+  (id) => !id.includes('/') && id.includes('MLC')
+).map((id) => ({
+  id,
+  needle: id.replace(/-\d+k$/i, ''),
+}));
+
+async function measureCacheEntrySize(cache: Cache, req: Request): Promise<number> {
+  try {
+    const res = await cache.match(req);
+    if (!res) return 0;
+    const lenHeader = res.headers.get('content-length');
+    if (lenHeader) {
+      const n = Number(lenHeader);
+      if (n > 0) return n;
+    }
+    const blob = await res.clone().blob();
+    return blob.size;
+  } catch {
+    return 0;
+  }
 }
 
 function createEmptyInventory(): StorageInventory {
@@ -44,91 +64,75 @@ function createEmptyInventory(): StorageInventory {
 export async function inspectModelCache(): Promise<StorageInventory> {
   const inv = createEmptyInventory();
 
-  // 1. Scan Transformers.js Cache API entries
+  // 1. Scan Transformers.js & WebLLM Cache API entries in parallel
   if (typeof caches !== 'undefined') {
-    try {
-      const cache = await caches.open(TRANSFORMERS_CACHE_NAME);
-      const requests = await cache.keys();
-
-      for (const req of requests) {
-        const matchedId = ALL_LOCAL_MODEL_IDS.find(
-          (id) => id.includes('/') && req.url.includes(`/${id}/`)
-        );
-        if (!matchedId) continue;
-
-        let size = 0;
-        try {
-          const res = await cache.match(req);
-          if (res) {
-            const lenHeader = res.headers.get('content-length');
-            if (lenHeader && Number(lenHeader) > 0) {
-              size = Number(lenHeader);
-            } else {
-              const blob = await res.clone().blob();
-              size = blob.size;
+    const scanTransformers = async () => {
+      try {
+        const cache = await caches.open(TRANSFORMERS_CACHE_NAME);
+        const requests = await cache.keys();
+        const matched: Array<{ req: Request; modelId: string }> = [];
+        for (const req of requests) {
+          const url = req.url;
+          for (const m of TRANSFORMERS_MATCHERS) {
+            if (url.includes(m.needle)) {
+              matched.push({ req, modelId: m.id });
+              break;
             }
           }
-        } catch {
-          // Keep size 0 if response unreadable
         }
-
-        const entry = inv.models[matchedId];
-        if (entry) {
+        const sizes = await Promise.all(
+          matched.map((item) => measureCacheEntrySize(cache, item.req))
+        );
+        for (let i = 0; i < matched.length; i++) {
+          const entry = inv.models[matched[i].modelId];
+          if (!entry) continue;
           entry.fileCount += 1;
-          entry.bytes += size;
-          // Require at least one substantial ONNX/weight file (> 5 MB) to count as downloaded
+          entry.bytes += sizes[i];
           if (entry.bytes > 5 * 1024 * 1024) {
             entry.cached = true;
           }
         }
+      } catch {
+        // Cache API unavailable in restricted environments
       }
-    } catch {
-      // Cache API unavailable in restricted environments
-    }
+    };
 
-    // 1b. Scan WebLLM sharded WebGPU Cache API entries ('webllm/model', 'webllm/config')
-    for (const bucketName of WEBLLM_CACHE_NAMES) {
+    const scanWebLlmBucket = async (bucketName: string) => {
       try {
         const cache = await caches.open(bucketName);
         const requests = await cache.keys();
+        const matched: Array<{ req: Request; modelId: string }> = [];
         for (const req of requests) {
-          const matchedId = ALL_LOCAL_MODEL_IDS.find((id) => {
-            if (id.includes('/') || !id.includes('MLC')) return false;
-            const repoKey = id.replace(/-\d+k$/i, '');
-            return req.url.includes(repoKey);
-          });
-          if (!matchedId) continue;
-
-          let size = 0;
-          try {
-            const res = await cache.match(req);
-            if (res) {
-              const lenHeader = res.headers.get('content-length');
-              if (lenHeader && Number(lenHeader) > 0) {
-                size = Number(lenHeader);
-              } else {
-                const blob = await res.clone().blob();
-                size = blob.size;
-              }
+          const url = req.url;
+          for (const m of WEBLLM_MATCHERS) {
+            if (url.includes(m.needle)) {
+              matched.push({ req, modelId: m.id });
+              break;
             }
-          } catch {
-            // Keep size 0 if unreadable
           }
-
-          const entry = inv.models[matchedId];
-          if (entry) {
-            entry.fileCount += 1;
-            entry.bytes += size;
-            // WebLLM shards are ~30-50 MB each; > 50 MB confirms weights are cached
-            if (entry.bytes > 50 * 1024 * 1024) {
-              entry.cached = true;
-            }
+        }
+        const sizes = await Promise.all(
+          matched.map((item) => measureCacheEntrySize(cache, item.req))
+        );
+        for (let i = 0; i < matched.length; i++) {
+          const entry = inv.models[matched[i].modelId];
+          if (!entry) continue;
+          entry.fileCount += 1;
+          entry.bytes += sizes[i];
+          // WebLLM shards are ~30-50 MB each; > 50 MB confirms weights are cached
+          if (entry.bytes > 50 * 1024 * 1024) {
+            entry.cached = true;
           }
         }
       } catch {
         // Bucket does not exist yet
       }
-    }
+    };
+
+    await Promise.all([
+      scanTransformers(),
+      ...WEBLLM_CACHE_NAMES.map((b) => scanWebLlmBucket(b)),
+    ]);
   }
 
   // 2. Scan Piper TTS OPFS directory

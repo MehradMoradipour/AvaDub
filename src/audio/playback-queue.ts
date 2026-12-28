@@ -1,5 +1,6 @@
 export interface QueuedAudioItem {
   id: string;
+  wavBuffer?: ArrayBuffer;
   blob?: Blob;
   audioBuffer?: AudioBuffer;
   rate: number;
@@ -105,7 +106,10 @@ export class DubPlaybackQueue {
     }
 
     let buffer = item.audioBuffer;
-    if (!buffer && item.blob) {
+    if (!buffer && item.wavBuffer) {
+      // Decode directly from ArrayBuffer without Blob -> arrayBuffer round-trip
+      buffer = await ctx.decodeAudioData(item.wavBuffer.slice(0));
+    } else if (!buffer && item.blob) {
       const arrayBuf = await item.blob.arrayBuffer();
       buffer = await ctx.decodeAudioData(arrayBuf.slice(0));
     }

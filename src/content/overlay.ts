@@ -479,7 +479,10 @@ class SubtitleOverlay {
 
   show(subtitle: SubtitlePayload, settings: AvaDubSettings): void {
     this.currentSettings = { ...settings };
-    this.localSubtitles = [...this.localSubtitles, subtitle].slice(-300);
+    this.localSubtitles.push(subtitle);
+    if (this.localSubtitles.length > 300) {
+      this.localSubtitles.splice(0, this.localSubtitles.length - 300);
+    }
 
     if (!settings.enableSubtitles) {
       this.box?.classList.remove('visible');
@@ -722,28 +725,28 @@ function startYouTubeBridgeListeners(): void {
   });
 }
 
+function stopVideoSyncPoller(): void {
+  if (syncPollerId !== null) {
+    window.clearInterval(syncPollerId);
+    syncPollerId = null;
+  }
+}
+
 function startVideoSyncPoller(): void {
+  if (syncPollerId !== null) return;
   syncPollerId = window.setInterval(() => {
     try {
-      if (typeof chrome === 'undefined' || !chrome.runtime?.id) {
-        if (syncPollerId !== null) {
-          window.clearInterval(syncPollerId);
-          syncPollerId = null;
-        }
+      if (typeof chrome === 'undefined' || !chrome.runtime?.id || !isSessionActiveOnTab) {
+        stopVideoSyncPoller();
         return;
       }
-      if (isSessionActiveOnTab) {
-        bindPrimaryVideoSync();
-        const v = getPrimaryVideo();
-        if (v && !v.paused) {
-          emitVideoSync(v, 'timeupdate');
-        }
+      bindPrimaryVideoSync();
+      const v = getPrimaryVideo();
+      if (v && !v.paused) {
+        emitVideoSync(v, 'timeupdate');
       }
     } catch {
-      if (syncPollerId !== null) {
-        window.clearInterval(syncPollerId);
-        syncPollerId = null;
-      }
+      stopVideoSyncPoller();
     }
   }, 300);
 }
@@ -773,7 +776,9 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
       isSessionActiveOnTab = message.isRunning;
       if (message.isRunning) {
         bindPrimaryVideoSync();
+        startVideoSyncPoller();
       } else {
+        stopVideoSyncPoller();
         setNativeYouTubeCaptionsHidden(false);
       }
       overlay.showStatus(message.status, message.detail, message.isRunning);
@@ -782,6 +787,7 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
       preferredSourceLang = message.sourceLang || 'en';
       lastVideoIdSent = getCurrentVideoId();
       bindPrimaryVideoSync();
+      startVideoSyncPoller();
       const v = getPrimaryVideo();
       if (v) emitVideoSync(v, 'timeupdate');
       requestYouTubeTranscript(preferredSourceLang);
@@ -792,13 +798,13 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
       overlay.updateSettings(message.settings);
     } else if (message.type === 'CONTENT_CLEAR_SUBTITLE') {
       isSessionActiveOnTab = false;
+      stopVideoSyncPoller();
       setNativeYouTubeCaptionsHidden(false);
       controlActiveVideo('play');
       overlay.clear();
     }
   });
   startYouTubeBridgeListeners();
-  startVideoSyncPoller();
 }
 
 export { SubtitleOverlay };

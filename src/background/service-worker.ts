@@ -10,6 +10,8 @@ const STORAGE_KEY = 'avadub_settings_v1';
 const OFFSCREEN_PATH = 'offscreen.html';
 
 let currentSettings: AvaDubSettings = { ...DEFAULT_SETTINGS };
+let settingsLoaded = false;
+let lastBadgeKey = '';
 let sessionSubtitles: SubtitlePayload[] = [];
 
 let state: ExtensionStateSnapshot = {
@@ -41,29 +43,33 @@ let state: ExtensionStateSnapshot = {
 };
 
 async function loadSettings(): Promise<AvaDubSettings> {
+  if (settingsLoaded) return currentSettings;
   const stored = await chrome.storage.local.get(STORAGE_KEY);
   const raw = stored[STORAGE_KEY] as Partial<AvaDubSettings> | undefined;
   currentSettings = { ...DEFAULT_SETTINGS, ...(raw ?? {}) };
-  // Migrate removed/experimental models back to verified local translators
-  if (
-    currentSettings.mtModelId.startsWith('onnx-community/Qwen') ||
-    currentSettings.mtModelId.startsWith('onnx-community/gemma') ||
-    currentSettings.mtModelId.startsWith('Qwen2.5-') ||
-    currentSettings.mtModelId.startsWith('ollama:')
-  ) {
+  // Migrate removed/experimental legacy non-MLC models back to verified local translators
+  // (Preserve verified sharded WebLLM models such as Qwen2.5-*-Instruct-*-MLC!)
+  const mtId = currentSettings.mtModelId;
+  const isLegacyRemovedMt =
+    mtId.startsWith('onnx-community/Qwen') ||
+    mtId.startsWith('onnx-community/gemma') ||
+    mtId.startsWith('ollama:') ||
+    (mtId.startsWith('Qwen2.5-') && !mtId.includes('-MLC'));
+  if (isLegacyRemovedMt) {
     currentSettings.mtModelId = 'Xenova/nllb-200-distilled-600M';
   }
   // Disable obsolete legacy DOM CC scraper (replaced by 45s Look-Ahead Transcript Engine)
   currentSettings.useYoutubeCaptions = false;
+  settingsLoaded = true;
   return currentSettings;
 }
 
 async function saveSettings(patch: Partial<AvaDubSettings>): Promise<AvaDubSettings> {
-  await loadSettings();
+  if (!settingsLoaded) await loadSettings();
   currentSettings = { ...currentSettings, ...patch };
-  await chrome.storage.local.set({ [STORAGE_KEY]: currentSettings });
   // Disable obsolete legacy DOM CC scraper (replaced by 45s Look-Ahead Transcript Engine)
   currentSettings.useYoutubeCaptions = false;
+  await chrome.storage.local.set({ [STORAGE_KEY]: currentSettings });
   return currentSettings;
 }
 
@@ -150,12 +156,13 @@ async function notifyContentTab(tabId: number, msg: RuntimeMessage): Promise<voi
 }
 
 function updateBadge(isRunning: boolean, isDownloading = false): void {
-  void chrome.action.setBadgeText({
-    text: isRunning ? 'LIVE' : isDownloading ? 'DL' : '',
-  });
-  void chrome.action.setBadgeBackgroundColor({
-    color: isRunning ? '#10b981' : isDownloading ? '#0ea5e9' : '#64748b',
-  });
+  const text = isRunning ? 'LIVE' : isDownloading ? 'DL' : '';
+  const color = isRunning ? '#10b981' : isDownloading ? '#0ea5e9' : '#64748b';
+  const key = `${text}|${color}`;
+  if (key === lastBadgeKey) return;
+  lastBadgeKey = key;
+  void chrome.action.setBadgeText({ text });
+  void chrome.action.setBadgeBackgroundColor({ color });
 }
 
 function getTabStreamId(tabId: number): Promise<string> {
@@ -522,7 +529,10 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       return false;
     }
     case 'OFFSCREEN_SUBTITLE_EVENT': {
-      sessionSubtitles = [...sessionSubtitles, message.subtitle].slice(-500);
+      sessionSubtitles.push(message.subtitle);
+      if (sessionSubtitles.length > 500) {
+        sessionSubtitles.splice(0, sessionSubtitles.length - 500);
+      }
       const nextSubtitles: SubtitlePayload[] = [
         message.subtitle,
         ...state.recentSubtitles,

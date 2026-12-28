@@ -2,6 +2,7 @@ import { DubPlaybackQueue } from '../audio/playback-queue';
 import { SILERO_FRAME_SAMPLES, SileroVadEngine } from '../audio/silero-vad';
 import {
   computeAutoFitRate,
+  computeRms,
   downsampleTo16k,
   VadSpeechChunker,
 } from '../audio/vad-chunker';
@@ -20,13 +21,13 @@ import {
   geminiTranslateText,
   parseGeminiRateLimit,
 } from '../engines/gemini-engine';
-import { checkChromeTranslatorSupport } from '../engines/local-translator';
 import {
   clearAllCachedModels,
   deleteSingleCachedModel,
-  formatBytes,
   inspectModelCache,
 } from '../engines/model-cache';
+import { checkChromeTranslatorSupport } from '../shared/chrome-translator';
+import { formatBytes } from '../shared/format';
 import { RingLogger } from '../shared/logger';
 import { preparePersianForTts } from '../shared/persian';
 import { stripPersianDiacritics } from '../shared/persian-g2p';
@@ -87,6 +88,11 @@ type CreatePiperPhonemizeFn = (moduleArg: {
   print: (line: string) => void;
   printErr: (line: string) => void;
   locateFile: (file: string) => string;
+  getPreloadedPackage?: (name: string, size: number) => ArrayBuffer | null;
+  instantiateWasm?: (
+    imports: WebAssembly.Imports,
+    successCallback: (instance: WebAssembly.Instance) => void
+  ) => Record<string, never>;
 }) => Promise<{ callMain: (args: string[]) => void }>;
 
 class WorkerChannel {
@@ -190,9 +196,18 @@ class OffscreenPipelineController {
 
   private chunker = new VadSpeechChunker();
   private sileroVad = new SileroVadEngine();
-  private pcmBuffer = new Float32Array(0);
+  private pcmScratch = new Float32Array(8192);
+  private pcmScratchLen = 0;
   private vadFrameQueue: Float32Array[] = [];
   private isRunningVad = false;
+  private piperAssetsPromise: Promise<{
+    wasmModule: WebAssembly.Module;
+    dataBuf: ArrayBuffer;
+  }> | null = null;
+  private logsEmitTimer: number | null = null;
+  private lastEmittedAudioLevel = -1;
+  private lastProgressEmitKey = '';
+  private lastProgressEmitAt = 0;
   private vadMode: 'silero-v5' | 'energy-rms' = 'energy-rms';
   private avgPhonemesPerSec = 13.5;
   private playbackQueue: DubPlaybackQueue;
@@ -322,7 +337,20 @@ class OffscreenPipelineController {
     data?: Record<string, string | number | boolean | null | undefined>
   ): void {
     this.logger.push(level, scope, message, data);
-    this.emitState({ logs: this.logger.getAll() });
+    if (level === 'error') {
+      if (this.logsEmitTimer !== null) {
+        clearTimeout(this.logsEmitTimer);
+        this.logsEmitTimer = null;
+      }
+      this.emitState({ logs: this.logger.getAll() });
+      return;
+    }
+    if (this.logsEmitTimer === null) {
+      this.logsEmitTimer = setTimeout(() => {
+        this.logsEmitTimer = null;
+        this.emitState({ logs: this.logger.getAll() });
+      }, 250) as unknown as number;
+    }
   }
 
   private controlVideo(action: 'pause' | 'play'): void {
@@ -336,10 +364,6 @@ class OffscreenPipelineController {
       tabId: this.activeTabId,
       action,
     } satisfies RuntimeMessage);
-  }
-
-  private async ensureWorkers(): Promise<void> {
-    await Promise.all([this.asrWorker.ensure(), this.mtWorker.ensure()]);
   }
 
   private updateTelemetry(patch: Partial<LiveTelemetry>): void {
@@ -389,6 +413,15 @@ class OffscreenPipelineController {
             ? 'downloading'
             : this.telemetry.modelsMemoryState,
     };
+    const progKey = `${p.stage}|${p.modelId}|${effectiveStatus}|${p.progress}`;
+    const now = performance.now();
+    const isTerminal = p.progress >= 100 || effectiveStatus === 'error';
+    if (!isTerminal && progKey === this.lastProgressEmitKey && now - this.lastProgressEmitAt < 180) {
+      return;
+    }
+    this.lastProgressEmitKey = progKey;
+    this.lastProgressEmitAt = now;
+
     this.emitState({
       models: { ...this.models },
       status: this.status,
@@ -884,7 +917,7 @@ class OffscreenPipelineController {
       minSilenceMs: settings.minSilenceMs,
       maxChunkMs: Math.max(4000, Math.round(settings.maxChunkSeconds * 1000)),
     });
-    this.pcmBuffer = new Float32Array(0);
+    this.pcmScratchLen = 0;
     this.vadFrameQueue = [];
 
     // Warm up lightweight 639 KB Silero neural VAD in background (energy RMS runs seamlessly until ready)
@@ -1067,7 +1100,7 @@ class OffscreenPipelineController {
     this.scheduler.clear();
     this.waitingForInitialBuffer = false;
     this.videoPausedByUser = false;
-    this.pcmBuffer = new Float32Array(0);
+    this.pcmScratchLen = 0;
     this.vadFrameQueue = [];
     this.sileroVad.resetState();
     this.chunker.reset();
@@ -1169,6 +1202,15 @@ class OffscreenPipelineController {
   }
 
   private handleIncomingPcm16k(pcm16k: Float32Array, sessionToken: number): void {
+    // Fast bypass: during YouTube SRT Look-Ahead (without auto-gender), skip neural VAD & chunking (>90% less CPU!)
+    if (this.scheduler.isActive && !this.settings.autoGenderVoice) {
+      const now = Date.now();
+      if (now - this.lastLevelEmit > 150) {
+        this.emitAudioLevel(computeRms(pcm16k));
+      }
+      return;
+    }
+
     if (!this.sileroVad.isReady) {
       const { rms, segment } = this.chunker.push(pcm16k);
       this.emitAudioLevel(rms);
@@ -1176,17 +1218,29 @@ class OffscreenPipelineController {
       return;
     }
 
-    // Slice into exact 512-sample (32 ms) frames for Silero VAD v5
-    const combined = new Float32Array(this.pcmBuffer.length + pcm16k.length);
-    combined.set(this.pcmBuffer, 0);
-    combined.set(pcm16k, this.pcmBuffer.length);
+    // Grow scratch buffer only on rare oversized callback; normal path is 0 allocations
+    const needed = this.pcmScratchLen + pcm16k.length;
+    if (needed > this.pcmScratch.length) {
+      const grown = new Float32Array(Math.max(needed, this.pcmScratch.length * 2));
+      grown.set(this.pcmScratch.subarray(0, this.pcmScratchLen), 0);
+      this.pcmScratch = grown;
+    }
+    this.pcmScratch.set(pcm16k, this.pcmScratchLen);
+    this.pcmScratchLen = needed;
 
+    // Slice exact 512-sample (32 ms) frames for Silero VAD v5
     let offset = 0;
-    while (offset + SILERO_FRAME_SAMPLES <= combined.length) {
-      this.vadFrameQueue.push(combined.slice(offset, offset + SILERO_FRAME_SAMPLES));
+    while (offset + SILERO_FRAME_SAMPLES <= this.pcmScratchLen) {
+      this.vadFrameQueue.push(
+        this.pcmScratch.slice(offset, offset + SILERO_FRAME_SAMPLES)
+      );
       offset += SILERO_FRAME_SAMPLES;
     }
-    this.pcmBuffer = combined.slice(offset);
+    const rem = this.pcmScratchLen - offset;
+    if (rem > 0 && offset > 0) {
+      this.pcmScratch.copyWithin(0, offset, this.pcmScratchLen);
+    }
+    this.pcmScratchLen = rem;
 
     // Cap backlog so VAD never lags real time
     if (this.vadFrameQueue.length > 40) {
@@ -1229,9 +1283,18 @@ class OffscreenPipelineController {
 
   private emitAudioLevel(rms: number): void {
     const now = Date.now();
-    if (now - this.lastLevelEmit > 140) {
+    if (now - this.lastLevelEmit > 150) {
       this.lastLevelEmit = now;
-      this.audioLevel = Math.min(1, rms * 8);
+      const nextLevel = Math.min(1, Math.round(rms * 800) / 100);
+      // Skip redundant silence / micro-jitter IPC emits so MV3 Service Worker stays quiet
+      if (
+        Math.abs(nextLevel - this.lastEmittedAudioLevel) < 0.025 &&
+        !(nextLevel === 0 && this.lastEmittedAudioLevel > 0)
+      ) {
+        return;
+      }
+      this.audioLevel = nextLevel;
+      this.lastEmittedAudioLevel = nextLevel;
       this.emitState({ audioLevel: this.audioLevel });
     }
   }
@@ -1752,11 +1815,10 @@ class OffscreenPipelineController {
 
     if (this.shouldDub() && !this.videoPausedByUser) {
       if (item.wavBuffer && item.wavBuffer.byteLength > 44) {
-        // Copy slice so the cached ArrayBuffer stays reusable on rewind!
-        const wavCopy = item.wavBuffer.slice(0);
+        // PlaybackQueue copies safely via slice(0) so cached ArrayBuffer stays reusable on rewind
         this.playbackQueue.enqueue({
           id: subtitle.id,
-          blob: new Blob([wavCopy], { type: 'audio/wav' }),
+          wavBuffer: item.wavBuffer,
           rate: 1.0,
           volume: this.settings.dubVolume,
         });
@@ -1970,6 +2032,36 @@ class OffscreenPipelineController {
     return;
   }
 
+  /**
+   * Fetches and pre-compiles piper_phonemize.wasm (620 KB) + piper_phonemize.data (17.6 MB)
+   * ONCE per offscreen lifetime instead of re-reading 18.3 MB from disk on every single sentence!
+   */
+  private ensurePiperAssets(baseUrl: string): Promise<{
+    wasmModule: WebAssembly.Module;
+    dataBuf: ArrayBuffer;
+  }> {
+    if (!this.piperAssetsPromise) {
+      this.piperAssetsPromise = Promise.all([
+        fetch(`${baseUrl}piper_phonemize.wasm`)
+          .then((r) => {
+            if (!r.ok) throw new Error(`Failed to load piper_phonemize.wasm (${r.status})`);
+            return r.arrayBuffer();
+          })
+          .then((buf) => WebAssembly.compile(buf)),
+        fetch(`${baseUrl}piper_phonemize.data`).then((r) => {
+          if (!r.ok) throw new Error(`Failed to load piper_phonemize.data (${r.status})`);
+          return r.arrayBuffer();
+        }),
+      ])
+        .then(([wasmModule, dataBuf]) => ({ wasmModule, dataBuf }))
+        .catch((err) => {
+          this.piperAssetsPromise = null;
+          throw err;
+        });
+    }
+    return this.piperAssetsPromise;
+  }
+
   private async phonemizeText(text: string): Promise<number[]> {
     const factory = (
       globalThis as unknown as { createPiperPhonemize?: CreatePiperPhonemizeFn }
@@ -1978,6 +2070,7 @@ class OffscreenPipelineController {
       throw new Error('Local piper_phonemize runtime is not loaded');
     }
     const baseUrl = chrome.runtime.getURL('wasm/');
+    const { wasmModule, dataBuf } = await this.ensurePiperAssets(baseUrl);
 
     return new Promise<number[]>((resolve, reject) => {
       const collected: number[] = [];
@@ -2001,6 +2094,18 @@ class OffscreenPipelineController {
           }
         },
         locateFile: (file: string) => `${baseUrl}${file}`,
+        getPreloadedPackage: () => dataBuf,
+        instantiateWasm: (imports, successCallback) => {
+          void WebAssembly.instantiate(wasmModule, imports)
+            .then((instance) => successCallback(instance))
+            .catch((err) => {
+              if (!settled) {
+                settled = true;
+                reject(err);
+              }
+            });
+          return {};
+        },
       })
         .then((mod) => {
           mod.callMain([
@@ -2036,7 +2141,9 @@ class OffscreenPipelineController {
     }
 
     try {
-      await this.ensureWorkers();
+      if (this.settings.mtProvider === 'local' || this.settings.ttsProvider === 'local') {
+        await this.mtWorker.ensure();
+      }
       const effectiveSource: Exclude<LanguageCode, 'auto'> =
         this.settings.sourceLang === 'auto'
           ? guessScriptLang(sourceText)
@@ -2107,7 +2214,7 @@ class OffscreenPipelineController {
           if (this.isRunning) {
             this.playbackQueue.enqueue({
               id: subtitle.id,
-              blob: new Blob([synth.wavBuffer], { type: 'audio/wav' }),
+              wavBuffer: synth.wavBuffer,
               rate: 1.0,
               volume: this.settings.dubVolume,
             });
@@ -2189,7 +2296,7 @@ class OffscreenPipelineController {
       if (synth.wavBuffer && synth.wavBuffer.byteLength > 44) {
         this.playbackQueue.enqueue({
           id: `preview-${Date.now()}`,
-          blob: new Blob([synth.wavBuffer], { type: 'audio/wav' }),
+          wavBuffer: synth.wavBuffer,
           rate: 1.0,
           volume,
         });
@@ -2229,7 +2336,7 @@ class OffscreenPipelineController {
     if (synth.wavBuffer && synth.wavBuffer.byteLength > 44) {
       this.playbackQueue.enqueue({
         id: `preview-${Date.now()}`,
-        blob: new Blob([synth.wavBuffer], { type: 'audio/wav' }),
+        wavBuffer: synth.wavBuffer,
         rate: 1.0,
         volume,
       });
@@ -2274,7 +2381,7 @@ class OffscreenPipelineController {
     const needLocalMt = settings.mtProvider === 'local';
     const needLocalTts = settings.ttsProvider === 'local';
     if (needLocalMt || needLocalTts) {
-      await this.ensureWorkers();
+      await this.mtWorker.ensure();
       const info = await this.mtWorker.call<{ espeakVoice: string; useWebSpeech: boolean }>({
         type: 'PRELOAD_MT_TTS',
         tier: settings.tier,
@@ -2321,7 +2428,7 @@ class OffscreenPipelineController {
         this.updateTelemetry({ lastTtsMs: Math.round(performance.now() - ttsStart) });
         this.playbackQueue.enqueue({
           id: `demo-${Date.now()}`,
-          blob: new Blob([synth.wavBuffer], { type: 'audio/wav' }),
+          wavBuffer: synth.wavBuffer,
           rate: 1.0,
           volume: settings.dubVolume,
         });

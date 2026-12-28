@@ -36,6 +36,10 @@ export function detectSpeakerGender(
   const totalFrames = Math.floor((pcm.length - frameSize) / hopSize) + 1;
   const stepFrames = Math.max(1, Math.floor(totalFrames / 35));
 
+  // Reusable scratch buffers eliminate 35 Float32Array allocations and ~50k mean subtractions
+  const centered = new Float32Array(frameSize);
+  const corrs = new Float32Array(maxLag + 1);
+
   for (let f = 0; f < totalFrames; f += stepFrames) {
     const start = f * hopSize;
     let mean = 0;
@@ -45,12 +49,13 @@ export function detectSpeakerGender(
     let energy = 0;
     for (let i = 0; i < frameSize; i++) {
       const v = pcm[start + i] - mean;
+      centered[i] = v;
       energy += v * v;
     }
     const rms = Math.sqrt(energy / frameSize);
     if (rms < 0.015 || energy <= 1e-8) continue;
 
-    const corrs = new Float32Array(maxLag + 1);
+    corrs.fill(0);
     let globalMaxCorr = 0;
 
     for (let lag = minLag; lag <= maxLag; lag++) {
@@ -59,8 +64,8 @@ export function detectSpeakerGender(
       let normB = 0;
       const limit = frameSize - lag;
       for (let i = 0; i < limit; i++) {
-        const a = pcm[start + i] - mean;
-        const b = pcm[start + i + lag] - mean;
+        const a = centered[i];
+        const b = centered[i + lag];
         sum += a * b;
         normA += a * a;
         normB += b * b;

@@ -1,5 +1,7 @@
 import * as ort from 'onnxruntime-web/wasm';
+import { pcmToWavBuffer } from '../audio/wav';
 import { preparePersianForTts } from '../shared/persian';
+export { pcmToWavBuffer };
 import type {
   ProgressCallback,
   TTSAudioOutput,
@@ -53,45 +55,6 @@ let customOrtBaseUrl: string | null = null;
 
 export function setOrtWasmBaseUrl(baseUrl: string): void {
   customOrtBaseUrl = baseUrl;
-}
-
-/**
- * Encodes mono Float32 PCM samples into a 16-bit PCM WAV ArrayBuffer.
- */
-export function pcmToWavBuffer(samples: Float32Array, sampleRate: number): ArrayBuffer {
-  const numChannels = 1;
-  const headerBytes = 44;
-  const buffer = new ArrayBuffer(headerBytes + samples.length * 2);
-  const view = new DataView(buffer);
-
-  const writeAscii = (offset: number, str: string) => {
-    for (let i = 0; i < str.length; i++) {
-      view.setUint8(offset + i, str.charCodeAt(i));
-    }
-  };
-
-  writeAscii(0, 'RIFF');
-  view.setUint32(4, buffer.byteLength - 8, true);
-  writeAscii(8, 'WAVE');
-  writeAscii(12, 'fmt ');
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, numChannels, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * numChannels * 2, true);
-  view.setUint16(32, numChannels * 2, true);
-  view.setUint16(34, 16, true);
-  writeAscii(36, 'data');
-  view.setUint32(40, samples.length * 2, true);
-
-  let offset = headerBytes;
-  for (let i = 0; i < samples.length; i++) {
-    const clamped = Math.max(-1, Math.min(1, samples[i]));
-    view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
-    offset += 2;
-  }
-
-  return buffer;
 }
 
 async function readOpfsFile(filename: string): Promise<ArrayBuffer | null> {

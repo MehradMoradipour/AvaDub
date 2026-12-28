@@ -126,9 +126,26 @@ export class VadSpeechChunker {
   private speechSamples = 0;
   private silenceSamples = 0;
   private inSpeech = false;
+  private maxPreRollSamples = 0;
+  private minSpeechSamples = 0;
+  private minSilenceSamples = 0;
+  private softMaxSamples = 0;
+  private microPauseSamples = 0;
+  private maxChunkSamples = 0;
 
   constructor(config: Partial<VadChunkerConfig> = {}) {
     this.config = { ...DEFAULT_VAD_CONFIG, ...config };
+    this.recomputeSampleThresholds();
+  }
+
+  private recomputeSampleThresholds(): void {
+    const sr = this.config.sampleRate;
+    this.maxPreRollSamples = Math.floor((this.config.preRollMs / 1000) * sr);
+    this.minSpeechSamples = Math.floor((this.config.minSpeechMs / 1000) * sr);
+    this.minSilenceSamples = Math.floor((this.config.minSilenceMs / 1000) * sr);
+    this.softMaxSamples = Math.floor((this.config.softMaxChunkMs / 1000) * sr);
+    this.microPauseSamples = Math.floor((this.config.microPauseMs / 1000) * sr);
+    this.maxChunkSamples = Math.floor((this.config.maxChunkMs / 1000) * sr);
   }
 
   updateConfig(patch: Partial<VadChunkerConfig>): void {
@@ -139,6 +156,7 @@ export class VadSpeechChunker {
         Math.round(this.config.maxChunkMs * 0.72)
       );
     }
+    this.recomputeSampleThresholds();
   }
 
   reset(): void {
@@ -167,25 +185,6 @@ export class VadSpeechChunker {
           : speechProb >= this.config.speechProbStart
         : rms >= this.config.rmsThreshold;
 
-    const maxPreRollSamples = Math.floor(
-      (this.config.preRollMs / 1000) * this.config.sampleRate
-    );
-    const minSpeechSamples = Math.floor(
-      (this.config.minSpeechMs / 1000) * this.config.sampleRate
-    );
-    const minSilenceSamples = Math.floor(
-      (this.config.minSilenceMs / 1000) * this.config.sampleRate
-    );
-    const softMaxSamples = Math.floor(
-      (this.config.softMaxChunkMs / 1000) * this.config.sampleRate
-    );
-    const microPauseSamples = Math.floor(
-      (this.config.microPauseMs / 1000) * this.config.sampleRate
-    );
-    const maxChunkSamples = Math.floor(
-      (this.config.maxChunkMs / 1000) * this.config.sampleRate
-    );
-
     const copy = new Float32Array(frame);
 
     if (!this.inSpeech) {
@@ -200,7 +199,7 @@ export class VadSpeechChunker {
       } else {
         this.preRollChunks.push(copy);
         this.preRollSamples += copy.length;
-        while (this.preRollSamples > maxPreRollSamples && this.preRollChunks.length > 1) {
+        while (this.preRollSamples > this.maxPreRollSamples && this.preRollChunks.length > 1) {
           const removed = this.preRollChunks.shift();
           if (removed) this.preRollSamples -= removed.length;
         }
@@ -220,13 +219,13 @@ export class VadSpeechChunker {
 
     const activeSpeechSamples = this.speechSamples - this.silenceSamples;
     const reachedPause =
-      this.silenceSamples >= minSilenceSamples &&
-      activeSpeechSamples >= minSpeechSamples;
+      this.silenceSamples >= this.minSilenceSamples &&
+      activeSpeechSamples >= this.minSpeechSamples;
     const reachedClauseBreak =
-      this.speechSamples >= softMaxSamples &&
-      this.silenceSamples >= microPauseSamples &&
-      activeSpeechSamples >= minSpeechSamples;
-    const reachedMax = this.speechSamples >= maxChunkSamples;
+      this.speechSamples >= this.softMaxSamples &&
+      this.silenceSamples >= this.microPauseSamples &&
+      activeSpeechSamples >= this.minSpeechSamples;
+    const reachedMax = this.speechSamples >= this.maxChunkSamples;
 
     if (reachedPause || reachedClauseBreak || reachedMax) {
       const segment = this.flush();
@@ -237,11 +236,8 @@ export class VadSpeechChunker {
   }
 
   flush(): Float32Array | null {
-    const minSpeechSamples = Math.floor(
-      (this.config.minSpeechMs / 1000) * this.config.sampleRate
-    );
     const activeSpeechSamples = this.speechSamples - this.silenceSamples;
-    if (this.speechSamples === 0 || activeSpeechSamples < minSpeechSamples) {
+    if (this.speechSamples === 0 || activeSpeechSamples < this.minSpeechSamples) {
       this.reset();
       return null;
     }

@@ -14,8 +14,6 @@ const WHISPER_NOISE_PATTERNS: RegExp[] = [
   /^[\s.,!?;:\-–—…]+$/,
 ];
 
-const PERSIAN_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
-
 /**
  * Common English tech, brand, and tutorial terms transliterated to Persian phonetics
  * so local Persian Piper / espeak-ng voices pronounce them smoothly instead of spelling them out.
@@ -161,7 +159,7 @@ export function preparePersianForTts(
   }
 
   // Convert Persian/Arabic digits to ASCII digits (espeak-ng Persian number rules parse ASCII cleanly)
-  text = text.replace(/[۰-۹]/g, (d) => String(PERSIAN_DIGITS.indexOf(d)));
+  text = text.replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
   text = text.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
 
   // Verbalize currency-before-number (e.g. $99 -> 99 دلار) and multipliers (10x -> 10 برابر)

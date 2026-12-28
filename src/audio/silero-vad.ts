@@ -42,6 +42,7 @@ export class SileroVadEngine {
   private initPromise: Promise<boolean> | null = null;
   private state = new Float32Array(2 * 1 * 128);
   private context = new Float32Array(SILERO_CONTEXT_SAMPLES);
+  private inputBuf = new Float32Array(SILERO_CONTEXT_SAMPLES + SILERO_FRAME_SAMPLES);
   private readonly srTensor = new ort.Tensor('int64', BigInt64Array.from([16000n]), []);
 
   get isReady(): boolean {
@@ -106,9 +107,8 @@ export class SileroVadEngine {
       return 0;
     }
 
-    const inputBuf = new Float32Array(SILERO_CONTEXT_SAMPLES + SILERO_FRAME_SAMPLES);
-    inputBuf.set(this.context, 0);
-    inputBuf.set(frame512, SILERO_CONTEXT_SAMPLES);
+    this.inputBuf.set(this.context, 0);
+    this.inputBuf.set(frame512, SILERO_CONTEXT_SAMPLES);
 
     // Save tail for next frame's 64-sample context
     this.context.set(
@@ -116,13 +116,13 @@ export class SileroVadEngine {
     );
 
     const out = await this.session.run({
-      input: new ort.Tensor('float32', inputBuf, [1, inputBuf.length]),
+      input: new ort.Tensor('float32', this.inputBuf, [1, this.inputBuf.length]),
       state: new ort.Tensor('float32', this.state, [2, 1, 128]),
       sr: this.srTensor,
     });
 
     if (out.stateN?.data instanceof Float32Array) {
-      this.state = new Float32Array(out.stateN.data);
+      this.state.set(out.stateN.data);
     }
 
     const prob = Number(out.output?.data?.[0] ?? 0);
