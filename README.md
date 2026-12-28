@@ -16,7 +16,7 @@ Free, open-source, **100% browser-native & local-first** real-time video transla
   - **Live Audio (Real-Time):** Uses **Silero Neural VAD v5** (639 KB ONNX) + **Whisper** across any video site (YouTube, courses, streams, podcasts).
 - **3 Output Modes:** **Subtitles Only**, **Dub + Subtitles**, or **Dub Only** — plus a draggable Shadow DOM subtitle bar with font-size controls and 1-click `.srt` export.
 - **Mix-and-Match Per-Stage Engines (Local + BYOK Cloud):**
-  - Independently choose **Local**, **Google Gemini** (`2.5 Flash-Lite`, `2.5 Flash`, `2.0 Flash-Lite`, `2.0 Flash`, `2.5 Pro`), **OpenAI** (`Whisper-1`, `GPT-4o Mini`, `TTS`), or **ElevenLabs** (`Multilingual v2`) for Speech (ASR), Translator (MT), and Voice (TTS).
+  - Independently choose **Local**, **Microsoft Azure Neural Iranian (`Dilara` Female / `Farid` Male — 500K chars/month free)**, **Google Gemini** (`2.5 Flash-Lite`, `2.5 Flash`, `2.0 Flash-Lite`, `2.0 Flash`, `2.5 Pro`), **OpenAI** (`Whisper-1`, `GPT-4o Mini`, `TTS`), or **ElevenLabs** (`Multilingual v2` + custom Iranian Voice ID) for Speech (ASR), Translator (MT), and Voice (TTS).
   - All API keys stay strictly in `chrome.storage.local`. Includes a **Live API Usage & Quota Meter** and **429 Circuit Breaker** (auto-falls back to local Iranian voice if Google's 10/day free TTS cap is hit).
 - **4 Smart 1-Click Setup Presets:**
   | Preset | Engines | Best For |
@@ -34,8 +34,8 @@ Free, open-source, **100% browser-native & local-first** real-time video transla
   | **Pro GPU** | `Whisper Large v3 Turbo` | **`Gemma 2 2B` (WebLLM Sharded WebGPU)** | **Mana Iranian (`fa_IR-mana-medium`)** |
 - **Iranian Persian Pronunciation & Auto Speaker Gender:**
   - Real **40 MB Neural Persian Ezafe ONNX** (`abreza/persian-ezafe-albert`) + dialect-aware Iranian/Dari phonology & colloquializer.
-  - Optional **Auto-Switch Male/Female Voice** (`voice-gender.ts` real-time F0 pitch detector, `<1 ms`, `0 MB`) automatically matching speaker gender across Local Piper (`Mana` ↔ `Ganji`), Gemini (`Aoede` ↔ `Puck`), OpenAI (`Nova` ↔ `Onyx`), and ElevenLabs (`Rachel` ↔ `Adam`).
-- **Responsive Bilingual UI (Persian RTL / English LTR):** Frosted light 3-tab interface (`Live`, `Models`, `Logs`), transparent disk/RAM cache manager with per-model delete, built-in 3s demo, and 1-click GitHub bug reporter.
+  - Optional **Auto-Switch Male/Female Voice** (`voice-gender.ts` real-time F0 pitch detector, `<1 ms`, `0 MB`) automatically matching speaker gender across Local Piper (`Mana` ↔ `Ganji`), **Azure (`Dilara` ↔ `Farid`)**, Gemini (`Aoede` ↔ `Puck`), OpenAI (`Nova` ↔ `Onyx`), and ElevenLabs (`Rachel` ↔ `Adam`).
+- **Cross-OS & Mobile Ready:** Tested automatically via GitHub Actions on **macOS, Windows, and Linux**, with mobile YouTube (`m.youtube.com`) caption support, touch-friendly Pointer Events subtitle dragging, and responsive FA (RTL) / EN (LTR) UI.
 
 ---
 
