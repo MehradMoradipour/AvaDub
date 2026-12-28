@@ -13,6 +13,9 @@ export const WEBLLM_CACHE_NAMES = ['webllm/model', 'webllm/config', 'webllm/wasm
 export const PIPER_OPFS_DIR = 'avadub-piper';
 export const VAD_OPFS_DIR = 'avadub-vad';
 export const G2P_OPFS_DIR = 'avadub-g2p';
+export const SPEAKER_OPFS_DIR = 'avadub-speaker';
+/** Folders with one `<model id>.onnx` for each model. */
+const MODEL_OPFS_DIRS = [PIPER_OPFS_DIR, SPEAKER_OPFS_DIR];
 
 interface CacheMatcher {
   id: string;
@@ -108,22 +111,22 @@ export async function inspectModelCache(): Promise<StorageInventory> {
     ]);
   }
 
-  // 2. Scan Piper TTS OPFS directory
+  // 2. Scan the OPFS folders of the voices and the speaker model
   if (typeof navigator !== 'undefined' && navigator.storage?.getDirectory) {
-    try {
-      const root = await navigator.storage.getDirectory();
-      const dir = await root.getDirectoryHandle(PIPER_OPFS_DIR, { create: false });
-      const dirEntries = (
-        dir as unknown as {
-          entries?: () => AsyncIterable<[string, FileSystemHandle]>;
-        }
-      ).entries;
+    for (const dirName of MODEL_OPFS_DIRS) {
+      try {
+        const root = await navigator.storage.getDirectory();
+        const dir = await root.getDirectoryHandle(dirName, { create: false });
+        const dirEntries = (
+          dir as unknown as {
+            entries?: () => AsyncIterable<[string, FileSystemHandle]>;
+          }
+        ).entries;
+        if (typeof dirEntries !== 'function') continue;
 
-      if (typeof dirEntries === 'function') {
         for await (const [name, handle] of dirEntries.call(dir)) {
           if (handle.kind !== 'file') continue;
-          const voiceId = name.replace(/\.onnx(?:\.json)?$/, '');
-          const entry = inv.models[voiceId];
+          const entry = inv.models[name.replace(/\.onnx(?:\.json)?$/, '')];
           if (!entry) continue;
 
           const file = await (handle as FileSystemFileHandle).getFile();
@@ -133,9 +136,9 @@ export async function inspectModelCache(): Promise<StorageInventory> {
             entry.cached = true;
           }
         }
+      } catch {
+        // OPFS directory does not exist yet
       }
-    } catch {
-      // OPFS directory does not exist yet
     }
   }
 
@@ -163,18 +166,20 @@ export async function deleteSingleCachedModel(modelId: string): Promise<StorageI
 
   if (opt?.store === 'opfs') {
     if (typeof navigator !== 'undefined' && navigator.storage?.getDirectory) {
-      try {
-        const root = await navigator.storage.getDirectory();
-        const dir = await root.getDirectoryHandle(PIPER_OPFS_DIR, { create: false });
-        for (const filename of [`${modelId}.onnx`, `${modelId}.onnx.json`]) {
-          try {
-            await dir.removeEntry(filename);
-          } catch {
-            // File may not exist
+      for (const dirName of MODEL_OPFS_DIRS) {
+        try {
+          const root = await navigator.storage.getDirectory();
+          const dir = await root.getDirectoryHandle(dirName, { create: false });
+          for (const filename of [`${modelId}.onnx`, `${modelId}.onnx.json`]) {
+            try {
+              await dir.removeEntry(filename);
+            } catch {
+              // File may not exist
+            }
           }
+        } catch {
+          // Directory may not exist
         }
-      } catch {
-        // Directory may not exist
       }
     }
   } else if (typeof caches !== 'undefined') {
@@ -231,7 +236,7 @@ export async function clearAllCachedModels(): Promise<StorageInventory> {
   if (typeof navigator !== 'undefined' && navigator.storage?.getDirectory) {
     try {
       const root = await navigator.storage.getDirectory();
-      for (const dirName of [PIPER_OPFS_DIR, VAD_OPFS_DIR, G2P_OPFS_DIR]) {
+      for (const dirName of [PIPER_OPFS_DIR, VAD_OPFS_DIR, G2P_OPFS_DIR, SPEAKER_OPFS_DIR]) {
         try {
           await root.removeEntry(dirName, { recursive: true });
         } catch {

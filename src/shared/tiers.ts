@@ -445,14 +445,65 @@ export const TTS_MODEL_OPTIONS: SelectableModelOption[] = [
   },
   {
     id: 'en_US-lessac-medium',
-    nameEn: 'Lessac · English',
-    nameFa: 'انگلیسی Lessac · Piper',
+    nameEn: 'Lessac · English Female',
+    nameFa: 'انگلیسی زن Lessac · Piper',
     approxMB: 63,
     store: 'opfs',
     sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
     lang: 'en',
   },
+  {
+    id: 'en_US-kristin-medium',
+    nameEn: 'Kristin · English Female',
+    nameFa: 'انگلیسی زن Kristin · Piper',
+    approxMB: 63,
+    store: 'opfs',
+    sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
+    lang: 'en',
+    experimental: true,
+  },
+  {
+    id: 'en_US-joe-medium',
+    nameEn: 'Joe · English Male',
+    nameFa: 'انگلیسی مرد Joe · Piper',
+    approxMB: 63,
+    store: 'opfs',
+    sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
+    lang: 'en',
+    experimental: true,
+  },
+  {
+    id: 'en_US-norman-medium',
+    nameEn: 'Norman · English Male',
+    nameFa: 'انگلیسی مرد Norman · Piper',
+    approxMB: 63,
+    store: 'opfs',
+    sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
+    lang: 'en',
+    experimental: true,
+  },
+  {
+    id: 'en_US-john-medium',
+    nameEn: 'John · English Male',
+    nameFa: 'انگلیسی مرد John · Piper',
+    approxMB: 63,
+    store: 'opfs',
+    sourceLabel: 'Hugging Face (rhasspy/piper-voices)',
+    lang: 'en',
+    experimental: true,
+  },
 ];
+
+/** Tells the people in a video apart, so each one gets a voice. */
+export const SPEAKER_MODEL_OPTION: SelectableModelOption = {
+  id: 'campplus-voxceleb-16k',
+  nameEn: 'CAM++ · Speaker Recognition',
+  nameFa: 'CAM++ · تشخیص گوینده',
+  approxMB: 30,
+  store: 'opfs',
+  sourceLabel: 'Hugging Face (csukuangfj/speaker-embedding-models)',
+  lang: 'multi',
+};
 
 const STAGE_OPTIONS: Record<PipelineStage, SelectableModelOption[]> = {
   asr: ASR_MODEL_OPTIONS,
@@ -478,6 +529,7 @@ function getAllModels(): SelectableModelOption[] {
     ...MT_MODEL_OPTIONS,
     ...MT_HELPER_OPTIONS,
     ...TTS_MODEL_OPTIONS,
+    SPEAKER_MODEL_OPTION,
     ...customModels,
   ];
 }

@@ -1,10 +1,20 @@
 import type { TimedSentenceCue, VideoContextPack } from '../shared/transcript';
 
-export interface RenderedLookAheadCue {
-  cue: TimedSentenceCue;
-  translatedText: string;
+export interface DubClip {
+  /** Empty when the voice of the system speaks the line. */
   wavBuffer: ArrayBuffer | null;
   effectiveRate: number;
+  /** The speed that was asked for. The clip is made again when this changes. */
+  baseRate: number;
+}
+
+export interface RenderedLookAheadCue {
+  cue: TimedSentenceCue;
+  /** The translation with its reading marks, for more clips of the same line. */
+  spokenText: string;
+  translatedText: string;
+  /** The spoken line, once for each voice that may be needed. */
+  clips: Map<string, DubClip>;
   latencyMs: number;
 }
 
@@ -113,6 +123,34 @@ export class LookAheadScheduler {
     return true;
   }
 
+  /**
+   * Finds a translated line that starts soon and still has no clip in one of the voices
+   * at the current speed. The nearest line comes first.
+   */
+  pickNextClip(
+    currentTimeMs: number,
+    windowMs: number,
+    voiceIds: string[],
+    baseRate: number
+  ): { item: RenderedLookAheadCue; voiceId: string } | null {
+    if (!this.pack) return null;
+    for (const cue of this.pack.cues) {
+      if (cue.endMs < currentTimeMs || this.playedIndices.has(cue.index)) continue;
+      if (cue.startMs > currentTimeMs + windowMs) break;
+      const item = this.rendered.get(cue.index);
+      const voiceId = voiceIds.find((id) => item && item.clips.get(id)?.baseRate !== baseRate);
+      if (item && voiceId) return { item, voiceId };
+    }
+    return null;
+  }
+
+  /** Forgets the prepared lines, for example after a change of the language. */
+  clearRendered(): void {
+    this.rendered.clear();
+    this.failedAttempts.clear();
+    this.skippedIndices.clear();
+  }
+
   /** Cues whose time passed before their audio was ready, since the counter was last read. */
   takeMissedCount(): number {
     const count = this.missed;
@@ -174,6 +212,27 @@ export class LookAheadScheduler {
    * Picks a ready cue whose timestamp matches currentTimeMs for immediate zero-lag playback.
    */
   popDueCue(currentTimeMs: number): RenderedLookAheadCue | null {
+    const cue = this.findDueCue(currentTimeMs);
+    const item = cue && this.rendered.get(cue.index);
+    if (!item) return null;
+    this.playedIndices.add(cue.index);
+    return item;
+  }
+
+  /** Whether a line is spoken now or starts within the given time. */
+  hasLineWithin(currentTimeMs: number, windowMs: number): boolean {
+    const next = this.pack?.cues.find(
+      ({ index, endMs }) => endMs > currentTimeMs && !this.skippedIndices.has(index)
+    );
+    return next !== undefined && next.startMs <= currentTimeMs + windowMs;
+  }
+
+  isReady(cue: TimedSentenceCue): boolean {
+    return this.rendered.has(cue.index);
+  }
+
+  /** The line that starts now, whether its dub is ready or not. */
+  findDueCue(currentTimeMs: number): TimedSentenceCue | null {
     if (!this.pack) return null;
     for (const cue of this.pack.cues) {
       if (this.playedIndices.has(cue.index) || this.skippedIndices.has(cue.index)) continue;
@@ -184,15 +243,7 @@ export class LookAheadScheduler {
         continue;
       }
       // Cue is due within 180ms lead window
-      if (cue.startMs <= currentTimeMs + 180) {
-        const item = this.rendered.get(cue.index);
-        if (item) {
-          this.playedIndices.add(cue.index);
-          return item;
-        }
-        return null;
-      }
-      break;
+      return cue.startMs <= currentTimeMs + 180 ? cue : null;
     }
     return null;
   }

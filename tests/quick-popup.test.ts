@@ -1,14 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getTranslations } from '../src/shared/i18n';
 import { getMissingModels } from '../src/shared/model-needs';
 import { describeStatus, STATUS_DETAIL } from '../src/shared/status-text';
-import { findModelOption, NLLB_MODEL_ID } from '../src/shared/tiers';
+import { findModelOption, NLLB_MODEL_ID, SPEAKER_MODEL_OPTION } from '../src/shared/tiers';
 import { isYouTubeUrl } from '../src/shared/transcript';
 import { NO_COMPARISON } from '../src/shared/translation-log';
 import {
   DEFAULT_SETTINGS,
   type AvaDubSettings,
   type ExtensionStateSnapshot,
+  type RuntimeMessage,
+  type SpeakerInfo,
 } from '../src/shared/types';
 
 const t = getTranslations('en');
@@ -66,6 +69,14 @@ describe('Toolbar popup', () => {
     );
   });
 
+  it('counts the second voice and the speaker model when each person gets a voice', () => {
+    const settings: AvaDubSettings = { ...DEFAULT_SETTINGS, autoGenderVoice: true };
+    const { missingMB } = getMissingModels(DEFAULT_SETTINGS, null, false);
+    const extra = approxMB(settings.maleVoiceId) + SPEAKER_MODEL_OPTION.approxMB;
+    expect(getMissingModels(settings, null, false).missingMB).toBe(missingMB + extra);
+    expect(getMissingModels({ ...settings, ttsProvider: 'azure' }, null, false).missingMB).toBe(0);
+  });
+
   it('knows which pages can have captions', () => {
     expect(isYouTubeUrl('https://www.youtube.com/watch?v=abc')).toBe(true);
     expect(isYouTubeUrl('https://example.com/?next=youtube.com')).toBe(false);
@@ -106,5 +117,65 @@ describe('Toolbar popup', () => {
     expect(Object.keys(fa).sort()).toEqual(Object.keys(t.quick).sort());
     expect(fa.downloading).toContain('{percent}');
     expect(fa.firstDownload).toContain('{size}');
+  });
+});
+
+describe('People in the video', () => {
+  const sent: RuntimeMessage[] = [];
+
+  async function openPopup(speakers: SpeakerInfo[], settings: Partial<AvaDubSettings> = {}) {
+    const state = createState({});
+    state.telemetry.speakers = speakers;
+    const answer = {
+      ok: true,
+      state,
+      settings: { ...DEFAULT_SETTINGS, uiLanguage: 'en', autoGenderVoice: true, ...settings },
+    };
+    vi.stubGlobal('fetch', () => Promise.reject(new Error('offline')));
+    vi.stubGlobal('chrome', {
+      runtime: {
+        getManifest: () => ({ version: '0.3.0' }),
+        onMessage: { addListener: vi.fn() },
+        sendMessage: async (message: RuntimeMessage) => {
+          sent.push(message);
+          return answer;
+        },
+      },
+      tabs: { query: async () => [{ id: 1, url: 'https://www.youtube.com/watch?v=abc' }] },
+      storage: { local: { get: async () => ({}), set: async () => {} } },
+    });
+    const html = fs.readFileSync('src/popup/quick.html', 'utf8');
+    document.body.innerHTML = html.slice(html.indexOf('<body>') + 6, html.indexOf('<script'));
+    vi.resetModules();
+    await import('../src/popup/quick');
+    await vi.waitFor(() => expect(document.getElementById('toggle')?.textContent).toBe('Stop'));
+    return (id: string) => document.getElementById(id) as HTMLElement;
+  }
+
+  afterEach(() => {
+    sent.length = 0;
+    vi.unstubAllGlobals();
+  });
+
+  it('joins two people that are the same person', async () => {
+    const byId = await openPopup([
+      { id: 1, isSpeaking: false },
+      { id: 4, isSpeaking: true },
+    ]);
+    expect(byId('speaking-now').textContent).toBe('Speaking now: person 2');
+    const select = byId('same-person') as HTMLSelectElement;
+    expect([...select.options].map(({ text }) => text)).toEqual(['Choose', '1 and 2']);
+    select.value = '1 4';
+    select.dispatchEvent(new Event('change'));
+    expect(sent).toContainEqual({ type: 'AVADUB_MERGE_SPEAKERS', speakers: [1, 4] });
+    await vi.waitFor(() => expect(select.value).toBe(''));
+  });
+
+  it('shows only what the person can use now', async () => {
+    let byId = await openPopup([{ id: 1, isSpeaking: true }]);
+    expect(byId('speakers').hidden).toBe(false);
+    expect(byId('same-person-row').hidden).toBe(true);
+    byId = await openPopup([], { autoGenderVoice: false });
+    expect(byId('speakers').hidden).toBe(true);
   });
 });

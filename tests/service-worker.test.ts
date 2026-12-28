@@ -117,6 +117,34 @@ describe('Background worker after the browser stopped it', () => {
     expect(res.subtitles.map((item) => item.id)).toEqual(['a', 'b']);
   });
 
+  it('sets the number of speakers back to auto for the next video', async () => {
+    const settings = () => stores.local.avadub_settings_v1 as { speakerCount: string };
+    const navigate = {
+      type: 'CONTENT_VIDEO_SYNC' as const,
+      sync: {
+        videoId: 'next',
+        currentTimeMs: 0,
+        paused: false,
+        playbackRate: 1,
+        event: 'navigate' as const,
+      },
+    };
+    const { dispatch, sent } = await wakeWorker(stores);
+    await dispatch({ type: 'AVADUB_UPDATE_SETTINGS', settings: { speakerCount: '2' } });
+    expect(settings().speakerCount).toBe('2');
+    await dispatch(navigate, TAB);
+    await flush();
+    expect(settings().speakerCount).toBe('auto');
+    const updates = sent.filter((message) => message.type === 'OFFSCREEN_UPDATE_SETTINGS');
+    expect(updates.map((message) => message.settings.speakerCount)).toEqual(['2', 'auto']);
+  });
+
+  it('tells the running dub that two speakers are one person', async () => {
+    const { dispatch, sent } = await wakeWorker(stores);
+    await dispatch({ type: 'AVADUB_MERGE_SPEAKERS', speakers: [1, 3] });
+    expect(sent).toContainEqual({ type: 'OFFSCREEN_MERGE_SPEAKERS', speakers: [1, 3] });
+  });
+
   it('stores session records one after the other', async () => {
     const { dispatch } = await wakeWorker(stores);
     const record = (id: string) =>

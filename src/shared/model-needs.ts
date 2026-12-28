@@ -1,11 +1,49 @@
 import { getFirefoxModelId, getTranslationRoute } from './firefox-models';
-import { FIREFOX_MODEL_ID, findModelOption } from './tiers';
-import type { AvaDubSettings, StorageInventory } from './types';
+import { getVoicePool } from './speaker-voices';
+import { FIREFOX_MODEL_ID, findModelOption, SPEAKER_MODEL_OPTION } from './tiers';
+import type {
+  AvaDubSettings,
+  HardwareCapabilities,
+  PipelineStage,
+  StorageInventory,
+} from './types';
 
 /** The small translator reaches other languages through English, with one more model. */
 function getTranslationModelIds({ mtModelId, sourceLang, targetLang }: AvaDubSettings): string[] {
   if (mtModelId !== FIREFOX_MODEL_ID || sourceLang === 'auto') return [mtModelId];
   return getTranslationRoute(sourceLang, targetLang).map(getFirefoxModelId);
+}
+
+/** A voice for each person needs a second voice and the model that tells people apart. */
+function getVoiceModelIds(settings: AvaDubSettings): string[] {
+  const { ttsModelId, autoGenderVoice } = settings;
+  if (!autoGenderVoice || ttsModelId === 'browser-speech-synthesis') return [ttsModelId];
+  const { female, male } = getVoicePool(settings, 'local');
+  return [...new Set([ttsModelId, female[0], male[0], SPEAKER_MODEL_OPTION.id])];
+}
+
+/** The local models one step runs with. Empty when an online service does the work. */
+export function getStageModelIds(settings: AvaDubSettings, stage: PipelineStage): string[] {
+  if (settings[`${stage}Provider`] !== 'local') return [];
+  if (stage === 'mt') return getTranslationModelIds(settings);
+  return stage === 'tts' ? getVoiceModelIds(settings) : [settings.asrModelId];
+}
+
+export function isModelInstalled(
+  modelId: string,
+  storage: StorageInventory | null | undefined
+): boolean {
+  return (
+    findModelOption(modelId)?.store === 'built-in' || Boolean(storage?.models[modelId]?.cached)
+  );
+}
+
+/** True when the model cannot run here at all, because it needs a graphics card. */
+export function lacksGraphicsCard(
+  modelId: string,
+  hardware: HardwareCapabilities | null | undefined
+): boolean {
+  return hardware?.hasWebGPU === false && findModelOption(modelId)?.mtKind === 'webllm';
 }
 
 /**
@@ -17,20 +55,14 @@ export function getMissingModels(
   storage: StorageInventory | null | undefined,
   needsListening = true
 ): { missingCount: number; missingMB: number } {
-  const ids = [
-    ...(needsListening && settings.asrProvider === 'local' ? [settings.asrModelId] : []),
-    ...(settings.mtProvider === 'local' ? getTranslationModelIds(settings) : []),
-    ...(settings.outputMode !== 'subtitles' && settings.ttsProvider === 'local'
-      ? [settings.ttsModelId]
-      : []),
-  ];
-  let missingCount = 0;
-  let missingMB = 0;
-  for (const id of ids) {
-    const option = findModelOption(id);
-    if (!option || option.store === 'built-in' || storage?.models[id]?.cached) continue;
-    missingCount += 1;
-    missingMB += option.approxMB;
-  }
-  return { missingCount, missingMB };
+  const stages: PipelineStage[] = ['mt'];
+  if (needsListening) stages.push('asr');
+  if (settings.outputMode !== 'subtitles') stages.push('tts');
+  const missing = stages
+    .flatMap((stage) => getStageModelIds(settings, stage))
+    .filter((id) => findModelOption(id) && !isModelInstalled(id, storage));
+  return {
+    missingCount: missing.length,
+    missingMB: missing.reduce((sum, id) => sum + (findModelOption(id)?.approxMB ?? 0), 0),
+  };
 }

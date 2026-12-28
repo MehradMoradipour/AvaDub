@@ -6,19 +6,23 @@ import {
   OPENAI_TTS_VOICES,
 } from '../shared/cloud-catalog';
 import { parseCustomGlossary } from '../shared/glossary';
-import { getTranslations, type Translations } from '../shared/i18n';
+import { getTranslations } from '../shared/i18n';
 import { buildGitHubIssueUrl, formatLogsAsReport } from '../shared/logger';
-import { getMissingModels } from '../shared/model-needs';
+import {
+  getMissingModels,
+  getStageModelIds,
+  isModelInstalled,
+  lacksGraphicsCard,
+} from '../shared/model-needs';
 import { isRtlLanguage } from '../shared/persian';
-import { PRESETS } from '../shared/presets';
+import { findPreset, PRESETS, type ModelPreset } from '../shared/presets';
 import { SESSION_LOG_STORAGE_KEY, type SessionRecord } from '../shared/session-log';
 import { describeStatus, getDownloadPercent } from '../shared/status-text';
 import { exportSubtitlesToSrt } from '../shared/subtitles-export';
 import {
-  ASR_MODEL_OPTIONS,
   findModelOption,
   GEMINI_TEXT_MODEL_OPTIONS,
-  MT_MODEL_OPTIONS,
+  getModelOptions,
   SOURCE_LANGUAGE_LIST,
   TARGET_LANGUAGE_LIST,
   TTS_MODEL_OPTIONS,
@@ -43,7 +47,20 @@ import {
   type ReleaseUpdateInfo,
 } from '../shared/update-checker';
 import { getAppVersion } from '../shared/version';
-import { connect, save, send, store, sync } from './store';
+import { bindAutoCard, renderAutoCard } from './auto-card';
+import { bindDeveloper, renderDeveloper } from './developer';
+import { bindOwnModels, renderOwnModels } from './own-models';
+import {
+  closeProblem,
+  confirmDelete,
+  element,
+  getLabel,
+  getProblem,
+  hasChanged,
+  run,
+  text,
+} from './page';
+import { connect, isAutoRunning, save, send, store, sync } from './store';
 import {
   bindSettings,
   byId,
@@ -72,27 +89,10 @@ const BUTTON_NOTE_MS = 2500;
 let release: ReleaseUpdateInfo | null = null;
 let wasUpdated = false;
 let isUpdateDownloaded = false;
-let pageError: string | null = null;
-let closedEngineError: string | null = null;
+/** The model lists stay short until someone asks for the experimental ones. */
+let showsExperimental = false;
 /** Texts that a button shows for a moment instead of its own, such as "Copied". */
 const buttonNotes = new Map<string, string>();
-
-function text(): Translations['settings'] {
-  return getTranslations(store.settings.uiLanguage).settings;
-}
-
-function element(tag: string, className = '', content = ''): HTMLElement {
-  const el = document.createElement(tag);
-  el.className = className;
-  el.textContent = content;
-  return el;
-}
-
-function getLabel(item: { nameEn: string; nameFa: string } | { labelEn: string; labelFa: string }) {
-  const isFa = store.settings.uiLanguage === 'fa';
-  if ('nameEn' in item) return isFa ? item.nameFa : item.nameEn;
-  return isFa ? item.labelFa : item.labelEn;
-}
 
 // Panes
 
@@ -126,10 +126,9 @@ function getModelChoice(stage: PipelineStage): {
   field: keyof AvaDubSettings | null;
   options: SelectOption[];
 } {
-  const { settings } = store;
   const provider = getProvider(stage);
   if (provider === 'local') {
-    return { field: `${stage}ModelId`, options: getLocalModels(stage).map(toOption) };
+    return { field: `${stage}ModelId`, options: getLocalModels(stage).map(toModelChoice) };
   }
   if (stage === 'tts') {
     const [field, voices] = {
@@ -150,28 +149,29 @@ function getModelChoice(stage: PipelineStage): {
     };
   }
   return { field: null, options: [{ value: '', label: stage === 'asr' ? 'Whisper' : 'GPT-4o mini' }] };
+}
 
-  function toOption(model: SelectableModelOption): SelectOption {
-    const size = model.approxMB > 0 ? ` · ${formatSize(model.approxMB * 1e6, settings.uiLanguage)}` : '';
-    return { value: model.id, label: `${getLabel(model)}${size}` };
-  }
+function toModelChoice({ approxMB, store: place, ...model }: SelectableModelOption): SelectOption {
+  const size =
+    place === 'built-in' ? '' : ` · ${formatSize(approxMB * 1e6, store.settings.uiLanguage)}`;
+  return {
+    value: model.id,
+    label: `${getLabel(model)}${size}`,
+    group: model.experimental ? text().experimental : undefined,
+  };
 }
 
 /** Local models that can handle the chosen languages, plus the one in use. */
 function getLocalModels(stage: PipelineStage): SelectableModelOption[] {
   const { settings } = store;
-  if (stage === 'mt') return MT_MODEL_OPTIONS;
-  if (stage === 'asr') {
-    return ASR_MODEL_OPTIONS.filter(
-      ({ id, lang }) =>
-        lang === 'multi' || lang === settings.sourceLang || id === settings.asrModelId
+  const voiceLang = isPersianLanguage(settings.targetLang) ? 'fa' : 'en';
+  return getModelOptions(stage).filter(({ id, lang, experimental }) => {
+    if (id === settings[`${stage}ModelId`]) return true;
+    if (experimental && !showsExperimental) return false;
+    return (
+      stage === 'mt' || lang === 'multi' || lang === (stage === 'asr' ? settings.sourceLang : voiceLang)
     );
-  }
-  const wantsPersian = isPersianLanguage(settings.targetLang);
-  return TTS_MODEL_OPTIONS.filter(
-    ({ id, lang }) =>
-      lang === 'multi' || (lang === 'fa') === wantsPersian || id === settings.ttsModelId
-  );
+  });
 }
 
 function getStageStatus(stage: PipelineStage): { label: string; tone: '' | 'good' | 'warning' } {
@@ -196,10 +196,12 @@ function getStageStatus(stage: PipelineStage): { label: string; tone: '' | 'good
     }
     if (live.status === 'ready') return { label: t.inMemory, tone: 'good' };
   }
-  if (findModelOption(modelId)?.store === 'built-in') return { label: t.builtIn, tone: 'good' };
-  return store.state?.storage?.models[modelId]?.cached
-    ? { label: t.installed, tone: 'good' }
-    : { label: t.notInstalled, tone: '' };
+  const isInstalled = getStageModelIds(store.settings, stage).every((id) =>
+    isModelInstalled(id, store.state?.storage)
+  );
+  if (!isInstalled) return { label: t.notInstalled, tone: '' };
+  const isBuiltIn = findModelOption(modelId)?.store === 'built-in';
+  return { label: isBuiltIn ? t.builtIn : t.installed, tone: 'good' };
 }
 
 function createStages(): void {
@@ -241,6 +243,15 @@ function renderStages(): void {
     getProvider('tts') !== 'elevenlabs' || store.settings.elevenlabsVoiceId !== 'custom';
 }
 
+function choosePreset(preset: ModelPreset): void {
+  const hardware = store.state?.hardware ?? null;
+  const isAuto = preset.id === 'auto';
+  const result = store.state?.auto?.result;
+  // Auto goes back to what its last test found
+  const setup = isAuto && result ? findPreset(result.presetId) : preset;
+  save({ ...setup.apply(store.settings, hardware), autoMode: isAuto });
+}
+
 function createPresets(): void {
   for (const preset of PRESETS) {
     const row = element('label', 'row preset');
@@ -248,9 +259,7 @@ function createPresets(): void {
     const input = document.createElement('input');
     input.type = 'radio';
     input.name = 'preset';
-    input.addEventListener('change', () => {
-      save(preset.apply(store.settings, store.state?.hardware ?? null));
-    });
+    input.addEventListener('change', () => choosePreset(preset));
     const label = element('span', 'text');
     label.append(element('span', 'name'), element('small', 'detail'));
     row.append(input, label, element('span', 'value note'));
@@ -270,12 +279,16 @@ function renderPresets(): void {
     name.textContent = preset.name[settings.uiLanguage];
     if (preset.isRecommended?.(hardware)) name.append(element('span', 'tag', t.recommended));
     (row.querySelector('.detail') as HTMLElement).textContent = preset.detail[settings.uiLanguage];
-    const { missingMB } = getMissingModels(
-      { ...settings, ...preset.apply(settings, hardware) },
-      state?.storage
-    );
-    (row.querySelector('.note') as HTMLElement).textContent =
-      missingMB > 0
+    // The row in use can have other models than it starts with
+    const setup =
+      preset === active ? settings : { ...settings, ...preset.apply(settings, hardware) };
+    const needsGraphicsCard =
+      setup.mtProvider === 'local' && lacksGraphicsCard(setup.mtModelId, hardware);
+    (row.querySelector('input') as HTMLInputElement).disabled = needsGraphicsCard;
+    const { missingMB } = getMissingModels(setup, state?.storage);
+    (row.querySelector('.note') as HTMLElement).textContent = needsGraphicsCard
+      ? t.needsGraphicsCard
+      : missingMB > 0
         ? t.toDownload.replace('{size}', formatSize(missingMB * 1e6, settings.uiLanguage))
         : preset.needsKey
           ? ''
@@ -290,6 +303,9 @@ function renderDownload(): void {
   const isLoading = Boolean(state?.isDownloading);
   const hasFailed = STAGES.some((stage) => state?.models[stage].status === 'error');
   const usesLocal = STAGES.some((stage) => getProvider(stage) === 'local');
+
+  // The Auto card and the comparison show their own progress
+  byId('download-section').hidden = isAutoRunning() || state?.comparison?.phase === 'running';
 
   const start = byId('download-start');
   start.hidden = isLoading || missingCount === 0;
@@ -320,10 +336,7 @@ function renderInstalled(): void {
   const list = byId('installed');
   byId('delete-all').hidden = models.length === 0;
 
-  const signature = JSON.stringify([settings.uiLanguage, models]);
-  if (list.dataset.signature === signature) return;
-  list.dataset.signature = signature;
-
+  if (!hasChanged(list, models)) return;
   list.replaceChildren(
     ...models.map(({ modelId, bytes }) => {
       const option = findModelOption(modelId);
@@ -350,18 +363,6 @@ function renderInstalled(): void {
     total.append(element('span', 'text value', t.storageEmpty));
   }
   list.append(total);
-}
-
-function confirmDelete(title: string): Promise<boolean> {
-  const dialog = byId<HTMLDialogElement>('confirm');
-  byId('confirm-title').textContent = title;
-  dialog.returnValue = '';
-  dialog.showModal();
-  return new Promise((resolve) => {
-    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'delete'), {
-      once: true,
-    });
-  });
 }
 
 // Activity, usage and log
@@ -429,9 +430,7 @@ function renderActivity(): void {
 function renderRecentLines(lines: SubtitlePayload[]): void {
   const list = byId('recent');
   byId('export').hidden = lines.length === 0;
-  const signature = `${store.settings.uiLanguage} ${lines.map(({ id }) => id).join(' ')}`;
-  if (list.dataset.signature === signature) return;
-  list.dataset.signature = signature;
+  if (!hasChanged(list, lines.map(({ id }) => id))) return;
   const rows = lines.map((line) => {
     const row = element('div', 'row line');
     row.append(
@@ -464,9 +463,7 @@ function renderUsage(): void {
 function renderLog(): void {
   const logs = store.state?.logs ?? [];
   const list = byId('log');
-  const signature = `${store.settings.uiLanguage} ${logs.length} ${logs.at(-1)?.ts ?? 0}`;
-  if (list.dataset.signature === signature) return;
-  list.dataset.signature = signature;
+  if (!hasChanged(list, logs.length, logs.at(-1)?.ts)) return;
   const lines = logs
     .slice(-LOG_LINES)
     .reverse()
@@ -487,12 +484,6 @@ function renderLog(): void {
 }
 
 // The whole page
-
-function getProblem(): string | null {
-  const engineError = store.state?.lastError ?? null;
-  if (!engineError) closedEngineError = null;
-  return pageError ?? (engineError === closedEngineError ? null : engineError);
-}
 
 function render(): void {
   const { settings } = store;
@@ -535,9 +526,13 @@ function render(): void {
   byId('voice-provider').textContent = t.providers[settings.ttsProvider];
 
   renderPresets();
+  renderAutoCard();
   renderDownload();
+  byId<HTMLInputElement>('experimental').checked = showsExperimental;
+  renderOwnModels();
   renderInstalled();
   renderActivity();
+  renderDeveloper(getLocalModels('mt'));
   renderUsage();
   renderLog();
 
@@ -570,22 +565,6 @@ function render(): void {
   byId('play-sample').textContent = t.playSample;
   byId('play-example').textContent = t.example;
   for (const [id, note] of buttonNotes) byId(id).textContent = note;
-}
-
-/** Sends a request, shows its error if it fails and reads the new state. */
-async function run(message: RuntimeMessage): Promise<void> {
-  pageError = null;
-  closedEngineError = store.state?.lastError ?? null;
-  render();
-  try {
-    const res = await send<{ ok?: boolean; error?: string }>(message);
-    if (res?.ok === false) {
-      pageError = res.error || getTranslations(store.settings.uiLanguage).quick.problem;
-    }
-  } catch (err) {
-    pageError = err instanceof Error ? err.message : String(err);
-  }
-  await sync();
 }
 
 function noteOnButton(id: string, note: string): void {
@@ -718,6 +697,10 @@ function bindEvents(): void {
   });
   onClick('export', exportSubtitles);
 
+  byId<HTMLInputElement>('experimental').addEventListener('change', () => {
+    showsExperimental = !showsExperimental;
+    render();
+  });
   onClick('download-start', () =>
     run({ type: 'AVADUB_PRELOAD_MODELS', settings: store.settings })
   );
@@ -731,11 +714,7 @@ function bindEvents(): void {
   for (const button of document.querySelectorAll('.report')) {
     button.addEventListener('click', reportProblem);
   }
-  onClick('problem-close', () => {
-    pageError = null;
-    closedEngineError = store.state?.lastError ?? null;
-    render();
-  });
+  onClick('problem-close', closeProblem);
   onClick('save-sessions', saveSessions);
   onClick('copy-log', () => copyReport().then(() => noteOnButton('copy-log', text().copied)));
   onClick('clear-log', () => run({ type: 'AVADUB_CLEAR_LOGS' }));
@@ -745,6 +724,9 @@ async function init(): Promise<void> {
   createStages();
   createPresets();
   bindEvents();
+  bindAutoCard();
+  bindOwnModels();
+  await bindDeveloper(() => getLocalModels('mt'));
   await connect(render, renderSoundLevel);
 
   await send({

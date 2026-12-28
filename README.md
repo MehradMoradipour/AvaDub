@@ -18,8 +18,9 @@
   - **Target Output:** **Iranian Persian (`fa-IR` / natural Tehran colloquial)**, **Afghan Dari (`fa-AF` / Kabul spoken)**, and **English**.
 - **Iranian Persian Pronunciation Stack:**
   - Real **40 MB Neural Persian Ezafe ONNX** (`abreza/persian-ezafe-albert`) + dialect-aware short-vowel G2P vocalizer, Tehran colloquial verb conversion, spoken number expansion, and English tech-term transliteration.
-- **Auto Speaker Gender Switching (Optional):**
-  - Real-time F0 vocal pitch detector (`<1 ms`, `0 MB`) automatically switches male/female voices mid-video across Local Piper (`Mana` ↔ `Ganji`), **Microsoft Azure (`Dilara` ↔ `Farid`)**, Gemini (`Aoede` ↔ `Puck`), OpenAI (`Nova` ↔ `Onyx`), and ElevenLabs (`Rachel` ↔ `Adam`).
+- **A Voice for Each Person (Optional):**
+  - Recognizes up to 3 people in a video by their voices with a 30 MB local model (CAM++) and gives each one a male or female voice of their own. If it finds too many people, set the number to 1, 2 or 3 in the popup, or join two entries of the same person.
+  - Works with Local Piper, **Microsoft Azure**, Gemini, OpenAI and ElevenLabs voices. Azure has one male and one female voice here, so two men or two women share a voice.
 
 ### Two Translation Sources & 3 Output Modes
 - **SRT Transcript Look-Ahead (0s Lag):** Passively reads YouTube full-sentence captions (`yt-bridge.js`, desktop & mobile `m.youtube.com`), pre-buffers upcoming Persian dub audio ahead of the playhead, auto-pauses briefly for the opening buffer, syncs on pause/seek/speed changes, and batches Gemini translations (5 lines per request) for 5× lower API usage.

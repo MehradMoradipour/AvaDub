@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { LookAheadScheduler } from '../src/offscreen/lookahead-scheduler';
+import { type DubClip, LookAheadScheduler } from '../src/offscreen/lookahead-scheduler';
 import {
   extractVideoGlossary,
   mergeIntoFullSentences,
   parseYoutubeJson3,
 } from '../src/shared/transcript';
+
+const clip = (baseRate = 1): DubClip => ({
+  wavBuffer: new ArrayBuffer(100),
+  effectiveRate: 1,
+  baseRate,
+});
 
 describe('YouTube transcript parser, sentence merger, glossary & look-ahead scheduler', () => {
   it('parses YouTube json3 and strips music/noise events', () => {
@@ -66,16 +72,16 @@ describe('YouTube transcript parser, sentence merger, glossary & look-ahead sche
 
     scheduler.storeRendered({
       cue: cues[0],
+      spokenText: 'جمله اول.',
       translatedText: 'جمله اول.',
-      wavBuffer: new ArrayBuffer(100),
-      effectiveRate: 1.0,
+      clips: new Map([['a', clip()]]),
       latencyMs: 500,
     });
     scheduler.storeRendered({
       cue: cues[1],
+      spokenText: 'جمله دوم.',
       translatedText: 'جمله دوم.',
-      wavBuffer: new ArrayBuffer(100),
-      effectiveRate: 1.0,
+      clips: new Map([['a', clip()]]),
       latencyMs: 500,
     });
 
@@ -103,9 +109,9 @@ describe('YouTube transcript parser, sentence merger, glossary & look-ahead sche
     }));
     const rendered = (index: number) => ({
       cue: cues[index],
+      spokenText: 'x',
       translatedText: 'x',
-      wavBuffer: null,
-      effectiveRate: 1,
+      clips: new Map(),
       latencyMs: 1,
     });
     scheduler.setPack({ videoId: 'abc', title: 'Test', lang: 'en', glossary: [], cues });
@@ -123,5 +129,53 @@ describe('YouTube transcript parser, sentence merger, glossary & look-ahead sche
     expect(scheduler.popDueCue(20000)).toBeNull();
     expect(scheduler.takeMissedCount()).toBe(1);
     expect(scheduler.takeMissedCount()).toBe(0);
+  });
+
+  it('finds the next line that still needs a clip in another voice or at a new speed', () => {
+    const scheduler = new LookAheadScheduler();
+    const cues = [0, 1, 2].map((index) => ({
+      index,
+      startMs: index * 10000,
+      endMs: index * 10000 + 3000,
+      text: `Line ${index}`,
+    }));
+    scheduler.setPack({ videoId: 'abc', title: 'Test', lang: 'en', glossary: [], cues });
+    for (const cue of cues) {
+      scheduler.storeRendered({
+        cue,
+        spokenText: 'x',
+        translatedText: 'x',
+        clips: new Map([['woman', clip()]]),
+        latencyMs: 1,
+      });
+    }
+    const next = (now: number, voices: string[], rate = 1) => {
+      const found = scheduler.pickNextClip(now, 15000, voices, rate);
+      return found && [found.item.cue.index, found.voiceId];
+    };
+
+    expect(next(0, ['woman'])).toBeNull();
+    expect(next(0, ['woman', 'man'])).toEqual([0, 'man']);
+    expect(next(0, ['woman'], 1.25)).toEqual([0, 'woman']);
+
+    // The first line plays already, and the third one is too far away
+    scheduler.popDueCue(0)?.clips.set('man', clip());
+    expect(next(0, ['woman', 'man'])).toEqual([1, 'man']);
+    scheduler.popDueCue(10000);
+    expect(next(4000, ['woman', 'man'])).toBeNull();
+    expect(next(6000, ['woman', 'man'])).toEqual([2, 'man']);
+  });
+
+  it('starts a new line where the captions mark another speaker', () => {
+    const cues = mergeIntoFullSentences([
+      { startMs: 0, endMs: 2000, text: '>> So how did you start?' },
+      { startMs: 2000, endMs: 6000, text: 'I was a baker >> Really?' },
+      { startMs: 6000, endMs: 8000, text: 'for how long' },
+    ]);
+    expect(cues.map(({ text, newSpeaker }) => [text, Boolean(newSpeaker)])).toEqual([
+      ['So how did you start?', true],
+      ['I was a baker', false],
+      ['Really? for how long', true],
+    ]);
   });
 });

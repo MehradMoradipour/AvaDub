@@ -6,7 +6,7 @@ AvaDub is a **Chrome/Brave Manifest V3** extension designed to keep audio I/O sm
 flowchart LR
   Quick["quick.html / quick.ts\n(Toolbar popup: languages, output,\nStart/Stop, volumes, status)"] <--> SW
   Popup["popup.html / popup.ts\n(Settings page: General, Sound, Models,\nAPI Keys, Word List, Activity, Help)"] <--> SW["service-worker.ts\n(Tab Capture, State Sync,\nSettings Persistence)"]
-  SW <--> Offscreen["offscreen.html / offscreen.ts\n(AudioContext, Silero VAD v5, F0 Gender,\n45s Look-Ahead Scheduler, 429 Breaker,\nPlayback Queue, Piper Phonemizer)"]
+  SW <--> Offscreen["offscreen.html / offscreen.ts\n(AudioContext, Silero VAD v5, Voice per Speaker,\n45s Look-Ahead Scheduler, 429 Breaker,\nPlayback Queue, Piper Phonemizer)"]
   Offscreen <--> AsrW["asrWorker (ai-worker.ts)\n(Whisper WebGPU/WASM)"]
   Offscreen <--> MtW["mtWorker (ai-worker.ts)\n(Mozilla translator, WebLLM Gemma 4,\nNLLB-200, Ezafe ALBERT ONNX, Piper VITS)"]
   Offscreen <--> Cloud["BYOK Cloud Adapters\n(Gemini 2.5 Batch/TTS,\nOpenAI, ElevenLabs)"]
@@ -18,17 +18,20 @@ flowchart LR
 
 | Directory / File | Responsibility |
 | :--- | :--- |
-| `src/popup/quick.*` | Toolbar popup on one screen: languages, output mode, Start/Stop, dub and original volume, one plain status line (`src/shared/status-text.ts`) |
+| `src/popup/quick.*` | Toolbar popup on one screen: languages, output mode, Start/Stop, dub and original volume, number of speakers, one plain status line (`src/shared/status-text.ts`) |
 | `src/popup/popup.*` | Settings page in its own tab, with a sidebar of 7 panes: General, Sound & Voice, Models, API Keys, Word List, Activity, Help & About. It draws the setup list from `src/shared/presets.ts` |
+| `src/popup/auto-card.ts`, `own-models.ts`, `developer.ts`, `page.ts` | Parts of the settings page: the Auto test and its result, models added with a link, the translation log with the model comparison, and the helpers that all panes share |
 | `src/popup/ui.*`, `store.ts`, `typography.ts` | Shared by both pages: colors for light and dark mode, controls, and the settings and state they show. In the HTML, `data-t` names the text of an element and `data-setting` the setting of a control |
 | `src/background/service-worker.ts` | MV3 lifecycle, state restore after the browser stopped the worker (every event waits for it), `tabCapture` stream acquisition/recovery, MAIN-world `yt-bridge.js` injection on open tabs, state & settings persistence |
-| `src/offscreen/offscreen.ts` | Persistent `AudioContext`, `AudioWorklet`, Silero VAD v5, 45s YouTube SRT look-ahead + 5× batch Gemini MT, 429 circuit breaker + local fallback, auto speaker gender voice switching, cinema audio ducking |
+| `src/offscreen/offscreen.ts` | Persistent `AudioContext`, `AudioWorklet`, Silero VAD v5, 45s YouTube SRT look-ahead + 5× batch Gemini MT, 429 circuit breaker + local fallback, one clip per voice and line, smart pause, cinema audio ducking |
 | `src/offscreen/lookahead-scheduler.ts` | Pre-render buffer, playhead sync, rewind RAM cache, seek/pause/rate handling |
+| `src/offscreen/voice-director.ts` | Decides who speaks and which voice this person gets in the dub |
+| `src/offscreen/speaker-worker.ts` | Voice prints from the CAM++ speaker model, in a worker of its own |
 | `src/offscreen/ai-worker.ts` | Isolated off-thread inference for Whisper, the Mozilla translator, WebLLM language models, NLLB-200, Neural Ezafe ALBERT ONNX, and Piper VITS ONNX |
 | `src/offscreen/auto-setup.ts`, `graphics-speed.ts` | The Auto setup: which models keep up with a video on this computer |
 | `native/translator/` | Small Rust wrapper around `fxtranslate`. `build.sh` compiles it to `public/wasm/translator.wasm`, which is committed, so a normal build needs no Rust |
-| `src/engines/` | Pluggable engines: `local-asr.ts`, `local-translator.ts`, `firefox-translator.ts`, `local-tts.ts`, `local-ezafe.ts`, `gemini-engine.ts`, `cloud-providers.ts`, `model-cache.ts`, `model-link.ts` (checks the link of a model that the user adds) |
-| `src/audio/` | Pure audio DSP: `silero-vad.ts`, `vad-chunker.ts` (16 kHz resampler + hysteresis + auto-fit rate), `voice-gender.ts` (autocorrelation F0 Male/Female detector), `playback-queue.ts` |
+| `src/engines/` | Pluggable engines: `local-asr.ts`, `local-translator.ts`, `firefox-translator.ts`, `local-tts.ts`, `local-ezafe.ts`, `local-speaker.ts`, `gemini-engine.ts`, `cloud-providers.ts`, `model-cache.ts`, `model-link.ts` (checks the link of a model that the user adds) |
+| `src/audio/` | Pure audio DSP: `silero-vad.ts`, `vad-chunker.ts` (16 kHz resampler + hysteresis + auto-fit rate), `voice-gender.ts` (autocorrelation F0 Male/Female detector), `speaker-features.ts` + `speaker-tracker.ts` (tell people apart by their voice prints), `audio-history.ts` (last 10 s of video sound), `playback-queue.ts` |
 | `src/content/` & `public/yt-bridge.js` | Isolated Shadow DOM RTL/LTR floating subtitle overlay, on-video mini bar, `<video>` sync, passive YouTube `/api/timedtext` `json3` bridge |
 | `src/shared/` | Shared types & 16 languages (`types.ts`), model lists (`tiers.ts`), setups (`presets.ts`), Mozilla's language pairs (`firefox-models.ts`), translation log (`translation-log.ts`), Iranian vs Dari G2P/colloquializer (`persian.ts`, `persian-g2p.ts`), dialect-locked prompts (`prompts.ts`), FA/EN i18n (`i18n.ts`), SRT/VTT exporter, transcript parser, diagnostic ring logger |
 | `scripts/` | Download of the built-in translation model (`fetch-translation-model.mjs`), MV3 bundle & CSP verifier (`verify-dist.mjs`), `.zip` packager (`zip-dist.mjs`), PNG icon generator |
@@ -38,6 +41,16 @@ flowchart LR
 2. With captions, the look-ahead scheduler prepares the lines and speech recognition is not loaded.
 3. Without captions, or on other websites, the speech recognition model loads and the app listens to the tab audio.
 4. A line that fails twice is skipped, so one bad line cannot stop the dub.
+
+## A Voice for Each Person
+1. Lines are prepared up to 45 s before they play, when nobody knows yet who will say them. So a line gets one clip for each likely voice, not one voice in advance.
+2. When the line plays, `voice-director.ts` listens to its first 1.2 s, makes a voice print and plays the clip of the person it recognizes. The dub therefore starts a little later than the line. While only one person speaks, it starts at once.
+3. After 2 s of the line, the person is remembered. The pitch decides between the male and the female voices.
+4. `speakerCount` limits how many people it may find. `OFFSCREEN_MERGE_SPEAKERS` joins two entries of the same person. Both belong to one video: the next video starts with `auto`.
+5. Without the speaker model (30 MB), only the pitch decides. Without captions, the finished piece of speech is used instead of its first second.
+
+## Smart Pause With Captions
+The video waits when the next line is not ready, or when the dub would run more than 1.2 s into the next line. If the person presses play while it waits, it does not wait again for 15 s of video.
 
 ## Choice of the Models
 - **Auto** loads the small models first and measures how many seconds of work one second of speech needs. Up to 0.7 it keeps them. Above that it shows only subtitles.
@@ -58,6 +71,7 @@ flowchart LR
 - **Whisper & NLLB-200 weights (ONNX):** Browser Cache API (`transformers-cache`)
 - **WebLLM sharded WebGPU weights (Gemma):** Browser Cache API (`webllm/model`, `webllm/config`, `webllm/wasm`)
 - **Piper Voices (ONNX + JSON):** Browser OPFS (`avadub-piper/`)
+- **Speaker model CAM++ (ONNX):** Browser OPFS (`avadub-speaker/`)
 - **Silero VAD v5 & Persian Ezafe ALBERT ONNX:** Browser OPFS (`avadub-vad/`, `avadub-g2p/`)
 - **API Keys (BYOK):** `chrome.storage.local` (never transmitted except directly to the selected provider API)
 - **Bundled WASM Binaries (zero CDN):** `dist/wasm/transformers/`, `dist/wasm/ort/`, `dist/wasm/piper_phonemize.*`, `dist/wasm/translator.wasm`
