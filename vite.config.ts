@@ -53,6 +53,11 @@ function copyLocalWasmRuntimesPlugin(): Plugin {
         await fs.copyFile(src, dst);
       }
 
+      // Ship license & third-party attribution notices inside every built extension bundle
+      for (const noticeFile of ['LICENSE', 'THIRD_PARTY_LICENSES.md']) {
+        await fs.copyFile(path.resolve(root, noticeFile), path.resolve(root, 'dist', noticeFile));
+      }
+
       // Remove unused hashed .wasm duplicates emitted by Vite into dist/assets/
       const assetsDir = path.resolve(root, 'dist/assets');
       try {

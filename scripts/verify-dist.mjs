@@ -25,6 +25,8 @@ async function main() {
 
   const requiredFiles = [
     'manifest.json',
+    'LICENSE',
+    'THIRD_PARTY_LICENSES.md',
     'popup.html',
     'offscreen.html',
     'ai-worker.js',

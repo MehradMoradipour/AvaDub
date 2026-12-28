@@ -1,49 +1,71 @@
+<p align="center">
+  <strong>English</strong> | <a href="./README.fa.md">فارسی (Persian)</a>
+</p>
+
 # AvaDub (آواداب)
 
-Free, open-source, **100% browser-native & local-first** real-time video translation, Persian subtitles, and voice dubbing extension for Chrome and Brave — with optional per-stage Bring-Your-Own-Key (BYOK) cloud APIs.
+**Free, open-source, 100% browser-native & local-first** real-time video translation, Persian subtitles, and AI voice dubbing extension for Chrome and Brave — with optional per-stage Bring-Your-Own-Key (BYOK) cloud APIs.
 
-> Zero external desktop apps required. All runtime dependencies and WASM binaries live strictly inside this repository—no external CDN scripts, no mandatory accounts, and zero middleman servers.
+> Zero external desktop apps required. All runtime dependencies and WASM binaries live inside this repository — no external CDN scripts, no mandatory accounts, and zero middleman servers.
 
 ---
 
 ## Key Features
 
-- **16 Input Video Languages → Separated Persian Dialects & English:**
-  - **Video Input:** Auto Detect, English, German, French, Spanish, Arabic, Turkish, Russian, Chinese, Japanese, Korean, Italian, Portuguese, Hindi, Persian (Iran), and Persian (Dari).
-  - **Target Output:** **Iranian Persian (`fa-IR` / Tehran colloquial)**, **Afghan Dari (`fa-AF` / Kabul spoken)**, and **English**.
-- **Two Translation Sources (Explicit Toggle):**
-  - **SRT Transcript Look-Ahead (0s Lag):** Reads YouTube's full-sentence captions passively (`yt-bridge.js`), pre-buffers upcoming dubbed audio ahead of the playhead, syncs cleanly on pause/seek/speed changes, and batches Gemini translations (5 lines per request) for 5× lower API usage.
-  - **Live Audio (Real-Time):** Uses **Silero Neural VAD v5** (639 KB ONNX) + **Whisper** across any video site (YouTube, courses, streams, podcasts).
-- **3 Output Modes:** **Subtitles Only**, **Dub + Subtitles**, or **Dub Only** — plus a draggable Shadow DOM subtitle bar with font-size controls and 1-click `.srt` export.
-- **Mix-and-Match Per-Stage Engines (Local + BYOK Cloud):**
-  - Independently choose **Local**, **Microsoft Azure Neural Iranian (`Dilara` Female / `Farid` Male — 500K chars/month free)**, **Google Gemini** (`2.5 Flash-Lite`, `2.5 Flash`, `2.0 Flash-Lite`, `2.0 Flash`, `2.5 Pro`), **OpenAI** (`Whisper-1`, `GPT-4o Mini`, `TTS`), or **ElevenLabs** (`Multilingual v2` + custom Iranian Voice ID) for Speech (ASR), Translator (MT), and Voice (TTS).
-  - All API keys stay strictly in `chrome.storage.local`. Includes a **Live API Usage & Quota Meter** and **429 Circuit Breaker** (auto-falls back to local Iranian voice if Google's 10/day free TTS cap is hit).
-- **4 Smart 1-Click Setup Presets:**
-  | Preset | Engines | Best For |
-  | :--- | :--- | :--- |
-  | **Hybrid Free ★** | Local Whisper Base + **Gemini 2.5 Flash-Lite** (batched) + **Local Mana Iranian TTS** | Best free quality & unlimited dubbing (avoids 10/day free Gemini TTS cap) |
-  | **100% Offline** | Auto-picks best local WebGPU/CPU tier (zero API keys) | 100% private in-browser dubbing with zero rate limits |
-  | **Gemini Full (Paid)** | Gemini ASR + Gemini MT + Gemini TTS | Zero downloads, studio Iranian/Dari voice (paid billing recommended) |
-  | **ElevenLabs Studio** | Smart MT (Gemini/OpenAI/Local) + ElevenLabs Voice | Studio-grade dubbing without Gemini TTS limits |
-- **Scalable 100% Local Model Ladder:**
-  | Local Tier | Speech (ASR) | Translator (MT) | Persian Voice (TTS) |
-  | :--- | :--- | :--- | :--- |
-  | **Fast CPU** | `Whisper Tiny (q8)` | `NLLB-200 600M (q8)` | **Mana Iranian (`fa_IR-mana-medium`)** |
-  | **Balanced** | `Whisper Base` | `NLLB-200 600M (q8)` | **Mana Iranian (`fa_IR-mana-medium`)** |
-  | **Fluent GPU ★** | `Whisper Small (WebGPU)` | **`Gemma 2 2B` (WebLLM Sharded WebGPU)** | **Mana Iranian (`fa_IR-mana-medium`)** |
-  | **Pro GPU** | `Whisper Large v3 Turbo` | **`Gemma 2 2B` (WebLLM Sharded WebGPU)** | **Mana Iranian (`fa_IR-mana-medium`)** |
-- **Iranian Persian Pronunciation & Auto Speaker Gender:**
-  - Real **40 MB Neural Persian Ezafe ONNX** (`abreza/persian-ezafe-albert`) + dialect-aware Iranian/Dari phonology & colloquializer.
-  - Optional **Auto-Switch Male/Female Voice** (`voice-gender.ts` real-time F0 pitch detector, `<1 ms`, `0 MB`) automatically matching speaker gender across Local Piper (`Mana` ↔ `Ganji`), **Azure (`Dilara` ↔ `Farid`)**, Gemini (`Aoede` ↔ `Puck`), OpenAI (`Nova` ↔ `Onyx`), and ElevenLabs (`Rachel` ↔ `Adam`).
-- **Cross-OS & Mobile Ready:** Tested automatically via GitHub Actions on **macOS, Windows, and Linux**, with mobile YouTube (`m.youtube.com`) caption support, touch-friendly Pointer Events subtitle dragging, and responsive FA (RTL) / EN (LTR) UI.
+### Languages & Dialect Accuracy
+- **16 Video Input Languages → Separated Persian Dialects & English:**
+  - **Input:** Auto Detect, English, German, French, Spanish, Arabic, Turkish, Russian, Chinese, Japanese, Korean, Italian, Portuguese, Hindi, Persian (Iran), and Persian (Dari).
+  - **Target Output:** **Iranian Persian (`fa-IR` / natural Tehran colloquial)**, **Afghan Dari (`fa-AF` / Kabul spoken)**, and **English**.
+- **Iranian Persian Pronunciation Stack:**
+  - Real **40 MB Neural Persian Ezafe ONNX** (`abreza/persian-ezafe-albert`) + dialect-aware short-vowel G2P vocalizer, Tehran colloquial verb conversion, spoken number expansion, and English tech-term transliteration.
+- **Auto Speaker Gender Switching (Optional):**
+  - Real-time F0 vocal pitch detector (`<1 ms`, `0 MB`) automatically switches male/female voices mid-video across Local Piper (`Mana` ↔ `Ganji`), **Microsoft Azure (`Dilara` ↔ `Farid`)**, Gemini (`Aoede` ↔ `Puck`), OpenAI (`Nova` ↔ `Onyx`), and ElevenLabs (`Rachel` ↔ `Adam`).
+
+### Two Translation Sources & 3 Output Modes
+- **SRT Transcript Look-Ahead (0s Lag):** Passively reads YouTube full-sentence captions (`yt-bridge.js`, desktop & mobile `m.youtube.com`), pre-buffers upcoming Persian dub audio ahead of the playhead, auto-pauses briefly for the opening buffer, syncs on pause/seek/speed changes, and batches Gemini translations (5 lines per request) for 5× lower API usage.
+- **Live Audio Mode (Any Website):** Uses **Silero Neural VAD v5** (639 KB ONNX) + real-time Speech Recognition on any video site (YouTube, courses, streams, podcasts).
+- **3 Output Modes:** **Subtitles Only**, **Dub + Subtitles**, or **Dub Only** — plus a draggable Shadow DOM subtitle overlay (mouse & mobile touch), live font-size (`A-` / `A+`), quick mute, original-text toggle, and 1-click `.srt` export.
+
+### Full Local AI Model Catalog (100% In-Browser WebGPU & WASM)
+- **12 Local Speech-to-Text (ASR) Models:**
+  - **Moonshine** (`Tiny` / `Base` English, plus `Tiny` Arabic, Japanese, Korean, Chinese — non-Whisper ONNX)
+  - **Distil-Whisper** (`Small EN`)
+  - **OpenAI Whisper** (`Tiny`, `Base`, `Small`, `Medium`, `Large v3 Turbo`)
+- **20 Local Translator (MT) Options:**
+  - **18 Sharded WebGPU LLMs via WebLLM:** `Qwen 3.5` (`0.8B`, `2B`, `4B`), `Qwen 3` (`0.6B`, `1.7B`, `4B`, `8B`), `Qwen 2.5 Instruct` (`0.5B`, `1.5B`, `3B`, `7B`), `Gemma 4 E2B`, `Gemma 3 1B`, `Gemma 2` (`2B`, `9B`), `Llama 3.2` (`1B`, `3B`), and `SmolLM3 3B` (with `/no_think` low-latency tuning).
+  - **CPU/GPU Fallback:** `NLLB-200 Distilled 600M` + Chrome Built-in Translator (`0 MB`).
+- **12 Local Neural Voices (Piper ONNX) + System Voice:**
+  - **10 Persian / Bilingual Voices:** `Mana ★`, `Magnoliasis ★`, `ManaTTS Par`, `Haaniye`, `Reza + Ibrahim (FA+EN)`, `Ganji`, `Ganji Adabi`, `Reza Ibrahim`, `Amir`, `Gyro`.
+  - **English Voices:** `HFC Female`, `Lessac`.
+- **Transparent Local Storage & Download Controls:**
+  - Selecting a model never starts silent background downloads. Shows exact cached size per model (`Cache API` & `OPFS`), per-model **Delete**, **Cancel / Stop Download**, and **Retry** controls.
+
+### Mix-and-Match Per-Stage BYOK Cloud APIs & Smart Presets
+Independently combine **Local** and **Cloud API** engines for Speech (ASR), Translator (MT), and Voice (TTS):
+- **Microsoft Azure AI Speech Neural TTS:** Native Iranian voices **`fa-IR-DilaraNeural`** (Female) & **`fa-IR-FaridNeural`** (Male) with **500,000 free characters/month** on Azure Free F0 tier.
+- **Google Gemini:** Selectable `2.5 Flash-Lite` (highest free quota), `2.5 Flash`, `2.0 Flash-Lite`, `2.0 Flash`, `2.5 Pro`, and `Gemini TTS`, with a **Live API Usage & Quota Meter** and **429 Circuit Breaker** (automatically falls back to Local Mana Iranian voice if Google's 10/day free TTS cap is hit).
+- **OpenAI:** `Whisper-1`, `GPT-4o Mini`, and `TTS-1`.
+- **ElevenLabs:** `Multilingual v2` built-in voices + **Custom Iranian Voice ID** input.
+
+| 1-Click Setup Preset | Engines | Best For |
+| :--- | :--- | :--- |
+| **Hybrid Free ★** | Local Whisper Base + **Gemini 2.5 Flash-Lite** (5× batched) + **Local Mana Iranian TTS** | Best free quality & unlimited dubbing (avoids 10/day free Gemini TTS cap) |
+| **100% Offline** | Auto-picks best local WebGPU/CPU tier (zero API keys) | 100% private in-browser dubbing with zero rate limits |
+| **Gemini Full (Paid)** | Gemini ASR + Gemini MT + Gemini TTS | Zero downloads, studio Iranian/Dari voice (paid billing recommended) |
+| **ElevenLabs Studio** | Smart MT (Gemini/OpenAI/Local) + ElevenLabs Voice | Studio-grade dubbing with custom Iranian voices |
+
+### Performance, UX & Cross-OS Polish
+- **Full-Tab Settings Dashboard:** Click **⚙️** in the popup (or Chrome Extension Options) to open the 2-column Studio Settings tab alongside the compact responsive popup (`FA` RTL & `EN` LTR).
+- **Fast & Lightweight Architecture:** Dual isolated Web Workers (`asr-worker` + `mt-worker` with clean heap reset on LLM switch), cached `18.3 MB` Piper phonemizer WASM/data (`~7 ms` warm per sentence), **0 background timers on idle browser tabs**, **0 idle popup polling** (push-driven state), and **VAD bypass during SRT dubbing**.
+- **Cross-OS & Mobile Ready:** Tested automatically via GitHub Actions on **macOS, Windows, and Linux**, with mobile YouTube (`m.youtube.com`) and touch Pointer Events support.
 
 ---
 
 ## Quick Start (Load in Chrome or Brave)
 
 ### Option A: Download Pre-Built Zip from GitHub Actions
-1. Open the **Actions** tab on GitHub, select the latest green run, and download `avadub-chrome-extension`.
-2. Unzip it to a folder.
+1. Open the **Actions** tab on GitHub, select the latest green run, and download the `avadub-chrome-extension` artifact.
+2. Unzip it to a folder on your computer.
 3. Open `chrome://extensions` or `brave://extensions`, enable **Developer mode**, click **Load unpacked**, and select the unzipped folder.
 
 ### Option B: Build Locally
@@ -56,15 +78,28 @@ Then load the generated `dist/` folder via **Load unpacked**.
 
 ---
 
+## Privacy & Security
+- **Local-first by design:** In local mode, zero audio or subtitles ever leave your browser.
+- **Direct BYOK only:** Optional API keys are stored strictly in `chrome.storage.local` and sent directly from your browser to the provider you chose (no proxy or telemetry server).
+- **No external CDN scripts:** Complies strictly with Chrome Manifest V3 CSP (`script-src 'self' 'wasm-unsafe-eval'`).
+
+---
+
 ## Public Roadmap
-- **Phase 1 (Complete):** Local-first browser-native engine (dual Web Workers, Silero VAD v5, Whisper WebGPU/WASM, WebLLM Gemma 2 2B/9B & NLLB-200, Neural Persian Ezafe ONNX, Mana/Ganji Iranian voices, YouTube 45s Look-Ahead, auto-pause sync, responsive FA/EN UI).
+- **Phase 1 (Complete):** Local-first browser-native engine (dual Web Workers, Silero VAD v5, Whisper/Moonshine/Distil-Whisper, 18 WebLLM models + NLLB-200, Neural Persian Ezafe ONNX, 10 Iranian Piper voices, YouTube 45s Look-Ahead, auto-pause sync, responsive FA/EN UI + full-tab settings, 0-to-100 performance polish).
 - **Phase 2 (In Progress):**
-  - ✅ Per-stage BYOK Cloud APIs (Google Gemini, OpenAI, ElevenLabs), 5× batched MT, live API quota meter & 429 fallback, Iranian vs Dari separation, 16 input languages, auto speaker gender switching.
+  - ✅ Per-stage BYOK Cloud APIs (Azure Iranian Neural, Gemini, OpenAI, ElevenLabs), 5× batched MT, live API quota meter & 429 fallback, Iranian vs Dari separation, 16 input languages, auto speaker gender switching, Cancel/Retry downloads.
   - 🔜 Two-way microphone meeting mode, true WebSocket streaming (`Gemini Live` / `OpenAI Realtime`), custom user glossary & pronunciation dictionary.
-- **Phase 3 (Future / Optional):** Optional native companion bridge (Ollama / Faster-Whisper / voice cloning), expanded target dubbing languages, and Chrome Web Store launch.
+- **Phase 3 (Future / Optional):** Optional Rust/native companion accelerator (OS-optimized Metal/CUDA/DirectML, Faster-Whisper, fine-tuned Iranian Farsi TTS/MT/ASR models), expanded target languages, and Chrome Web Store launch.
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) and [ARCHITECTURE.md](./ARCHITECTURE.md) to collaborate.
 
-## License
+---
 
-MIT
+## License, Third-Party Attributions & Copyright
+
+- **AvaDub Source Code:** Licensed under the **[MIT License](./LICENSE)** (`Copyright (c) 2026 AvaDub Contributors`).
+- **Bundled Third-Party Software & WASM Runtimes:** Built extension packages (`dist/`) include third-party open-source components under their respective licenses — including `@huggingface/transformers` (`Apache-2.0`), `@mlc-ai/web-llm` (`Apache-2.0`), `onnxruntime-web` (`MIT`), `@diffusionstudio/piper-wasm` (`MIT`), and **`eSpeak NG`** (`GNU GPL-3.0-or-later`, compiled inside `wasm/piper_phonemize.wasm` & `.data`).
+- **Optional On-Demand AI Models:** AvaDub does **not** bundle or redistribute AI model weights. Models are downloaded directly by the user from Hugging Face under each upstream model's own license (e.g., MIT for Whisper/Moonshine EN/Silero VAD, Apache-2.0 for Qwen 3/3.5/SmolLM3, Gemma Terms of Use, Llama 3.2 Community License, CC-BY-NC-4.0 for NLLB-200, and per-voice Piper licenses).
+- **Full Attributions:** See **[THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md)** (also included inside every release `.zip`).
+- **Trademarks & Media Copyright:** AvaDub is an independent open-source project and is not affiliated with Google, YouTube, Brave, Microsoft, OpenAI, ElevenLabs, Meta, Alibaba Cloud, Hugging Face, Useful Sensors, or Rhasspy. All trademarks belong to their respective owners. Users are responsible for respecting applicable media copyrights and website/API Terms of Service.
