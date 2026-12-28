@@ -5,3 +5,9 @@ coverage/
 .DS_Store
 *.log
 *.zip
+.env
+.env.*
+*.pem
+*.key
+*.crx
+secrets.*

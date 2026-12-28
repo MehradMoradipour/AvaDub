@@ -14,13 +14,16 @@ const REPO_ISSUES_URL = 'https://github.com/MehradMoradipour/AvaDub/issues/new';
 const SECRET_PATTERNS: RegExp[] = [
   /AIza[0-9A-Za-z\-_]{20,}/g,
   /sk-[0-9A-Za-z\-_]{16,}/g,
+  /sk_[0-9a-fA-F]{20,}/g,
   /Bearer\s+[0-9A-Za-z\-_.]+/gi,
+  /([?&]key=)[^&\s"']+/gi,
+  /((?:xi-api-key|ocp-apim-subscription-key)\s*[:=]\s*)[0-9A-Za-z\-_]{12,}/gi,
 ];
 
 export function sanitizeLogText(input: string): string {
   let out = input;
   for (const pat of SECRET_PATTERNS) {
-    out = out.replace(pat, '[REDACTED]');
+    out = out.replace(pat, (_m, prefix?: string) => (prefix ? `${prefix}[REDACTED]` : '[REDACTED]'));
   }
   return out;
 }
