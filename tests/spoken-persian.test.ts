@@ -68,6 +68,7 @@ describe('Sounds of spoken Persian', () => {
     expect(correctPersianSounds('بده', 'bade', 'انجام')).toBe('bede');
     expect(correctPersianSounds('شدت', 'Seddat')).toBe('Seddat');
     expect(correctPersianSounds('کتاب', 'ketAb-e')).toBe('ketAb-e');
+    expect(correctPersianSounds('درباره', 'darbAreye-ye')).toBe('darbAre-ye');
   });
 });
 

@@ -505,6 +505,8 @@ export function correctPersianSounds(word: string, heard: string, previousWord =
     sounds = sounds.replace(/aS(?=$|-)/, 'eS');
   }
   if (plain.endsWith('تت')) sounds = sounds.replace(/at$/, 'et');
+  // The reading model says it twice in درباره کتاب: darbAreye-ye
+  sounds = sounds.replace(/(?<=[aAeou])ye-ye$/, '-ye');
   // The linking sound is never stressed, so it has to stand apart: ketAbhA-ye, ta?mir-e
   if (!linking) {
     sounds = sounds.replace(/(?<=[aAeou])ye$/, '-ye');
