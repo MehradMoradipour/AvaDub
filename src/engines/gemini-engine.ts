@@ -13,8 +13,67 @@ import {
 import { pcmToWavBuffer } from './local-tts';
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
-const GEMINI_TEXT_AUDIO_MODEL = 'gemini-2.5-flash';
-const GEMINI_TTS_MODEL = 'gemini-2.5-flash-preview-tts';
+const DEFAULT_GEMINI_TEXT_MODEL = 'gemini-2.5-flash-lite';
+const DEFAULT_GEMINI_TTS_MODEL = 'gemini-2.5-flash-preview-tts';
+
+export interface ParsedRateLimit {
+  isRateLimit: boolean;
+  isDailyLimit: boolean;
+  retryAfterSec: number;
+  limitNum?: number;
+  model?: string;
+  shortReason: string;
+}
+
+/**
+ * Parses Google Gemini 429 / quota error messages so AvaDub can show clear usage status,
+ * pause requests during cooldown (preventing console 429 spam), or fall back to local voice.
+ */
+export function parseGeminiRateLimit(errorText: string): ParsedRateLimit {
+  const lower = (errorText || '').toLowerCase();
+  const isRateLimit =
+    lower.includes('429') ||
+    lower.includes('quota exceeded') ||
+    lower.includes('rate limit') ||
+    lower.includes('resource_exhausted');
+
+  if (!isRateLimit) {
+    return { isRateLimit: false, isDailyLimit: false, retryAfterSec: 0, shortReason: '' };
+  }
+
+  // Parse "Please retry in 7h24m28.7s" or "Please retry in 18.2s"
+  let retryAfterSec = 20;
+  const retryMatch = errorText.match(/retry in\s+(?:(\d+)h)?(?:(\d+)m)?(\d+(?:\.\d+)?)s/i);
+  if (retryMatch) {
+    const h = Number(retryMatch[1] || 0);
+    const m = Number(retryMatch[2] || 0);
+    const s = Number(retryMatch[3] || 0);
+    retryAfterSec = Math.max(2, Math.ceil(h * 3600 + m * 60 + s));
+  }
+
+  const limitMatch = errorText.match(/limit:\s*(\d+)/i);
+  const modelMatch = errorText.match(/model:\s*([a-z0-9._-]+)/i);
+  const limitNum = limitMatch ? Number(limitMatch[1]) : undefined;
+  const model = modelMatch ? modelMatch[1] : undefined;
+
+  const isDailyLimit =
+    lower.includes('per day') ||
+    lower.includes('requestsperday') ||
+    retryAfterSec > 900;
+
+  const shortReason = isDailyLimit
+    ? `Daily free limit${limitNum ? ` (${limitNum}/day)` : ''} reached${model ? ` on ${model}` : ''}`
+    : `Rate limit${limitNum ? ` (${limitNum}/min)` : ''} — pausing ${retryAfterSec}s`;
+
+  return {
+    isRateLimit: true,
+    isDailyLimit,
+    retryAfterSec,
+    limitNum,
+    model,
+    shortReason,
+  };
+}
 
 export const GEMINI_TTS_VOICES = [
   { id: 'Aoede', labelEn: 'Aoede (Warm Female)', labelFa: 'Aoede (زن — گرم و طبیعی)' },
@@ -132,13 +191,14 @@ async function callGeminiJson(
 export async function geminiTranscribeAudio(
   apiKey: string,
   pcm16k: Float32Array,
-  sourceLang: LanguageCode
+  sourceLang: LanguageCode,
+  modelId = DEFAULT_GEMINI_TEXT_MODEL
 ): Promise<string> {
   const wavBuf = pcmToWavBuffer(pcm16k, 16000);
   const b64 = arrayBufferToBase64(wavBuf);
   const langHint = ENGLISH_LANG_LABELS[sourceLang] || 'the spoken language';
 
-  const data = await callGeminiJson(GEMINI_TEXT_AUDIO_MODEL, apiKey, {
+  const data = await callGeminiJson(modelId || DEFAULT_GEMINI_TEXT_MODEL, apiKey, {
     contents: [
       {
         parts: [
@@ -176,7 +236,8 @@ export async function geminiTranslateText(
   text: string,
   sourceLang: Exclude<LanguageCode, 'auto'>,
   targetLang: TargetLanguageCode,
-  videoContext?: TranslationPromptContext
+  videoContext?: TranslationPromptContext,
+  modelId = DEFAULT_GEMINI_TEXT_MODEL
 ): Promise<string> {
   const trimmed = text.trim();
   if (!trimmed) return '';
@@ -190,7 +251,7 @@ export async function geminiTranslateText(
     compactModel: false,
   });
 
-  const data = await callGeminiJson(GEMINI_TEXT_AUDIO_MODEL, apiKey, {
+  const data = await callGeminiJson(modelId || DEFAULT_GEMINI_TEXT_MODEL, apiKey, {
     systemInstruction: {
       parts: [{ text: systemPrompt }],
     },
@@ -221,6 +282,85 @@ export async function geminiTranslateText(
 }
 
 /**
+ * Translates a batch of up to 6 SRT lines in a SINGLE Gemini API request.
+ * Cuts Gemini API request consumption by 5x–6x so Free Tier users stay well below RPM/RPD caps!
+ */
+export async function geminiTranslateBatch(
+  apiKey: string,
+  lines: string[],
+  sourceLang: Exclude<LanguageCode, 'auto'>,
+  targetLang: TargetLanguageCode,
+  videoContext?: TranslationPromptContext,
+  modelId = DEFAULT_GEMINI_TEXT_MODEL
+): Promise<string[]> {
+  if (lines.length === 0) return [];
+  if (lines.length === 1) {
+    const single = await geminiTranslateText(
+      apiKey,
+      lines[0],
+      sourceLang,
+      targetLang,
+      videoContext,
+      modelId
+    );
+    return [single];
+  }
+
+  const baseSystem = buildTtsTranslationSystemPrompt(targetLang, {
+    ...videoContext,
+    sourceLang,
+    compactModel: false,
+  });
+  const batchPrompt = `${baseSystem}\n\nYou will receive ${lines.length} numbered lines formatted as [1] ... [2] ... Translate EVERY line in order and return ONLY a valid JSON array of ${lines.length} translated strings (no markdown fences, no extra keys).`;
+  const numberedInput = lines.map((l, i) => `[${i + 1}] ${l.trim()}`).join('\n');
+
+  const data = await callGeminiJson(modelId || DEFAULT_GEMINI_TEXT_MODEL, apiKey, {
+    systemInstruction: {
+      parts: [{ text: batchPrompt }],
+    },
+    contents: [
+      {
+        role: 'user',
+        parts: [{ text: numberedInput }],
+      },
+    ],
+    generationConfig: {
+      temperature: 0.15,
+      maxOutputTokens: Math.min(1024, lines.length * 160),
+      responseMimeType: 'application/json',
+    },
+  });
+
+  const rawText =
+    data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim() ?? '';
+
+  const postProcess = (s: string) => {
+    const cleaned = s.replace(/\*{1,3}|`/g, '').replace(/^["«']+|["»']+$/g, '').trim();
+    if (targetLang === 'fa') return colloquializeIranianPersian(normalizePersianText(cleaned));
+    return targetLang === 'prs' ? normalizePersianText(cleaned) : cleaned;
+  };
+
+  try {
+    const parsed = JSON.parse(rawText);
+    if (Array.isArray(parsed) && parsed.length === lines.length) {
+      return parsed.map((item) => postProcess(String(item ?? '')));
+    }
+  } catch {
+    // Fallback line-based extraction if model omitted JSON brackets
+    const splitLines = rawText
+      .split('\n')
+      .map((l) => l.replace(/^\[\d+\]\s*/, '').trim())
+      .filter(Boolean);
+    if (splitLines.length === lines.length) {
+      return splitLines.map(postProcess);
+    }
+  }
+
+  // If shape mismatched, fall back cleanly to first line only so caller can retry remaining
+  throw new Error('Batch response format mismatch');
+}
+
+/**
  * Gemini 2.5 Flash Preview TTS: studio-quality voice synthesis with explicit
  * Tehran Iranian Persian (fa-IR) vs Kabul Afghan Dari (fa-AF) accent separation.
  */
@@ -228,7 +368,8 @@ export async function geminiSynthesizeSpeech(
   apiKey: string,
   text: string,
   targetLang: TargetLanguageCode,
-  voiceName = 'Aoede'
+  voiceName = 'Aoede',
+  ttsModelId = DEFAULT_GEMINI_TTS_MODEL
 ): Promise<ArrayBuffer> {
   const trimmed = text.trim();
   if (!trimmed) return new ArrayBuffer(0);
@@ -240,7 +381,7 @@ export async function geminiSynthesizeSpeech(
         ? `Read the following line aloud in an authentic, natural Kabul Afghan Dari (fa-AF) accent — like a native Afghan narrator. Strictly use Afghan Dari pronunciation (NOT Iranian Tehrani accent). Do not add any extra words:\n${trimmed}`
         : `Say the following sentence naturally and clearly (do not add extra words):\n${trimmed}`;
 
-  const data = await callGeminiJson(GEMINI_TTS_MODEL, apiKey, {
+  const data = await callGeminiJson(ttsModelId || DEFAULT_GEMINI_TTS_MODEL, apiKey, {
     contents: [
       {
         parts: [{ text: instruction }],

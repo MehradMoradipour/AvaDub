@@ -75,6 +75,7 @@ export class LocalPersianEzafe {
           ort.env.wasm.wasmPaths = chrome.runtime.getURL('wasm/ort/');
         }
         ort.env.wasm.numThreads = 1;
+      ort.env.logLevel = 'error';
 
         const [tok, onnxBytes] = await Promise.all([
           AutoTokenizer.from_pretrained(EZAFE_REPO_ID) as Promise<unknown>,

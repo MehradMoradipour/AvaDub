@@ -82,6 +82,19 @@ export type ModelsMemoryState =
   | 'loading-cache'
   | 'warm-ram';
 
+export type SpeakerGender = 'unknown' | 'female' | 'male';
+
+export interface ApiUsageStats {
+  provider: string;
+  model: string;
+  requestsSession: number;
+  requestsLastMin: number;
+  dailyLimitHit: boolean;
+  cooldownUntilMs: number;
+  rateLimitMessage: string;
+  autoFallbackActive: boolean;
+}
+
 export interface LiveTelemetry {
   step: LiveStep;
   heardText: string;
@@ -90,6 +103,7 @@ export interface LiveTelemetry {
   lastMtMs: number;
   lastTtsMs: number;
   modelsMemoryState: ModelsMemoryState;
+  detectedGender?: SpeakerGender;
 }
 
 export interface HardwareCapabilities {
@@ -152,11 +166,14 @@ export interface AvaDubSettings {
   mtProvider: MtProvider;
   ttsProvider: TtsProvider;
   geminiApiKey: string;
+  geminiModelId: string;
+  geminiTtsModelId: string;
   geminiVoiceName: string;
   openaiApiKey: string;
   openaiVoiceName: string;
   elevenlabsApiKey: string;
   elevenlabsVoiceId: string;
+  autoGenderVoice: boolean;
   audioSource: AudioSourceMode;
   enableDubbing: boolean;
   enableSubtitles: boolean;
@@ -191,11 +208,14 @@ export const DEFAULT_SETTINGS: AvaDubSettings = {
   mtProvider: 'local',
   ttsProvider: 'local',
   geminiApiKey: '',
+  geminiModelId: 'gemini-2.5-flash-lite',
+  geminiTtsModelId: 'gemini-2.5-flash-preview-tts',
   geminiVoiceName: 'Aoede',
   openaiApiKey: '',
   openaiVoiceName: 'nova',
   elevenlabsApiKey: '',
   elevenlabsVoiceId: '21m00Tcm4TlvDq8ikWAM',
+  autoGenderVoice: false,
   audioSource: 'tab',
   enableDubbing: true,
   enableSubtitles: true,
@@ -228,6 +248,7 @@ export interface ExtensionStateSnapshot {
   recentSubtitles: SubtitlePayload[];
   logs: LogEntry[];
   telemetry: LiveTelemetry;
+  apiUsage?: ApiUsageStats;
   audioLevel: number;
 }
 

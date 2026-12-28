@@ -24,6 +24,69 @@ export interface SelectableModelOption {
   lang?: Exclude<LanguageCode, 'auto'> | 'multi';
 }
 
+export interface CloudModelOption {
+  id: string;
+  nameEn: string;
+  nameFa: string;
+  freeQuotaNoteEn: string;
+  freeQuotaNoteFa: string;
+}
+
+export const GEMINI_TEXT_MODEL_OPTIONS: CloudModelOption[] = [
+  {
+    id: 'gemini-2.5-flash-lite',
+    nameEn: 'Gemini 2.5 Flash-Lite · Free ★',
+    nameFa: 'Gemini 2.5 Flash-Lite · رایگان ★',
+    freeQuotaNoteEn: 'Highest free quota (~15–30 RPM / 1,000/day)',
+    freeQuotaNoteFa: 'بیشترین سهمیه رایگان (~۱۰۰۰ درخواست روزانه)',
+  },
+  {
+    id: 'gemini-2.5-flash',
+    nameEn: 'Gemini 2.5 Flash · Balanced',
+    nameFa: 'Gemini 2.5 Flash · متعادل',
+    freeQuotaNoteEn: 'Great quality (~10–15 RPM / 250/day free)',
+    freeQuotaNoteFa: 'کیفیت عالی (~۲۵۰ درخواست روزانه رایگان)',
+  },
+  {
+    id: 'gemini-2.0-flash-lite',
+    nameEn: 'Gemini 2.0 Flash-Lite · Fast',
+    nameFa: 'Gemini 2.0 Flash-Lite · سریع',
+    freeQuotaNoteEn: 'Ultra-fast & high free limit',
+    freeQuotaNoteFa: 'بسیار سریع با سهمیه رایگان بالا',
+  },
+  {
+    id: 'gemini-2.0-flash',
+    nameEn: 'Gemini 2.0 Flash · Classic',
+    nameFa: 'Gemini 2.0 Flash · کلاسیک',
+    freeQuotaNoteEn: 'Fast & reliable translation',
+    freeQuotaNoteFa: 'ترجمه سریع و پایدار',
+  },
+  {
+    id: 'gemini-2.5-pro',
+    nameEn: 'Gemini 2.5 Pro · Best (Paid)',
+    nameFa: 'Gemini 2.5 Pro · بهترین (پولی)',
+    freeQuotaNoteEn: 'Best translation quality — Paid tier recommended',
+    freeQuotaNoteFa: 'بالاترین کیفیت ترجمه — مناسب اکانت پولی',
+  },
+];
+
+export const GEMINI_TTS_MODEL_OPTIONS: CloudModelOption[] = [
+  {
+    id: 'gemini-2.5-flash-preview-tts',
+    nameEn: 'Flash TTS (10/day Free)',
+    nameFa: 'Flash TTS (۱۰ تا رایگان روزانه)',
+    freeQuotaNoteEn: 'Free tier capped at 10 req/day; unlimited on Paid',
+    freeQuotaNoteFa: 'سقف رایگان: ۱۰ درخواست در روز؛ نامحدود در پولی',
+  },
+  {
+    id: 'gemini-2.5-pro-preview-tts',
+    nameEn: 'Pro TTS (Paid)',
+    nameFa: 'Pro TTS (پولی)',
+    freeQuotaNoteEn: 'Studio Pro voice — requires Paid Billing',
+    freeQuotaNoteFa: 'صدای استودیویی — نیازمند اکانت پولی',
+  },
+];
+
 export const ASR_MODEL_OPTIONS: SelectableModelOption[] = [
   {
     id: 'onnx-community/whisper-tiny',
@@ -251,27 +314,27 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
   'ultra-light': {
     id: 'ultra-light',
     order: 1,
-    approxDownloadMB: 955,
+    approxDownloadMB: 1018,
     recommendedMinRamGB: 4,
     requiresWebGPU: false,
     asr: {
       modelId: 'onnx-community/whisper-tiny',
       preferredDevice: 'wasm',
       dtype: 'q8',
-      label: 'Whisper Tiny (q8)',
+      label: 'Whisper Tiny (CPU)',
     },
     mt: {
       backend: 'nllb',
       modelId: 'Xenova/nllb-200-distilled-600M',
       preferredDevice: 'wasm',
       dtype: 'q8',
-      label: 'NLLB-200 Distilled 600M (q8)',
+      label: 'NLLB-200 600M (CPU)',
     },
     tts: {
-      backend: 'web-speech',
-      defaultPersianVoice: 'browser-speech-synthesis',
-      defaultEnglishVoice: 'browser-speech-synthesis',
-      label: 'Browser Voice (0 MB)',
+      backend: 'piper-onnx',
+      defaultPersianVoice: 'fa_IR-mana-medium',
+      defaultEnglishVoice: 'en_US-hfc_female-medium',
+      label: 'Mana Iranian Neural Voice (63 MB)',
     },
   },
   balanced: {
@@ -284,27 +347,27 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
       modelId: 'onnx-community/whisper-base',
       preferredDevice: 'webgpu',
       dtype: 'q8',
-      label: 'Whisper Base (WebGPU/WASM)',
+      label: 'Whisper Base (CPU/GPU)',
     },
     mt: {
       backend: 'nllb',
       modelId: 'Xenova/nllb-200-distilled-600M',
       preferredDevice: 'wasm',
       dtype: 'q8',
-      label: 'NLLB-200 Distilled 600M (q8)',
+      label: 'NLLB-200 600M (CPU/GPU)',
     },
     tts: {
       backend: 'piper-onnx',
       defaultPersianVoice: 'fa_IR-mana-medium',
       defaultEnglishVoice: 'en_US-hfc_female-medium',
-      label: 'Piper Mana Persian Neural Voice',
+      label: 'Mana Iranian Neural Voice',
     },
   },
   'high-quality': {
     id: 'high-quality',
     order: 3,
     approxDownloadMB: 1773,
-    recommendedMinRamGB: 12,
+    recommendedMinRamGB: 8,
     requiresWebGPU: true,
     asr: {
       modelId: 'onnx-community/whisper-small',
@@ -317,39 +380,39 @@ export const TIER_SPECS: Record<HardwareTierId, TierSpec> = {
       modelId: 'gemma-2-2b-it-q4f16_1-MLC-1k',
       preferredDevice: 'webgpu',
       dtype: 'q4f16',
-      label: 'Gemma 2 2B WebLLM (Sharded GPU)',
+      label: 'Gemma 2 2B WebLLM (Fluent Iranian GPU)',
     },
     tts: {
       backend: 'piper-onnx',
       defaultPersianVoice: 'fa_IR-mana-medium',
       defaultEnglishVoice: 'en_US-hfc_female-medium',
-      label: 'Piper Mana Persian Neural Voice',
+      label: 'Mana Iranian Neural Voice',
     },
   },
   'max-quality': {
     id: 'max-quality',
     order: 4,
-    approxDownloadMB: 6213,
+    approxDownloadMB: 2363,
     recommendedMinRamGB: 16,
     requiresWebGPU: true,
     asr: {
       modelId: 'onnx-community/whisper-large-v3-turbo',
       preferredDevice: 'webgpu',
       dtype: 'q4',
-      label: 'Whisper Large v3 Turbo (WebGPU q4)',
+      label: 'Whisper Large v3 Turbo (Best Multilingual GPU)',
     },
     mt: {
       backend: 'webgpu-llm',
-      modelId: 'gemma-2-9b-it-q4f16_1-MLC',
+      modelId: 'gemma-2-2b-it-q4f16_1-MLC-1k',
       preferredDevice: 'webgpu',
       dtype: 'q4f16',
-      label: 'Gemma 2 9B WebLLM (16 GB+ RAM GPU)',
+      label: 'Gemma 2 2B WebLLM (Fast & Stable GPU)',
     },
     tts: {
       backend: 'piper-onnx',
       defaultPersianVoice: 'fa_IR-mana-medium',
       defaultEnglishVoice: 'en_US-hfc_female-medium',
-      label: 'Piper Mana Persian Neural Voice',
+      label: 'Mana Iranian Neural Voice',
     },
   },
 };

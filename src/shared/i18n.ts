@@ -39,6 +39,7 @@ export interface Translations {
   mixerTitle: string;
   autoPauseVideo: string;
   smartSyncPause: string;
+  autoGenderVoice: string;
   useYoutubeCaptions: string;
   showSourceSubtitle: string;
   originalVolume: string;
@@ -97,10 +98,19 @@ export interface Translations {
   providerOpenAi: string;
   providerElevenLabs: string;
   apiPresetsTitle: string;
+  presetGeminiFree: string;
+  presetGeminiFreeSub: string;
+  presetGeminiFreeTag: string;
   presetHybridFree: string;
-  presetGeminiStudio: string;
+  presetHybridFreeSub: string;
+  presetHybridFreeTag: string;
   presetProStudio: string;
+  presetProStudioSub: string;
+  presetProStudioTag: string;
   presetAllLocal: string;
+  presetAllLocalSub: string;
+  presetAllLocalTag: string;
+  noLocalDownloadNeeded: string;
   geminiCardTitle: string;
   geminiKeyPlaceholder: string;
   geminiGetKeyLink: string;
@@ -110,6 +120,13 @@ export interface Translations {
   apiBadgeActive: string;
   apiBadgeKeyNeeded: string;
   apiKeySavedBadge: string;
+  apiUsageTitle: string;
+  apiUsageIdle: string;
+  apiUsageCooldown: string;
+  apiUsageDailyLimit: string;
+  apiUsageLimitNote: string;
+  genderFemale: string;
+  genderMale: string;
   footerPrivacy: string;
 }
 
@@ -180,6 +197,7 @@ export const I18N: Record<UiLanguage, Translations> = {
     mixerTitle: 'تنظیمات همگام‌سازی و صدا',
     autoPauseVideo: 'توقف خودکار ویدیو تا آماده شدن مدل‌ها',
     smartSyncPause: 'مکث هوشمند ویدیو هنگام پخش دوبله',
+    autoGenderVoice: 'تغییر خودکار صدای زن/مرد مطابق گوینده ویدیو',
     useYoutubeCaptions: 'آزمایشی: زیرنویس یوتیوب (CC)',
     showSourceSubtitle: 'نمایش متن اصلی کنار زیرنویس فارسی',
     originalVolume: 'صدای اصلی ویدیو',
@@ -188,29 +206,29 @@ export const I18N: Record<UiLanguage, Translations> = {
     modelsSummaryReady: 'مدل‌ها آماده',
     modelsSummaryMissing: 'نیاز به دانلود',
     manageModelsLink: 'تنظیمات',
-    presetLabel: 'مدل‌های محلی (سخت‌افزار)',
+    presetLabel: 'کیفیت محلی',
     tierShort: {
       'ultra-light': 'سبک',
       balanced: 'متعادل',
-      'high-quality': 'دقیق',
-      'max-quality': 'حداکثر',
+      'high-quality': 'روان',
+      'max-quality': 'حرفه‌ای',
     },
     tiers: {
       'ultra-light': {
-        name: 'سبک (CPU)',
-        subtitle: 'Whisper Tiny · NLLB-200 · صدای سیستم',
+        name: 'CPU سبک',
+        subtitle: 'Whisper Tiny · NLLB-200 · صدای مانا (~1 GB)',
       },
       balanced: {
-        name: 'متعادل (پیشنهادی)',
-        subtitle: 'Whisper Base · NLLB-200 · صدای مانا',
+        name: 'متعادل',
+        subtitle: 'Whisper Base · NLLB-200 · صدای مانا (~1.1 GB)',
       },
       'high-quality': {
-        name: 'دقیق (GPU / مک)',
-        subtitle: 'Whisper Small · Gemma 2 2B · صدای مانا',
+        name: 'روان GPU (پیشنهادی)',
+        subtitle: 'Whisper Small · Gemma 2 2B · صدای مانا (~1.7 GB)',
       },
       'max-quality': {
-        name: 'حداکثر کیفیت',
-        subtitle: 'Whisper Large v3 · Gemma 2 9B · صدای مانا',
+        name: 'حرفه‌ای GPU',
+        subtitle: 'Whisper Large v3 · Gemma 2 2B · صدای مانا (~2.3 GB)',
       },
     },
     modelsHint: 'انتخاب مدل دانلود خودکار ندارد — هر زمان آماده بودید دکمه دانلود را بزنید.',
@@ -267,11 +285,20 @@ export const I18N: Record<UiLanguage, Translations> = {
     providerGemini: 'Gemini',
     providerOpenAi: 'OpenAI',
     providerElevenLabs: 'ElevenLabs',
-    apiPresetsTitle: 'ترکیب سریع موتورها',
+    apiPresetsTitle: 'پیشنهادهای آماده (۱ کلیک)',
     presetHybridFree: 'ترکیبی رایگان ★',
-    presetGeminiStudio: 'جمنای کامل',
+    presetHybridFreeSub: 'ترجمه Gemini + صدای محلی',
+    presetHybridFreeTag: 'رایگان',
+    presetAllLocal: '۱۰۰٪ آفلاین',
+    presetAllLocalSub: 'بدون کلید · کاملاً خصوصی',
+    presetAllLocalTag: 'محلی',
+    presetGeminiFree: 'جمنای کامل',
+    presetGeminiFreeSub: 'صدای Gemini (رایگان ۱۰ خط/روز)',
+    presetGeminiFreeTag: 'پولی',
     presetProStudio: 'ElevenLabs',
-    presetAllLocal: '۱۰۰٪ محلی',
+    presetProStudioSub: 'صدای استودیویی · بدون سقف',
+    presetProStudioTag: 'استودیو',
+    noLocalDownloadNeeded: 'نیازی به دانلود مدل محلی نیست ✓',
     geminiCardTitle: 'کلیدهای API (فقط روی سیستم شما)',
     geminiKeyPlaceholder: 'کلید رایگان Gemini را اینجا بزنید (AIza...)',
     geminiGetKeyLink: 'دریافت رایگان ↗',
@@ -281,6 +308,13 @@ export const I18N: Record<UiLanguage, Translations> = {
     apiBadgeActive: 'API · ۰ MB',
     apiBadgeKeyNeeded: 'نیاز به کلید',
     apiKeySavedBadge: 'کلید ذخیره شد ✓',
+    apiUsageTitle: 'مصرف و سهمیه API',
+    apiUsageIdle: 'هنوز درخواستی ارسال نشده',
+    apiUsageCooldown: 'وقفه محدودیت سرعت',
+    apiUsageDailyLimit: 'سقف روزانه پر شد — جابه‌جایی به صدای محلی',
+    apiUsageLimitNote: 'نکته: صدای Gemini رایگان فقط ۱۰ خط در روز دارد؛ برای استفاده نامحدود «ترکیبی رایگان ★» را انتخاب کنید.',
+    genderFemale: 'گوینده: زن',
+    genderMale: 'گوینده: مرد',
     footerPrivacy: 'محلی روی مرورگر یا کلید شخصی شما — بدون سرور واسطه',
   },
   en: {
@@ -349,6 +383,7 @@ export const I18N: Record<UiLanguage, Translations> = {
     mixerTitle: 'Sync & Audio Controls',
     autoPauseVideo: 'Auto-pause video while models load',
     smartSyncPause: 'Smart-pause video while dub speaks',
+    autoGenderVoice: 'Auto-switch Male/Female voice to match speaker',
     useYoutubeCaptions: 'Experimental: YouTube English CC',
     showSourceSubtitle: 'Show original text alongside subtitle',
     originalVolume: 'Video volume',
@@ -359,27 +394,27 @@ export const I18N: Record<UiLanguage, Translations> = {
     manageModelsLink: 'Configure',
     presetLabel: 'Local Hardware Tier',
     tierShort: {
-      'ultra-light': 'Light',
+      'ultra-light': 'Fast CPU',
       balanced: 'Balanced',
-      'high-quality': 'High',
-      'max-quality': 'Max',
+      'high-quality': 'Fluent GPU',
+      'max-quality': 'Pro GPU',
     },
     tiers: {
       'ultra-light': {
-        name: 'Light (CPU)',
-        subtitle: 'Whisper Tiny · NLLB-200 · OS Voice',
+        name: 'Fast CPU',
+        subtitle: 'Whisper Tiny · NLLB-200 · Mana Voice (~1 GB)',
       },
       balanced: {
         name: 'Balanced',
-        subtitle: 'Whisper Base · NLLB-200 · Mana Voice',
+        subtitle: 'Whisper Base · NLLB-200 · Mana Voice (~1.1 GB)',
       },
       'high-quality': {
-        name: 'High (GPU / Mac)',
-        subtitle: 'Whisper Small · Gemma 2 2B · Mana Voice',
+        name: 'Fluent GPU',
+        subtitle: 'Whisper Small · Gemma 2 2B · Mana Voice (~1.7 GB)',
       },
       'max-quality': {
-        name: 'Max Quality',
-        subtitle: 'Whisper Large v3 · Gemma 2 9B · Mana Voice',
+        name: 'Pro GPU',
+        subtitle: 'Whisper Large v3 · Gemma 2 2B · Mana Voice (~2.3 GB)',
       },
     },
     modelsHint: 'Selecting a local model never auto-downloads — click Download when ready.',
@@ -436,11 +471,20 @@ export const I18N: Record<UiLanguage, Translations> = {
     providerGemini: 'Gemini',
     providerOpenAi: 'OpenAI',
     providerElevenLabs: 'ElevenLabs',
-    apiPresetsTitle: 'Quick Engine Setups',
+    apiPresetsTitle: 'Quick Setup Presets',
     presetHybridFree: 'Hybrid Free ★',
-    presetGeminiStudio: 'Gemini Studio',
-    presetProStudio: 'ElevenLabs Pro',
-    presetAllLocal: '100% Local',
+    presetHybridFreeSub: 'Gemini Lite MT + Local voice',
+    presetHybridFreeTag: 'Free',
+    presetAllLocal: '100% Offline',
+    presetAllLocalSub: 'Zero keys · Private in browser',
+    presetAllLocalTag: 'Local',
+    presetGeminiFree: 'Gemini Full',
+    presetGeminiFreeSub: 'Gemini TTS (Free: 10 lines/day)',
+    presetGeminiFreeTag: 'Paid',
+    presetProStudio: 'ElevenLabs',
+    presetProStudioSub: 'Studio dub · No Gemini cap',
+    presetProStudioTag: 'Pro',
+    noLocalDownloadNeeded: 'No local download needed ✓',
     geminiCardTitle: 'API Keys (Stored Locally Only)',
     geminiKeyPlaceholder: 'Paste free Gemini API key (AIza...)',
     geminiGetKeyLink: 'Get Free Key ↗',
@@ -450,6 +494,13 @@ export const I18N: Record<UiLanguage, Translations> = {
     apiBadgeActive: 'API · 0 MB',
     apiBadgeKeyNeeded: 'Key needed',
     apiKeySavedBadge: 'Key saved ✓',
+    apiUsageTitle: 'API Usage & Quota',
+    apiUsageIdle: 'No API calls yet',
+    apiUsageCooldown: 'Rate-limit pause',
+    apiUsageDailyLimit: 'Daily free cap hit — auto-switched to local voice',
+    apiUsageLimitNote: 'Tip: Free Gemini TTS is capped at 10 lines/day by Google. Use "Hybrid Free ★" for unlimited dubbing.',
+    genderFemale: 'Speaker: Female',
+    genderMale: 'Speaker: Male',
     footerPrivacy: 'Local in Browser or Your Own API Keys — Zero Middleman Server',
   },
 };

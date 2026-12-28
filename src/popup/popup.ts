@@ -8,6 +8,7 @@ import { exportSubtitlesToSrt } from '../shared/subtitles-export';
 import {
   ASR_MODEL_OPTIONS,
   findModelOption,
+  GEMINI_TEXT_MODEL_OPTIONS,
   getPresetModelsForTier,
   MT_MODEL_OPTIONS,
   SOURCE_LANGUAGE_LIST,
@@ -165,7 +166,7 @@ function getActiveSetupLabel(): string {
     settings.mtProvider === 'gemini' &&
     settings.ttsProvider === 'gemini'
   ) {
-    return t.presetGeminiStudio;
+    return t.presetGeminiFree;
   }
   if (settings.ttsProvider === 'elevenlabs') {
     return t.presetProStudio;
@@ -209,8 +210,20 @@ function populateModelSelects(): void {
     sel.value = label;
   };
 
+  const fillGeminiModels = (id: string) => {
+    const sel = byId<HTMLSelectElement>(id);
+    sel.innerHTML = '';
+    for (const opt of GEMINI_TEXT_MODEL_OPTIONS) {
+      const el = document.createElement('option');
+      el.value = opt.id;
+      el.textContent = isFa ? opt.nameFa : opt.nameEn;
+      sel.appendChild(el);
+    }
+    sel.value = settings.geminiModelId || 'gemini-2.5-flash-lite';
+  };
+
   if (settings.asrProvider === 'gemini') {
-    fillStatic('select-asr-model', 'Gemini 2.5 Flash');
+    fillGeminiModels('select-asr-model');
   } else if (settings.asrProvider === 'openai') {
     fillStatic('select-asr-model', 'OpenAI Whisper-1');
   } else {
@@ -218,7 +231,7 @@ function populateModelSelects(): void {
   }
 
   if (settings.mtProvider === 'gemini') {
-    fillStatic('select-mt-model', 'Gemini 2.5 Flash');
+    fillGeminiModels('select-mt-model');
   } else if (settings.mtProvider === 'openai') {
     fillStatic('select-mt-model', 'OpenAI GPT-4o Mini');
   } else {
@@ -355,8 +368,8 @@ function renderStageRow(stage: PipelineStage, modelId: string): void {
 
   const provSel = byId<HTMLSelectElement>(`select-${stage}-provider`);
   provSel.value = provider;
-  // TTS dropdown stays enabled for cloud voices; ASR/MT dropdown disabled when using cloud API
-  sel.disabled = stage !== 'tts' && provider !== 'local';
+  // Keep dropdown enabled for Local, Gemini (lets user switch Flash-Lite / Flash / Pro!), and Cloud TTS voices
+  sel.disabled = stage !== 'tts' && provider !== 'local' && provider !== 'gemini';
 
   if (provider !== 'local') {
     const keyPresent = hasKeyForProvider(provider);
@@ -515,10 +528,19 @@ function renderI18n(): void {
   ttsProv.options[3].textContent = t.providerOpenAi;
 
   byId('lbl-api-presets-title').textContent = t.apiPresetsTitle;
-  byId('preset-hybrid-free').textContent = t.presetHybridFree;
-  byId('preset-gemini-studio').textContent = t.presetGeminiStudio;
-  byId('preset-pro-studio').textContent = t.presetProStudio;
-  byId('preset-all-local').textContent = t.presetAllLocal;
+  byId('lbl-p-hybrid').textContent = t.presetHybridFree;
+  byId('sub-p-hybrid').textContent = t.presetHybridFreeSub;
+  byId('tag-p-hybrid').textContent = t.presetHybridFreeTag;
+  byId('lbl-p-local').textContent = t.presetAllLocal;
+  byId('sub-p-local').textContent = t.presetAllLocalSub;
+  byId('tag-p-local').textContent = t.presetAllLocalTag;
+  byId('lbl-p-gemini').textContent = t.presetGeminiFree;
+  byId('sub-p-gemini').textContent = t.presetGeminiFreeSub;
+  byId('tag-p-gemini').textContent = t.presetGeminiFreeTag;
+  byId('lbl-p-pro').textContent = t.presetProStudio;
+  byId('sub-p-pro').textContent = t.presetProStudioSub;
+  byId('tag-p-pro').textContent = t.presetProStudioTag;
+  byId('lbl-api-usage-title').textContent = t.apiUsageTitle;
 
   const isHybridFree =
     settings.asrProvider === 'local' &&
@@ -583,6 +605,7 @@ function renderI18n(): void {
   byId('lbl-auto-pause').textContent = t.autoPauseVideo;
   byId('lbl-smart-sync').textContent = t.smartSyncPause;
   byId('lbl-show-source').textContent = t.showSourceSubtitle;
+  byId('lbl-auto-gender').textContent = t.autoGenderVoice;
   byId('lbl-yt-cc').textContent = t.useYoutubeCaptions;
   byId('lbl-orig-vol').textContent = t.originalVolume;
   byId('lbl-dub-vol').textContent = t.dubVolume;
@@ -625,6 +648,7 @@ function renderControls(): void {
   byId<HTMLInputElement>('chk-auto-pause').checked = settings.autoPauseVideo;
   byId<HTMLInputElement>('chk-smart-sync').checked = settings.smartSyncPause;
   byId<HTMLInputElement>('chk-source-sub').checked = settings.showSourceSubtitle;
+  byId<HTMLInputElement>('chk-auto-gender').checked = Boolean(settings.autoGenderVoice);
   byId<HTMLInputElement>('chk-yt-cc').checked = settings.useYoutubeCaptions;
 
   const origPct = Math.round(settings.originalVolume * 100);
@@ -669,8 +693,40 @@ function renderState(): void {
     : '...';
 
   const memPill = byId('memory-pill');
-  memPill.textContent = t.memoryStateLabels[memState];
-  memPill.className = `chip ${memState === 'warm-ram' ? 'warm' : 'subtle'}`;
+  if (settings.autoGenderVoice && tel?.detectedGender && tel.detectedGender !== 'unknown') {
+    memPill.textContent =
+      tel.detectedGender === 'male' ? t.genderMale : t.genderFemale;
+    memPill.className = 'chip warm';
+  } else {
+    memPill.textContent = t.memoryStateLabels[memState];
+    memPill.className = `chip ${memState === 'warm-ram' ? 'warm' : 'subtle'}`;
+  }
+
+  // Live API Usage & Rate-Limit Meter
+  const usage = state?.apiUsage;
+  const usageValEl = byId('val-api-usage');
+  const usageStatusEl = byId('val-api-quota-status');
+  const reqSess = usage?.requestsSession ?? 0;
+  const reqMin = usage?.requestsLastMin ?? 0;
+  usageValEl.textContent = `${reqSess} req · ${reqMin}/min`;
+  const cooldownLeft =
+    usage && usage.cooldownUntilMs > Date.now()
+      ? Math.ceil((usage.cooldownUntilMs - Date.now()) / 1000)
+      : 0;
+  if (usage?.dailyLimitHit) {
+    usageStatusEl.className = 'usage-status danger';
+    usageStatusEl.textContent = usage.rateLimitMessage || t.apiUsageDailyLimit;
+  } else if (cooldownLeft > 0) {
+    usageStatusEl.className = 'usage-status warn';
+    usageStatusEl.textContent = `${t.apiUsageCooldown} (${cooldownLeft}s) — ${usage?.rateLimitMessage || ''}`;
+  } else if (reqSess > 0) {
+    usageStatusEl.className = 'usage-status';
+    const activeModel = usage?.model || settings.geminiModelId;
+    usageStatusEl.textContent = `${activeModel} · OK`;
+  } else {
+    usageStatusEl.className = 'usage-status';
+    usageStatusEl.textContent = t.apiUsageLimitNote;
+  }
 
   const missingCloudKeys = getMissingCloudKeyCount();
   const setupLabel = getActiveSetupLabel();
@@ -717,10 +773,18 @@ function renderState(): void {
   renderStageRow('mt', settings.mtModelId);
   renderStageRow('tts', settings.ttsModelId);
 
+  const allCloud =
+    settings.asrProvider !== 'local' &&
+    settings.mtProvider !== 'local' &&
+    (settings.outputMode === 'subtitles' || settings.ttsProvider !== 'local');
   const preloadBtn = byId<HTMLButtonElement>('btn-preload');
   if (state?.isDownloading) {
     preloadBtn.textContent = state.statusDetail || t.downloadingModelsBtn;
     preloadBtn.classList.remove('ready');
+    preloadBtn.disabled = true;
+  } else if (allCloud) {
+    preloadBtn.textContent = t.noLocalDownloadNeeded;
+    preloadBtn.classList.add('ready');
     preloadBtn.disabled = true;
   } else if (missingCount > 0) {
     preloadBtn.textContent = `${t.preloadModels} (~${missingMB} MB)`;
@@ -927,13 +991,15 @@ function bindEvents(): void {
   bindApiKeyInput('input-openai-key', 'openaiApiKey');
   bindApiKeyInput('input-elevenlabs-key', 'elevenlabsApiKey');
 
-  // 1-Click Hybrid & API Presets
+  // 1-Click Smart Presets (honest quotas, zero 2-key traps)
   byId('preset-hybrid-free').addEventListener('click', () => {
     void updateSettings({
       engineMode: 'byok',
       translationSourceMode: 'srt-lookahead',
       asrProvider: 'local',
+      asrModelId: 'onnx-community/whisper-base',
       mtProvider: 'gemini',
+      geminiModelId: 'gemini-2.5-flash-lite',
       ttsProvider: 'local',
       ttsModelId: isPersianLanguage(settings.targetLang)
         ? 'fa_IR-mana-medium'
@@ -946,24 +1012,38 @@ function bindEvents(): void {
       translationSourceMode: 'srt-lookahead',
       asrProvider: 'gemini',
       mtProvider: 'gemini',
+      geminiModelId: 'gemini-2.5-flash-lite',
       ttsProvider: 'gemini',
     });
   });
   byId('preset-pro-studio').addEventListener('click', () => {
+    // Only uses Gemini MT if user already entered a Gemini key; otherwise stays 1-key with Local MT
+    const useGeminiMt = Boolean(settings.geminiApiKey?.trim());
+    const useOpenAiMt = !useGeminiMt && Boolean(settings.openaiApiKey?.trim());
+    const localTier: HardwareTierId = state?.hardware?.hasWebGPU ? 'high-quality' : 'balanced';
+    const localPreset = getPresetModelsForTier(localTier, settings.targetLang);
     void updateSettings({
       engineMode: 'byok',
       translationSourceMode: 'srt-lookahead',
       asrProvider: 'local',
-      mtProvider: 'gemini',
+      asrModelId: localPreset.asrModelId,
+      mtProvider: useGeminiMt ? 'gemini' : useOpenAiMt ? 'openai' : 'local',
+      mtModelId: localPreset.mtModelId,
+      geminiModelId: 'gemini-2.5-flash-lite',
       ttsProvider: 'elevenlabs',
     });
   });
   byId('preset-all-local').addEventListener('click', () => {
+    // Auto-select the genuinely best local tier for the user's actual hardware
+    const bestTier: HardwareTierId = state?.hardware?.hasWebGPU ? 'high-quality' : 'balanced';
+    const preset = getPresetModelsForTier(bestTier, settings.targetLang);
     void updateSettings({
       engineMode: 'local',
+      tier: bestTier,
       asrProvider: 'local',
       mtProvider: 'local',
       ttsProvider: 'local',
+      ...preset,
     });
   });
 
@@ -1052,6 +1132,9 @@ function bindEvents(): void {
   byId<HTMLInputElement>('chk-source-sub').addEventListener('change', (e) => {
     void updateSettings({ showSourceSubtitle: (e.target as HTMLInputElement).checked });
   });
+  byId<HTMLInputElement>('chk-auto-gender').addEventListener('change', (e) => {
+    void updateSettings({ autoGenderVoice: (e.target as HTMLInputElement).checked });
+  });
   byId<HTMLInputElement>('chk-yt-cc').addEventListener('change', (e) => {
     void updateSettings({ useYoutubeCaptions: (e.target as HTMLInputElement).checked });
   });
@@ -1073,10 +1156,20 @@ function bindEvents(): void {
   });
 
   byId<HTMLSelectElement>('select-asr-model').addEventListener('change', (e) => {
-    void updateSettings({ asrModelId: (e.target as HTMLSelectElement).value });
+    const val = (e.target as HTMLSelectElement).value;
+    if (settings.asrProvider === 'gemini') {
+      void updateSettings({ geminiModelId: val });
+    } else {
+      void updateSettings({ asrModelId: val });
+    }
   });
   byId<HTMLSelectElement>('select-mt-model').addEventListener('change', (e) => {
-    void updateSettings({ mtModelId: (e.target as HTMLSelectElement).value });
+    const val = (e.target as HTMLSelectElement).value;
+    if (settings.mtProvider === 'gemini') {
+      void updateSettings({ geminiModelId: val });
+    } else {
+      void updateSettings({ mtModelId: val });
+    }
   });
   byId<HTMLSelectElement>('select-tts-model').addEventListener('change', (e) => {
     const val = (e.target as HTMLSelectElement).value;

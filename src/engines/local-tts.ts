@@ -220,6 +220,7 @@ export class LocalTTS implements TTSEngine {
       }
       // Single-threaded WASM avoids pthread stalls in extensions without COOP/COEP
       ort.env.wasm.numThreads = 1;
+      ort.env.logLevel = 'error';
 
       let configBytes = await readOpfsFile(configFile);
       if (!configBytes) {

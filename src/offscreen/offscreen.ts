@@ -5,6 +5,7 @@ import {
   downsampleTo16k,
   VadSpeechChunker,
 } from '../audio/vad-chunker';
+import { detectSpeakerGender } from '../audio/voice-gender';
 import {
   elevenlabsSynthesizeSpeech,
   openaiSynthesizeSpeech,
@@ -14,7 +15,9 @@ import {
 import {
   geminiSynthesizeSpeech,
   geminiTranscribeAudio,
+  geminiTranslateBatch,
   geminiTranslateText,
+  parseGeminiRateLimit,
 } from '../engines/gemini-engine';
 import { checkChromeTranslatorSupport } from '../engines/local-translator';
 import {
@@ -29,6 +32,7 @@ import { stripPersianDiacritics } from '../shared/persian-g2p';
 import { buildHardwareCapabilities } from '../shared/tiers';
 import type { TimedSentenceCue, VideoContextPack } from '../shared/transcript';
 import type {
+  ApiUsageStats,
   AvaDubSettings,
   ExtensionStateSnapshot,
   HardwareCapabilities,
@@ -39,6 +43,7 @@ import type {
   PipelineStage,
   RuntimeMessage,
   SessionStatus,
+  SpeakerGender,
   StorageInventory,
   SubtitlePayload,
   TargetLanguageCode,
@@ -228,6 +233,26 @@ class OffscreenPipelineController {
   private activeSessionToken = 0;
   private recentSpoken: Array<{ text: string; ts: number }> = [];
 
+  // Live API Usage, Rate-Limit Circuit Breaker & Batch Cache
+  private apiCallTimestamps: number[] = [];
+  private apiUsage: ApiUsageStats = {
+    provider: 'local',
+    model: '',
+    requestsSession: 0,
+    requestsLastMin: 0,
+    dailyLimitHit: false,
+    cooldownUntilMs: 0,
+    rateLimitMessage: '',
+    autoFallbackActive: false,
+  };
+  private geminiTextCooldownUntil = 0;
+  private geminiTtsDailyBlocked = false;
+  private batchTranslations = new Map<number, string>();
+
+  // Auto Speaker Gender Detection
+  private detectedGender: SpeakerGender = 'unknown';
+  private activeLocalVoiceId = '';
+
   constructor() {
     this.asrWorker = new WorkerChannel(
       'asr-worker',
@@ -364,8 +389,93 @@ class OffscreenPipelineController {
       models: { ...this.models },
       logs: this.logger.getAll(),
       telemetry: { ...this.telemetry },
+      apiUsage: { ...this.apiUsage },
       audioLevel: this.audioLevel,
     };
+  }
+
+  private recordApiCall(provider: string, model: string): void {
+    const now = Date.now();
+    this.apiCallTimestamps.push(now);
+    const cutoff = now - 60_000;
+    while (this.apiCallTimestamps.length > 0 && this.apiCallTimestamps[0] < cutoff) {
+      this.apiCallTimestamps.shift();
+    }
+    this.apiUsage = {
+      ...this.apiUsage,
+      provider,
+      model,
+      requestsSession: this.apiUsage.requestsSession + 1,
+      requestsLastMin: this.apiCallTimestamps.length,
+    };
+    this.emitState({ apiUsage: { ...this.apiUsage } });
+  }
+
+  private handleGeminiFailure(stage: 'asr' | 'mt' | 'tts', rawMessage: string): boolean {
+    const parsed = parseGeminiRateLimit(rawMessage);
+    if (!parsed.isRateLimit) return false;
+
+    if (stage === 'tts' && parsed.isDailyLimit) {
+      this.geminiTtsDailyBlocked = true;
+      this.apiUsage = {
+        ...this.apiUsage,
+        dailyLimitHit: true,
+        autoFallbackActive: true,
+        rateLimitMessage: `${parsed.shortReason} — switched to Local Mana voice`,
+      };
+      this.log('warn', 'api', this.apiUsage.rateLimitMessage);
+      this.emitState({ apiUsage: { ...this.apiUsage } });
+      return true;
+    }
+
+    const waitSec = Math.min(90, Math.max(5, parsed.retryAfterSec));
+    this.geminiTextCooldownUntil = Date.now() + waitSec * 1000;
+    this.apiUsage = {
+      ...this.apiUsage,
+      dailyLimitHit: parsed.isDailyLimit,
+      cooldownUntilMs: this.geminiTextCooldownUntil,
+      rateLimitMessage: parsed.shortReason,
+    };
+    this.log('warn', 'api', `Circuit breaker paused Gemini for ${waitSec}s: ${parsed.shortReason}`);
+    this.emitState({ apiUsage: { ...this.apiUsage } });
+    return true;
+  }
+
+  private updateSpeakerGenderFromPcm(pcm16k: Float32Array): void {
+    if (!this.settings.autoGenderVoice) return;
+    const res = detectSpeakerGender(pcm16k, 16000);
+    if (res.gender !== 'unknown' && res.gender !== this.detectedGender) {
+      this.detectedGender = res.gender;
+      this.updateTelemetry({ detectedGender: res.gender });
+      this.log('info', 'voice', `Detected speaker gender: ${res.gender} (${res.f0Hz} Hz)`);
+    }
+  }
+
+  private resolveGenderAwareVoice(
+    provider: 'local' | 'gemini' | 'openai' | 'elevenlabs',
+    targetLang: TargetLanguageCode
+  ): string {
+    const g = this.settings.autoGenderVoice ? this.detectedGender : 'unknown';
+    if (provider === 'gemini') {
+      if (g === 'male') return 'Puck';
+      if (g === 'female') return 'Aoede';
+      return this.settings.geminiVoiceName || 'Aoede';
+    }
+    if (provider === 'openai') {
+      if (g === 'male') return 'onyx';
+      if (g === 'female') return 'nova';
+      return this.settings.openaiVoiceName || 'nova';
+    }
+    if (provider === 'elevenlabs') {
+      if (g === 'male') return 'pNInz6obpgDQGcFmaJgB'; // Adam
+      if (g === 'female') return '21m00Tcm4TlvDq8ikWAM'; // Rachel
+      return this.settings.elevenlabsVoiceId || '21m00Tcm4TlvDq8ikWAM';
+    }
+    // Local Piper voices
+    const isFa = isPersianLanguage(targetLang);
+    if (g === 'male') return isFa ? 'fa_IR-ganji-medium' : 'en_US-lessac-medium';
+    if (g === 'female') return isFa ? 'fa_IR-mana-medium' : 'en_US-hfc_female-medium';
+    return this.settings.ttsModelId;
   }
 
   clearLogs(): void {
@@ -548,6 +658,7 @@ class OffscreenPipelineController {
           needTts: needLocalTts,
         });
         if (needLocalTts) {
+          this.activeLocalVoiceId = settings.ttsModelId;
           this.espeakVoice = info.espeakVoice || 'fa';
           this.useWebSpeech = Boolean(info.useWebSpeech);
           if (info.neuralEzafeReady) {
@@ -616,7 +727,25 @@ class OffscreenPipelineController {
     await this.stopCapture();
     const sessionToken = ++this.activeSessionToken;
 
+    const apiKeyOrModelChanged =
+      this.settings.geminiApiKey !== settings.geminiApiKey ||
+      this.settings.geminiModelId !== settings.geminiModelId ||
+      this.settings.geminiTtsModelId !== settings.geminiTtsModelId;
+
     this.settings = { ...settings };
+
+    if (apiKeyOrModelChanged) {
+      this.geminiTextCooldownUntil = 0;
+      this.geminiTtsDailyBlocked = false;
+      this.apiUsage = {
+        ...this.apiUsage,
+        dailyLimitHit: false,
+        cooldownUntilMs: 0,
+        rateLimitMessage: '',
+        autoFallbackActive: false,
+      };
+      this.emitState({ apiUsage: { ...this.apiUsage } });
+    }
     this.activeTabId = tabId;
     this.isRunning = true;
     this.lastError = null;
@@ -774,7 +903,25 @@ class OffscreenPipelineController {
       this.settings.targetLang !== settings.targetLang ||
       this.settings.outputMode !== settings.outputMode;
 
+    const apiKeyOrModelChanged =
+      this.settings.geminiApiKey !== settings.geminiApiKey ||
+      this.settings.geminiModelId !== settings.geminiModelId ||
+      this.settings.geminiTtsModelId !== settings.geminiTtsModelId;
+
     this.settings = { ...settings };
+
+    if (apiKeyOrModelChanged) {
+      this.geminiTextCooldownUntil = 0;
+      this.geminiTtsDailyBlocked = false;
+      this.apiUsage = {
+        ...this.apiUsage,
+        dailyLimitHit: false,
+        cooldownUntilMs: 0,
+        rateLimitMessage: '',
+        autoFallbackActive: false,
+      };
+      this.emitState({ apiUsage: { ...this.apiUsage } });
+    }
 
     this.chunker.updateConfig({
       rmsThreshold: settings.vadThreshold,
@@ -979,6 +1126,8 @@ class OffscreenPipelineController {
 
   private maybeEnqueueSegment(segment: Float32Array | null): void {
     if (!segment || !this.modelsReadyForRun) return;
+    // Detect speaker vocal pitch (<1 ms) for optional Male/Female voice auto-switching
+    this.updateSpeakerGenderFromPcm(segment);
     // When Hybrid YouTube Look-Ahead is active, pre-rendered full sentences handle dubbing with 0s lag
     if (this.scheduler.isActive) return;
     // Tab capture never hears our offscreen dub playback; only gate mic mode to prevent echo
@@ -1001,6 +1150,7 @@ class OffscreenPipelineController {
 
     this.scheduler.setPack(pack);
     this.scheduler.handleSeek(this.currentVideoTimeMs);
+    this.batchTranslations.clear();
     this.pendingAudioSegments = [];
     this.pendingTranslations = [];
     this.log('info', 'lookahead', 'YouTube full-sentence transcript loaded', {
@@ -1077,6 +1227,63 @@ class OffscreenPipelineController {
       ) {
         const nextCue = this.scheduler.pickNextCueToRender(this.currentVideoTimeMs);
         if (!nextCue) break;
+
+        // If Gemini is on 429 cooldown, sleep quietly instead of spamming errors
+        if (
+          this.settings.mtProvider === 'gemini' &&
+          Date.now() < this.geminiTextCooldownUntil
+        ) {
+          const waitMs = Math.min(3000, this.geminiTextCooldownUntil - Date.now());
+          await new Promise((r) => setTimeout(r, Math.max(400, waitMs)));
+          continue;
+        }
+
+        // Batch-translate up to 5 upcoming cues in 1 single Gemini call (5x less API usage!)
+        if (
+          this.settings.mtProvider === 'gemini' &&
+          !this.batchTranslations.has(nextCue.index)
+        ) {
+          const pack = this.scheduler.getPack();
+          if (pack) {
+            const batchCues = pack.cues
+              .filter(
+                (c) =>
+                  c.index >= nextCue.index &&
+                  c.index < nextCue.index + 5 &&
+                  !this.batchTranslations.has(c.index)
+              )
+              .slice(0, 5);
+            if (batchCues.length > 1) {
+              const effSrc: Exclude<LanguageCode, 'auto'> =
+                this.settings.sourceLang === 'auto'
+                  ? resolveCaptionLang(pack.lang)
+                  : this.settings.sourceLang;
+              try {
+                this.recordApiCall('gemini', this.settings.geminiModelId || 'gemini-2.5-flash-lite');
+                const translatedLines = await geminiTranslateBatch(
+                  this.settings.geminiApiKey,
+                  batchCues.map((c) => c.text),
+                  effSrc,
+                  this.settings.targetLang,
+                  { title: pack.title, glossary: pack.glossary },
+                  this.settings.geminiModelId
+                );
+                batchCues.forEach((c, idx) => {
+                  if (translatedLines[idx]) {
+                    this.batchTranslations.set(c.index, translatedLines[idx]);
+                  }
+                });
+              } catch (batchErr) {
+                const bMsg = batchErr instanceof Error ? batchErr.message : String(batchErr);
+                if (this.handleGeminiFailure('mt', bMsg)) {
+                  continue;
+                }
+                // Non-rate-limit format mismatch: fall back gracefully to single-line translate
+              }
+            }
+          }
+        }
+
         this.scheduler.markInFlight(nextCue.index);
 
         try {
@@ -1132,15 +1339,28 @@ class OffscreenPipelineController {
     videoContext?: { title?: string; glossary?: string[] }
   ): Promise<string> {
     if (this.settings.mtProvider === 'gemini') {
-      return geminiTranslateText(
-        this.settings.geminiApiKey,
-        text,
-        sourceLang,
-        targetLang,
-        videoContext
-      );
+      if (Date.now() < this.geminiTextCooldownUntil) {
+        return '';
+      }
+      try {
+        const model = this.settings.geminiModelId || 'gemini-2.5-flash-lite';
+        this.recordApiCall('gemini', model);
+        return await geminiTranslateText(
+          this.settings.geminiApiKey,
+          text,
+          sourceLang,
+          targetLang,
+          videoContext,
+          model
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (this.handleGeminiFailure('mt', msg)) return '';
+        throw err;
+      }
     }
     if (this.settings.mtProvider === 'openai') {
+      this.recordApiCall('openai', 'gpt-4o-mini');
       return openaiTranslateText(
         this.settings.openaiApiKey,
         text,
@@ -1173,38 +1393,80 @@ class OffscreenPipelineController {
       ? stripPersianDiacritics(translatedText)
       : translatedText;
 
-    if (this.settings.ttsProvider === 'gemini') {
-      const wav = await geminiSynthesizeSpeech(
-        this.settings.geminiApiKey,
-        cleanForCloud,
-        targetLang,
-        this.settings.geminiVoiceName
-      );
-      return { wavBuffer: wav, effectiveRate: 1.0 };
+    if (this.settings.ttsProvider === 'gemini' && !this.geminiTtsDailyBlocked) {
+      const ttsModel = this.settings.geminiTtsModelId || 'gemini-2.5-flash-preview-tts';
+      const voiceName = this.resolveGenderAwareVoice('gemini', targetLang);
+      try {
+        this.recordApiCall('gemini', ttsModel);
+        const wav = await geminiSynthesizeSpeech(
+          this.settings.geminiApiKey,
+          cleanForCloud,
+          targetLang,
+          voiceName,
+          ttsModel
+        );
+        return { wavBuffer: wav, effectiveRate: 1.0 };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (this.handleGeminiFailure('tts', msg)) {
+          // Daily limit hit -> fall through immediately to Local Piper Mana voice below!
+          if (!this.geminiTtsDailyBlocked) {
+            return { wavBuffer: null, effectiveRate: baseRate };
+          }
+        } else {
+          throw err;
+        }
+      }
     }
     if (this.settings.ttsProvider === 'openai') {
+      this.recordApiCall('openai', 'tts-1');
+      const voiceName = this.resolveGenderAwareVoice('openai', targetLang);
       const wav = await openaiSynthesizeSpeech(
         this.settings.openaiApiKey,
         cleanForCloud,
-        this.settings.openaiVoiceName,
+        voiceName,
         baseRate
       );
       return { wavBuffer: wav, effectiveRate: 1.0 };
     }
     if (this.settings.ttsProvider === 'elevenlabs') {
+      this.recordApiCall('elevenlabs', 'eleven_multilingual_v2');
+      const voiceId = this.resolveGenderAwareVoice('elevenlabs', targetLang);
       const mp3 = await elevenlabsSynthesizeSpeech(
         this.settings.elevenlabsApiKey,
         cleanForCloud,
-        this.settings.elevenlabsVoiceId
+        voiceId
       );
       return { wavBuffer: mp3, effectiveRate: 1.0 };
     }
 
-    if (this.useWebSpeech) {
+    if (this.useWebSpeech && !this.geminiTtsDailyBlocked) {
       return { wavBuffer: null, effectiveRate: baseRate };
     }
 
     await this.mtWorker.ensure();
+    // Auto-switch local Piper voice when autoGenderVoice is active OR when falling back from capped Gemini TTS
+    const desiredLocalVoice = this.geminiTtsDailyBlocked
+      ? isPersian
+        ? 'fa_IR-mana-medium'
+        : 'en_US-hfc_female-medium'
+      : this.resolveGenderAwareVoice('local', targetLang);
+
+    if (
+      desiredLocalVoice &&
+      desiredLocalVoice !== 'browser-speech-synthesis' &&
+      desiredLocalVoice !== this.activeLocalVoiceId
+    ) {
+      const info = await this.mtWorker.call<{ espeakVoice: string; useWebSpeech: boolean }>({
+        type: 'INIT_TTS_ONLY',
+        ttsModelId: desiredLocalVoice,
+        targetLang,
+      });
+      this.activeLocalVoiceId = desiredLocalVoice;
+      this.espeakVoice = info.espeakVoice || (isPersian ? 'fa' : 'en-us');
+      this.useWebSpeech = Boolean(info.useWebSpeech);
+      if (this.useWebSpeech) return { wavBuffer: null, effectiveRate: baseRate };
+    }
     let prepared = translatedText;
     if (isPersian) {
       // Layer 1: Real neural Persian Ezafe ONNX (abreza/persian-ezafe-albert, ~75 ms)
@@ -1265,12 +1527,19 @@ class OffscreenPipelineController {
         : this.settings.sourceLang;
 
     const mtStart = performance.now();
-    const translatedText = await this.runTranslate(
-      cue.text,
-      effectiveSource,
-      this.settings.targetLang,
-      pack ? { title: pack.title, glossary: pack.glossary } : undefined
-    );
+    const cachedBatch = this.batchTranslations.get(cue.index);
+    let translatedText: string;
+    if (cachedBatch) {
+      translatedText = cachedBatch;
+      this.batchTranslations.delete(cue.index);
+    } else {
+      translatedText = await this.runTranslate(
+        cue.text,
+        effectiveSource,
+        this.settings.targetLang,
+        pack ? { title: pack.title, glossary: pack.glossary } : undefined
+      );
+    }
     const mtMs = Math.round(performance.now() - mtStart);
     if (!translatedText || sessionToken !== this.activeSessionToken) return null;
 
@@ -1421,12 +1690,25 @@ class OffscreenPipelineController {
       const asrStart = performance.now();
       let heard = '';
       if (this.settings.asrProvider === 'gemini') {
-        heard = await geminiTranscribeAudio(
-          this.settings.geminiApiKey,
-          pcm16k,
-          this.settings.sourceLang
-        );
+        if (Date.now() < this.geminiTextCooldownUntil) {
+          return;
+        }
+        const model = this.settings.geminiModelId || 'gemini-2.5-flash-lite';
+        this.recordApiCall('gemini', model);
+        try {
+          heard = await geminiTranscribeAudio(
+            this.settings.geminiApiKey,
+            pcm16k,
+            this.settings.sourceLang,
+            model
+          );
+        } catch (asrErr) {
+          const asrMsg = asrErr instanceof Error ? asrErr.message : String(asrErr);
+          if (this.handleGeminiFailure('asr', asrMsg)) return;
+          throw asrErr;
+        }
       } else if (this.settings.asrProvider === 'openai') {
+        this.recordApiCall('openai', 'whisper-1');
         heard = await openaiTranscribeAudio(
           this.settings.openaiApiKey,
           pcm16k,
@@ -1813,7 +2095,25 @@ class OffscreenPipelineController {
   }
 
   async runBuiltInDemo(settings: AvaDubSettings): Promise<{ translatedText: string }> {
+    const apiKeyOrModelChanged =
+      this.settings.geminiApiKey !== settings.geminiApiKey ||
+      this.settings.geminiModelId !== settings.geminiModelId ||
+      this.settings.geminiTtsModelId !== settings.geminiTtsModelId;
+
     this.settings = { ...settings };
+
+    if (apiKeyOrModelChanged) {
+      this.geminiTextCooldownUntil = 0;
+      this.geminiTtsDailyBlocked = false;
+      this.apiUsage = {
+        ...this.apiUsage,
+        dailyLimitHit: false,
+        cooldownUntilMs: 0,
+        rateLimitMessage: '',
+        autoFallbackActive: false,
+      };
+      this.emitState({ apiUsage: { ...this.apiUsage } });
+    }
     const isFaTarget = isPersianLanguage(settings.targetLang);
     const persianDialect = settings.targetLang === 'prs' ? 'prs' : 'fa';
     const sampleEn =

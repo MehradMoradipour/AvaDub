@@ -163,6 +163,10 @@
                 <input id="chk-source-sub" type="checkbox" />
                 <span id="lbl-show-source"></span>
               </label>
+              <label class="check-row">
+                <input id="chk-auto-gender" type="checkbox" />
+                <span id="lbl-auto-gender"></span>
+              </label>
               <label class="check-row hidden">
                 <input id="chk-yt-cc" type="checkbox" />
                 <span id="lbl-yt-cc"></span>
@@ -211,10 +215,34 @@
               <span id="lbl-api-presets-title" class="section-label"></span>
             </div>
             <div class="api-preset-grid">
-              <button id="preset-hybrid-free" class="api-preset-btn" type="button"></button>
-              <button id="preset-gemini-studio" class="api-preset-btn" type="button"></button>
-              <button id="preset-pro-studio" class="api-preset-btn" type="button"></button>
-              <button id="preset-all-local" class="api-preset-btn" type="button"></button>
+              <button id="preset-hybrid-free" class="preset-tile" type="button">
+                <span class="tile-top">
+                  <span id="lbl-p-hybrid" class="tile-title"></span>
+                  <span id="tag-p-hybrid" class="tile-tag good"></span>
+                </span>
+                <span id="sub-p-hybrid" class="tile-sub"></span>
+              </button>
+              <button id="preset-all-local" class="preset-tile" type="button">
+                <span class="tile-top">
+                  <span id="lbl-p-local" class="tile-title"></span>
+                  <span id="tag-p-local" class="tile-tag"></span>
+                </span>
+                <span id="sub-p-local" class="tile-sub"></span>
+              </button>
+              <button id="preset-gemini-studio" class="preset-tile" type="button">
+                <span class="tile-top">
+                  <span id="lbl-p-gemini" class="tile-title"></span>
+                  <span id="tag-p-gemini" class="tile-tag warn"></span>
+                </span>
+                <span id="sub-p-gemini" class="tile-sub"></span>
+              </button>
+              <button id="preset-pro-studio" class="preset-tile" type="button">
+                <span class="tile-top">
+                  <span id="lbl-p-pro" class="tile-title"></span>
+                  <span id="tag-p-pro" class="tile-tag"></span>
+                </span>
+                <span id="sub-p-pro" class="tile-sub"></span>
+              </button>
             </div>
           </div>
 
@@ -260,6 +288,14 @@
                   />
                 </div>
               </details>
+              <!-- Live API Usage & Rate-Limit Meter -->
+              <div id="api-usage-box" class="usage-box">
+                <div class="usage-top">
+                  <span id="lbl-api-usage-title" class="usage-title"></span>
+                  <span id="val-api-usage" class="mono">0 req · 0/min</span>
+                </div>
+                <div id="val-api-quota-status" class="usage-status"></div>
+              </div>
             </div>
           </details>
 

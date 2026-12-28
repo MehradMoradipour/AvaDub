@@ -916,34 +916,125 @@ input[type='range'] {
   gap: 5px;
 }
 
-.api-preset-btn {
+.preset-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  text-align: start;
   border: 1px solid var(--border-strong);
   background: var(--surface-subtle);
-  color: var(--ink-2);
+  color: var(--ink);
   font-family: inherit;
-  font-size: 11px;
-  font-weight: 700;
-  padding: 6.5px 8px;
-  border-radius: 8px;
+  padding: 6.5px 7.5px;
+  border-radius: 9px;
   cursor: pointer;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   min-width: 0;
   transition: all 0.14s ease;
 }
 
-.api-preset-btn:hover {
+.preset-tile:hover {
   background: var(--surface);
   border-color: var(--blue);
+}
+
+.preset-tile.active {
+  background: var(--blue-soft);
+  border-color: rgba(2, 132, 199, 0.5);
+  box-shadow: inset 0 0 0 1px rgba(2, 132, 199, 0.15);
+}
+
+.tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tile-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.preset-tile.active .tile-title {
   color: var(--blue);
 }
 
-.api-preset-btn.active {
-  background: var(--blue-soft);
-  border-color: rgba(2, 132, 199, 0.45);
-  color: var(--blue);
-  box-shadow: inset 0 0 0 1px rgba(2, 132, 199, 0.15);
+.tile-tag {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 99px;
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.tile-tag.good {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.tile-tag.warn {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.tile-sub {
+  font-size: 9.5px;
+  color: var(--muted);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.usage-box {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.usage-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.usage-title {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ink-2);
+}
+
+.usage-status {
+  font-size: 10px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.usage-status.warn {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.usage-status.danger {
+  color: var(--danger);
+  font-weight: 600;
 }
 
 /* API Keys Card */
