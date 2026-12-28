@@ -431,7 +431,10 @@ const PERSIAN_VOCAL_LEXICON: Record<string, string> = {
   پنج: 'پَنج',
   هفت: 'هَفت',
   هشت: 'هَشت',
-  نه: 'نُه',
+  // The written word is almost always "no"; the number 9 is expanded from digits as نُه
+  نه: 'نَه',
+  یک: 'یِک',
+  نظر: 'نَظَر',
   ده: 'دَه',
   صد: 'صَد',
   هزار: 'هِزار',
@@ -566,6 +569,35 @@ export function appendEzafe(vocalizedWord: string, rawWord: string): string {
   return `${vocalizedWord}${ZIR}`;
 }
 
+/** به نظر plus the rest of its clause, which decides between "in the view of" and "it seems". */
+const SEEMS_RE = /(?<![\u0621-\u06D3])به نظر\s+(?=([^.،؛؟!\n]*))/g;
+/** به نظرِ من: a person follows, so the Ezafe is needed even when a verb comes later. */
+const OPINION_OWNER_RE =
+  /^(?:من|تو|او|اون|اونا|ما|شما|آنها|آن‌ها|ایشان|ایشون|بعضی|برخی|بسیاری)(?=\s|$)/;
+/** به نظر می‌رسد / میاد ("it seems"): no Ezafe. */
+const SEEM_VERB_RE =
+  /(?:^|\s)(?:ن?می[\s\u200C]?(?:رسد|رسه|رسید|رسند|رسن|آید|آیند|آمد|اومد|اد|یاد)|ن?رسید|برسد|برسه|بیاید|بیاد|آمد|اومد|نیامد|نیومد)(?=\s|$)/;
+
+/**
+ * The neural Ezafe model returns plain words that carry only a final Ezafe.
+ * They still need their short vowels, so look up the word without the Ezafe and add it again.
+ */
+function vocalizeKeepingEzafe(token: string): string {
+  if (!token.endsWith(ZIR)) return token;
+  const written = token.slice(0, -1);
+  if (DIACRITICS_RE.test(written)) return token;
+
+  const candidates = [written];
+  if (written.endsWith('ه\u200Cی')) candidates.push(written.slice(0, -2));
+  if (/[او]ی$/.test(written)) candidates.push(written.slice(0, -1));
+  for (const word of candidates) {
+    if (Object.hasOwn(PERSIAN_VOCAL_LEXICON, word)) {
+      return appendEzafe(PERSIAN_VOCAL_LEXICON[word], word);
+    }
+  }
+  return token;
+}
+
 /**
  * Applies multi-word Persian compound & Ezafe phrases, then per-word short-vowel
  * vocalization + grammatical Ezafe prediction for accurate Piper / espeak-ng TTS.
@@ -591,13 +623,16 @@ export function vocalizePersianForTts(
     .replace(/در حال\s+/g, `دَر حال${ZIR} `)
     .replace(/در طول\s+/g, `دَر طول${ZIR} `)
     .replace(/در سطح\s+/g, `دَر سَطح${ZIR} `)
-    .replace(/به نظر\s+/g, `بِه نَظَر${ZIR} `)
+    .replace(SEEMS_RE, (_match, clause: string) =>
+      OPINION_OWNER_RE.test(clause) || !SEEM_VERB_RE.test(clause)
+        ? `بِه نَظَر${ZIR} `
+        : 'بِه نَظَر '
+    )
     .replace(/کسب و کار/g, 'کَسب‌ُکار')
     .replace(/رفت و آمد/g, 'رَفت‌ُآمَد')
     .replace(/گفت و گو/g, 'گُفت‌ُگو')
     .replace(/جست و جو/g, 'جُست‌ُجو')
-    .replace(/یک\s+مشکل/g, `یِک مُشکِل`)
-    .replace(/\bیک\b/g, 'یِک');
+    .replace(/یک\s+مشکل/g, `یِک مُشکِل`);
 
   // 2. Tokenize preserving punctuation so Ezafe never crosses commas/periods
   const tokens = text.split(TOKEN_SPLIT_RE).filter((t) => t.length > 0);
@@ -641,7 +676,7 @@ export function vocalizePersianForTts(
 
     // Apply curated short-vowel lexicon (with dialect-specific diphthongs for Dari)
     let vocalized = alreadyVocalized
-      ? rawToken
+      ? vocalizeKeepingEzafe(rawToken)
       : isDari && baseWord === 'دوره'
         ? 'دَوره'
         : isDari && baseWord === 'موضوع'
