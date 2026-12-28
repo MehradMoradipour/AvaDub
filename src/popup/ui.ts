@@ -14,6 +14,8 @@ type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 export interface SelectOption {
   value: string;
   label: string;
+  /** Title above the options that share it. They come last in the menu. */
+  group?: string;
 }
 
 export function byId<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -54,7 +56,18 @@ export function fillSelect(select: HTMLSelectElement, options: SelectOption[], v
   const signature = JSON.stringify(all);
   if (drawnOptions.get(select) !== signature) {
     drawnOptions.set(select, signature);
-    select.replaceChildren(...all.map((option) => new Option(option.label, option.value)));
+    select.replaceChildren(
+      ...all.filter(({ group }) => !group).map((option) => new Option(option.label, option.value))
+    );
+    for (const { group, ...option } of all) {
+      if (!group) continue;
+      const last = select.lastElementChild;
+      const target =
+        last instanceof HTMLOptGroupElement ? last : document.createElement('optgroup');
+      target.label = group;
+      target.append(new Option(option.label, option.value));
+      select.append(target);
+    }
   }
   select.value = value;
 }

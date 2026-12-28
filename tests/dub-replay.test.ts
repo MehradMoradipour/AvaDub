@@ -35,6 +35,7 @@ let gain: number;
 let clipMsPerLine: number;
 let hasSpeakerModel: boolean;
 let transcribed: number;
+let loaded: string[];
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -53,6 +54,8 @@ class FakeWorker {
     this.turn = this.turn.then(async () => {
       let ok = true;
       let data: unknown = true;
+      if (req.type === 'INIT_TTS_ONLY') loaded.push(req.ttsModelId as string);
+      if (this.url.includes('speaker') && req.type === 'INIT_ENV') loaded.push('speaker model');
       if (this.url.includes('speaker') && !hasSpeakerModel) ok = false;
       else if (req.type === 'PRELOAD_MT_TTS') data = { espeakVoice: 'fa' };
       else if (req.type === 'INIT_TTS_ONLY') {
@@ -219,6 +222,7 @@ describe('Dub of a video with captions', () => {
     clipMsPerLine = 3000;
     hasSpeakerModel = true;
     transcribed = 0;
+    loaded = [];
     vi.stubGlobal('chrome', {
       runtime: {
         getURL: (path: string) => path,
@@ -413,5 +417,17 @@ describe('Dub of a video with captions', () => {
     await playTo(lines, 40000);
     expect(transcribed).toBe(6);
     expect([3, 4, 5].map((line) => voiceOf(line)[0])).toEqual([MANA, GANJI, AMIR]);
+  });
+
+  it('downloads all voices and the speaker model when the person asks for it', async () => {
+    const settings = { ...DEFAULT_SETTINGS, autoGenderVoice: true };
+    send({ type: 'OFFSCREEN_PRELOAD_MODELS', settings });
+    await vi.advanceTimersByTimeAsync(5000);
+    // The chosen voice comes with the main models
+    expect(loaded).toEqual([GANJI, 'speaker model']);
+
+    send({ type: 'OFFSCREEN_PRELOAD_MODELS', settings: DEFAULT_SETTINGS });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(loaded).toHaveLength(2);
   });
 });

@@ -915,6 +915,7 @@ class OffscreenPipelineController {
     // Terminating active workers immediately aborts all in-flight HF / WebLLM / Piper HTTP fetches
     this.asrWorker.reset();
     this.mtWorker.reset();
+    if (!this.isRunning) this.speakerWorker.reset();
 
     for (const stage of ['asr', 'mt', 'tts'] as const) {
       if (this.models[stage].status === 'downloading' || this.models[stage].status === 'loading') {
@@ -979,6 +980,47 @@ class OffscreenPipelineController {
       this.scheduleRelease();
     });
     return this.activePreloadPromise;
+  }
+
+  /** Loads the models and also downloads what a voice for each person needs. */
+  async downloadModels(settings: AvaDubSettings): Promise<void> {
+    await this.preloadModels(settings);
+    // A running dub loads the other voices by itself
+    if (this.isRunning || !this.matchesSpeakers || this.voiceProvider !== 'local') return;
+    const token = this.downloadToken;
+    const mainVoice = this.models.tts;
+    let error: string | null = null;
+    this.isDownloading = true;
+    this.emitState({ isDownloading: true });
+    try {
+      const { female, male } = getVoicePool(settings, 'local');
+      for (const voiceId of [female[0], male[0]]) {
+        await this.loadLocalVoice(voiceId, settings.targetLang);
+      }
+      await this.speakerWorker.ensure();
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    }
+    // Another download or a cancel took over
+    if (token !== this.downloadToken) return;
+    this.isDownloading = false;
+    this.models.tts = mainVoice;
+    if (this.isRunning) {
+      this.emitState({ isDownloading: false, models: { ...this.models } });
+      return;
+    }
+    this.speakerWorker.reset();
+    if (error) this.log('error', 'models', error);
+    this.lastError = error;
+    this.storage = await inspectModelCache();
+    this.setStatus('idle', '');
+    this.emitState({
+      isDownloading: false,
+      models: { ...this.models },
+      storage: this.storage,
+      lastError: error,
+    });
+    this.scheduleRelease();
   }
 
   private async runPreload(
@@ -3437,7 +3479,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
     }
     case 'OFFSCREEN_PRELOAD_MODELS': {
       sendResponse({ ok: true, started: true });
-      void controller.preloadModels(message.settings).catch(() => {});
+      void controller.downloadModels(message.settings).catch(() => {});
       return false;
     }
     case 'OFFSCREEN_CHECK_MODEL_LINK': {

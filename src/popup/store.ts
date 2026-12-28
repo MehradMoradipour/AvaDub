@@ -15,12 +15,29 @@ export const store: { settings: AvaDubSettings; state: ExtensionStateSnapshot | 
   state: null,
 };
 
+/** Settings that Auto decides. A choice by hand switches it off. */
+const AUTO_FIELDS: Array<keyof AvaDubSettings> = [
+  'asrProvider',
+  'mtProvider',
+  'ttsProvider',
+  'asrModelId',
+  'mtModelId',
+];
+
 let onChange: () => void = () => {};
 let unsaved: Partial<AvaDubSettings> = {};
 let saveTimer: number | undefined;
 
 export function send<T>(message: RuntimeMessage): Promise<T | undefined> {
   return chrome.runtime.sendMessage(message) as Promise<T | undefined>;
+}
+
+export function redraw(): void {
+  onChange();
+}
+
+export function isAutoRunning(): boolean {
+  return ['checking', 'downloading', 'testing'].includes(store.state?.auto?.phase ?? 'idle');
 }
 
 export async function sync(): Promise<void> {
@@ -50,6 +67,9 @@ export function completePatch(
     const ttsModelId = getVoiceForLanguage(current.ttsModelId, patch.targetLang);
     if (ttsModelId !== current.ttsModelId) full.ttsModelId = ttsModelId;
   }
+  if (patch.autoMode === undefined && AUTO_FIELDS.some((field) => field in patch)) {
+    full.autoMode = false;
+  }
   if (patch.uiFontSize) {
     full.subtitleFontSize = { compact: 17, normal: 20, large: 26 }[patch.uiFontSize];
   }
@@ -60,6 +80,7 @@ export function completePatch(
 export function save(patch: Partial<AvaDubSettings>, delayMs = 0): void {
   const full = completePatch(patch, store.settings);
   store.settings = { ...store.settings, ...full };
+  setCustomModels(store.settings.customModels);
   unsaved = { ...unsaved, ...full };
   window.clearTimeout(saveTimer);
   if (delayMs > 0) saveTimer = window.setTimeout(flush, delayMs);
@@ -90,6 +111,8 @@ export async function connect(render: () => void, renderSoundLevel?: () => void)
       // The sound level changes several times a second, so it does not redraw the page
       const levelOnly = Object.keys(message.state).every((key) => key === 'audioLevel');
       if (levelOnly) renderSoundLevel?.();
+      // Auto has just saved the models it chose
+      else if (message.state.auto?.phase === 'done') void sync();
       else render();
     } else if (message.type === 'OFFSCREEN_SUBTITLE_EVENT') {
       const recentSubtitles = [message.subtitle, ...state.recentSubtitles].slice(0, RECENT_LINES);
@@ -100,7 +123,9 @@ export async function connect(render: () => void, renderSoundLevel?: () => void)
 
   // The browser can drop a pushed update, so ask again now and then while something runs
   window.setInterval(() => {
-    if (store.state?.isRunning || store.state?.isDownloading) void sync();
+    const { state } = store;
+    const isBusy = state?.isRunning || state?.isDownloading || state?.comparison?.phase === 'running';
+    if (isBusy || isAutoRunning()) void sync();
   }, FALLBACK_SYNC_MS);
 
   await sync();
