@@ -1,221 +1,59 @@
-:root {
-  --ink: #0f172a;
-  --muted: #526077;
-  --line: #d5dde8;
-  --field: #ffffff;
-  --page: #f4f7fb;
-  --accent: #0f766e;
-  --accent-soft: #dff5f1;
-  --stop: #c81e1e;
-  --problem-bg: #fdecec;
-  --problem-ink: #8f1616;
-  --ui-font: 'Vazirmatn', -apple-system, BlinkMacSystemFont, 'Segoe UI', Tahoma, sans-serif;
-  font-size: 14px;
-}
-
-:root.ui-size-compact {
-  font-size: 13px;
-}
-
-:root.ui-size-large {
-  font-size: 16px;
-}
-
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-  margin: 0;
-}
-
-[hidden] {
-  display: none !important;
-}
-
 body {
   width: 480px;
-  padding: 16px 20px;
-  background: var(--page);
-  color: var(--ink);
-  font-family: var(--ui-font);
-  font-size: 1rem;
-  line-height: 1.5;
-  overflow-wrap: break-word;
+  padding: 14px 16px 16px;
 }
 
-button,
-select,
-input {
-  font: inherit;
-  color: inherit;
-}
-
-button,
-select,
-input[type='range'],
-.modes label {
-  cursor: pointer;
-}
-
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.top {
+header {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
-.logo {
-  color: var(--accent);
-}
-
-.top h1 {
+h1 {
   flex: 1;
   min-width: 0;
-  font-size: 1.15rem;
-  font-weight: 700;
-}
-
-.top-btn {
-  min-height: 36px;
-  padding: 4px 13px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--field);
-}
-
-.top-btn:hover {
-  border-color: var(--accent);
+  font-size: 1.2rem;
+  font-weight: 600;
 }
 
 main {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
-/* Side by side, or below each other when a wide font needs the room */
-.languages {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
+/* Long words of a wide font may use a second line */
+.segmented label {
+  min-width: 0;
 }
 
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  flex: 1 1 auto;
-  min-width: calc(50% - 7px);
+.segmented span {
+  min-height: 2.1rem;
+  padding-inline: 6px;
+  line-height: 1.25;
 }
 
-.field span {
-  color: var(--muted);
+#toggle {
+  min-height: 3.1rem;
+  border-radius: 12px;
+  font-size: 1.15rem;
 }
 
-.field select {
-  width: 100%;
-  min-height: 42px;
-  padding: 4px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--field);
-}
-
-.modes {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--field);
-  overflow: hidden;
-}
-
-.modes label + label {
-  border-inline-start: 1px solid var(--line);
-}
-
-.modes input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.modes span {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 42px;
-  height: 100%;
-  padding: 6px 8px;
-  text-align: center;
-  line-height: 1.3;
-}
-
-.modes input:checked + span {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 700;
-}
-
-.modes input:focus-visible + span {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-.toggle {
-  width: 100%;
-  min-height: 54px;
-  padding: 8px 14px;
-  border: none;
-  border-radius: 10px;
-  background: var(--accent);
-  color: #ffffff;
-  font-size: 1.2rem;
-  font-weight: 700;
-}
-
-.toggle:hover {
-  filter: brightness(1.08);
-}
-
-.toggle.running {
-  background: var(--stop);
-}
-
-.toggle:disabled {
-  opacity: 0.6;
-  cursor: default;
+#toggle.running {
+  background: var(--red-fill);
 }
 
 /* Two lines are always reserved, so the popup does not jump when the text changes */
-.status {
-  min-height: calc(2 * 1.5rem);
+#status {
+  display: grid;
+  gap: 8px;
+  align-content: center;
+  justify-items: center;
+  min-height: 2.8rem;
+  color: var(--label-2);
   text-align: center;
   text-wrap: balance;
-}
-
-.status progress {
-  width: 100%;
-  height: 6px;
-  margin-top: 6px;
-  accent-color: var(--accent);
-}
-
-.problem {
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--problem-bg);
-  color: var(--problem-ink);
-  overflow-wrap: anywhere;
-}
-
-.problem p:first-child {
-  font-weight: 700;
 }
 
 #problem-detail {
@@ -223,41 +61,6 @@ main {
   overflow-y: auto;
 }
 
-.sliders {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
-}
-
-.slider {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 4px 12px;
-}
-
-.slider output {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.slider input {
-  grid-column: 1 / -1;
-  width: 100%;
-  height: 22px;
-  margin: 0;
-  accent-color: var(--accent);
-}
-
-.update {
-  width: 100%;
-  min-height: 38px;
-  margin-top: 14px;
-  padding: 6px 14px;
-  border: 1px solid var(--accent);
-  border-radius: 8px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 700;
+#update {
+  color: var(--link);
 }

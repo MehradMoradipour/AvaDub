@@ -1,8 +1,7 @@
 import type { AvaDubSettings, UiFontFamily } from '../shared/types';
 
 const UI_FONT_STACKS: Record<UiFontFamily, string> = {
-  system:
-    "'Vazirmatn', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Tahoma, sans-serif",
+  system: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Vazirmatn, Tahoma, sans-serif",
   vazirmatn: "'Vazirmatn', 'Vazir', Tahoma, system-ui, sans-serif",
   tahoma: "Tahoma, 'Segoe UI', Arial, sans-serif",
   inter: "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",

@@ -1,0 +1,74 @@
+import fs from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { completePatch } from '../src/popup/store';
+import { formatSize, getText } from '../src/popup/ui';
+import { getTranslations, type Translations } from '../src/shared/i18n';
+import { PRESETS } from '../src/shared/presets';
+import { DEFAULT_SETTINGS, type AvaDubSettings } from '../src/shared/types';
+
+const PAGES = ['quick.html', 'popup.html'].map((name) =>
+  fs.readFileSync(`src/popup/${name}`, 'utf8')
+);
+
+function collect(attribute: string): string[] {
+  const pattern = new RegExp(`${attribute}="([^"]+)"`, 'g');
+  return PAGES.flatMap((html) => [...html.matchAll(pattern)].map((match) => match[1]));
+}
+
+function listTexts(node: unknown, path = ''): Record<string, string> {
+  if (typeof node === 'string') return { [path]: node };
+  return Object.assign(
+    {},
+    ...Object.entries(node as object).map(([key, value]) => listTexts(value, `${path}.${key}`))
+  );
+}
+
+describe('Popup and settings page', () => {
+  it.each(['en', 'fa'] as const)('has every text the pages ask for (%s)', (language) => {
+    const t: Translations = getTranslations(language);
+    const paths = [...collect('data-t'), ...collect('data-t-label')];
+    expect(paths.length).toBeGreaterThan(100);
+    for (const path of paths) expect(getText(t, path)).not.toBe('');
+  });
+
+  it('uses the same placeholders in both languages', () => {
+    const fa = listTexts(getTranslations('fa'));
+    const placeholders = (text: string) => text.match(/\{\w+\}/g) ?? [];
+    for (const [path, text] of Object.entries(listTexts(getTranslations('en')))) {
+      expect(placeholders(fa[path]), path).toEqual(placeholders(text));
+    }
+  });
+
+  it('connects its controls to settings that exist', () => {
+    for (const name of collect('data-setting')) expect(DEFAULT_SETTINGS).toHaveProperty(name);
+  });
+
+  it('marks a preset as active after it was chosen', () => {
+    for (const preset of PRESETS) {
+      const settings: AvaDubSettings = {
+        ...DEFAULT_SETTINGS,
+        ...preset.apply(DEFAULT_SETTINGS, null),
+      };
+      const active = PRESETS.filter((other) => other.isActive(settings, null));
+      expect(active.map(({ id }) => id)).toEqual([preset.id]);
+    }
+  });
+
+  it('changes the settings that belong together', () => {
+    expect(completePatch({ outputMode: 'subtitles' }, DEFAULT_SETTINGS)).toMatchObject({
+      enableDubbing: false,
+      enableSubtitles: true,
+    });
+    expect(completePatch({ uiFontSize: 'large' }, DEFAULT_SETTINGS).subtitleFontSize).toBe(26);
+
+    const withOwnVoice = { ...DEFAULT_SETTINGS, ttsModelId: 'fa_IR-ganji-medium' };
+    expect(completePatch({ targetLang: 'prs' }, withOwnVoice)).toEqual({ targetLang: 'prs' });
+    expect(completePatch({ targetLang: 'en' }, withOwnVoice).ttsModelId).toMatch(/^en_/);
+  });
+
+  it('writes sizes in the language of the page', () => {
+    expect(formatSize(860e6, 'en')).toBe('860\u00a0MB');
+    expect(formatSize(1.088e9, 'en')).toBe('1.1\u00a0GB');
+    expect(formatSize(860e6, 'fa')).toContain('۸۶۰');
+  });
+});

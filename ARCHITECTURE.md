@@ -5,7 +5,7 @@ AvaDub is a **Chrome/Brave Manifest V3** extension designed to keep audio I/O sm
 ```mermaid
 flowchart LR
   Quick["quick.html / quick.ts\n(Toolbar popup: languages, output,\nStart/Stop, volumes, status)"] <--> SW
-  Popup["popup.html / popup.ts\n(Settings page: Presets, Models,\nLive Telemetry, Quota Meter, Logs)"] <--> SW["service-worker.ts\n(Tab Capture, State Sync,\nSettings Persistence)"]
+  Popup["popup.html / popup.ts\n(Settings page: General, Sound, Models,\nAPI Keys, Word List, Activity, Help)"] <--> SW["service-worker.ts\n(Tab Capture, State Sync,\nSettings Persistence)"]
   SW <--> Offscreen["offscreen.html / offscreen.ts\n(AudioContext, Silero VAD v5, F0 Gender,\n45s Look-Ahead Scheduler, 429 Breaker,\nPlayback Queue, Piper Phonemizer)"]
   Offscreen <--> AsrW["asrWorker (ai-worker.ts)\n(Whisper WebGPU/WASM)"]
   Offscreen <--> MtW["mtWorker (ai-worker.ts)\n(WebLLM Gemma 2 / NLLB-200,\nEzafe ALBERT ONNX, Piper VITS)"]
@@ -19,7 +19,8 @@ flowchart LR
 | Directory / File | Responsibility |
 | :--- | :--- |
 | `src/popup/quick.*` | Toolbar popup on one screen: languages, output mode, Start/Stop, dub and original volume, one plain status line (`src/shared/status-text.ts`) |
-| `src/popup/popup.*` | Settings page in its own tab, FA/EN with 3 tabs (`Live`, `Models`, `Logs`), smart setup presets, per-stage Local/Cloud pickers, live API usage meter, cache manager, GitHub bug reporter |
+| `src/popup/popup.*` | Settings page in its own tab, with a sidebar of 7 panes: General, Sound & Voice, Models, API Keys, Word List, Activity, Help & About. It draws the setup list from `src/shared/presets.ts` |
+| `src/popup/ui.*`, `store.ts`, `typography.ts` | Shared by both pages: colors for light and dark mode, controls, and the settings and state they show. In the HTML, `data-t` names the text of an element and `data-setting` the setting of a control |
 | `src/background/service-worker.ts` | MV3 lifecycle, state restore after the browser stopped the worker (every event waits for it), `tabCapture` stream acquisition/recovery, MAIN-world `yt-bridge.js` injection on open tabs, state & settings persistence |
 | `src/offscreen/offscreen.ts` | Persistent `AudioContext`, `AudioWorklet`, Silero VAD v5, 45s YouTube SRT look-ahead + 5× batch Gemini MT, 429 circuit breaker + local fallback, auto speaker gender voice switching, cinema audio ducking |
 | `src/offscreen/lookahead-scheduler.ts` | Pre-render buffer, playhead sync, rewind RAM cache, seek/pause/rate handling |
@@ -37,7 +38,7 @@ flowchart LR
 4. A line that fails twice is skipped, so one bad line cannot stop the dub.
 
 ## Session Log
-`src/shared/session-log.ts` records one entry per session: app version, hardware, chosen models, model load time, time per step (median and 95th percentile), seconds buffered ahead, and the number of spoken, skipped and late lines. The last 50 sessions stay in `chrome.storage.local` on the user's computer. They hold no video title, address, text or API key, and nothing is sent anywhere. The `Logs` tab saves them as a JSON file.
+`src/shared/session-log.ts` records one entry per session: app version, hardware, chosen models, model load time, time per step (median and 95th percentile), seconds buffered ahead, and the number of spoken, skipped and late lines. The last 50 sessions stay in `chrome.storage.local` on the user's computer. They hold no video title, address, text or API key, and nothing is sent anywhere. The pane `Help & About` saves them as a JSON file.
 
 ## Local Storage Layout (Inside Browser Sandbox)
 - **Whisper & NLLB-200 weights (ONNX):** Browser Cache API (`transformers-cache`)

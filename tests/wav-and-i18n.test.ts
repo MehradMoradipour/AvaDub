@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { wrapPcm16ToWav } from '../src/engines/gemini-engine';
 import { pcmToWavBuffer } from '../src/engines/local-tts';
 import { getDirection, getTranslations, I18N } from '../src/shared/i18n';
-import { TIER_LIST } from '../src/shared/tiers';
 
 describe('WAV encoder and FA/EN i18n integrity', () => {
   it('writes a valid RIFF/WAVE 16-bit PCM header and payload', () => {
@@ -37,14 +36,7 @@ describe('WAV encoder and FA/EN i18n integrity', () => {
     for (const lang of ['fa', 'en'] as const) {
       const t = getTranslations(lang);
       expect(t.appName.length).toBeGreaterThan(0);
-      expect(t.startDubbing.length).toBeGreaterThan(0);
-      expect(t.logsTitle.length).toBeGreaterThan(0);
-      expect(Object.keys(t.modeLabels)).toHaveLength(3);
-
-      for (const tier of TIER_LIST) {
-        expect(t.tiers[tier.id].name.length).toBeGreaterThan(0);
-        expect(t.tiers[tier.id].subtitle.length).toBeGreaterThan(0);
-      }
+      expect(Object.keys(t.quick.modes)).toHaveLength(3);
     }
 
     expect(Object.keys(I18N.fa).sort()).toEqual(Object.keys(I18N.en).sort());

@@ -4,69 +4,72 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AvaDub</title>
+    <link rel="stylesheet" href="./ui.css" />
     <link rel="stylesheet" href="./quick.css" />
   </head>
   <body>
-    <header class="top">
-      <svg class="logo" width="22" height="22" viewBox="0 0 26 24" aria-hidden="true">
-        <g fill="currentColor">
-          <rect x="3" y="9" width="2.6" height="6" rx="1.3" />
-          <rect x="7.5" y="5" width="2.6" height="14" rx="1.3" />
-          <rect x="12" y="3" width="2.6" height="18" rx="1.3" />
-          <rect x="16.5" y="7" width="2.6" height="10" rx="1.3" />
-          <rect x="21" y="10" width="2.6" height="4" rx="1.3" />
-        </g>
-      </svg>
-      <h1 id="title"></h1>
-      <button id="ui-lang" class="top-btn" type="button"></button>
-      <button id="open-settings" class="top-btn" type="button"></button>
+    <header>
+      <img src="/icons/icon-128.png" alt="" width="28" height="28" />
+      <h1 data-t="appName"></h1>
+      <button id="ui-lang" class="button" type="button" data-t="quick.otherLanguage"></button>
+      <button id="open-settings" class="button" type="button" data-t="quick.settings"></button>
     </header>
 
     <main>
-      <div class="languages">
-        <label class="field">
-          <span id="label-source"></span>
-          <select id="source-lang"></select>
+      <div class="group">
+        <label class="row">
+          <span class="text" data-t="quick.sourceLanguage"></span>
+          <select id="source-lang" data-setting="sourceLang"></select>
         </label>
-        <label class="field">
-          <span id="label-target"></span>
-          <select id="target-lang"></select>
+        <label class="row">
+          <span class="text" data-t="quick.targetLanguage"></span>
+          <select id="target-lang" data-setting="targetLang"></select>
         </label>
       </div>
 
-      <div id="modes" class="modes" role="radiogroup">
-        <label><input type="radio" name="mode" value="dub-and-subtitles" /><span></span></label>
-        <label><input type="radio" name="mode" value="dub-only" /><span></span></label>
-        <label><input type="radio" name="mode" value="subtitles" /><span></span></label>
+      <div class="segmented" role="radiogroup" data-t-label="quick.output">
+        <label>
+          <input type="radio" name="mode" value="dub-and-subtitles" data-setting="outputMode" />
+          <span data-t="quick.modes.dub-and-subtitles"></span>
+        </label>
+        <label>
+          <input type="radio" name="mode" value="dub-only" data-setting="outputMode" />
+          <span data-t="quick.modes.dub-only"></span>
+        </label>
+        <label>
+          <input type="radio" name="mode" value="subtitles" data-setting="outputMode" />
+          <span data-t="quick.modes.subtitles"></span>
+        </label>
       </div>
 
-      <button id="toggle" class="toggle" type="button"></button>
+      <button id="toggle" class="button primary" type="button"></button>
 
-      <div id="status" class="status">
+      <div id="status">
         <p id="status-text" role="status"></p>
         <progress id="download" max="100" value="0" hidden></progress>
+        <button id="open-keys" class="button" type="button" data-t="quick.openKeys" hidden></button>
       </div>
 
-      <div id="problem" class="problem" role="alert" hidden>
-        <p id="problem-text"></p>
+      <div id="problem" class="alert" role="alert" hidden>
+        <strong data-t="quick.problem"></strong>
         <p id="problem-detail" dir="auto"></p>
       </div>
 
-      <div id="sliders" class="sliders">
-        <label class="slider" id="row-dub-volume">
-          <span id="label-dub-volume"></span>
-          <output id="value-dub-volume"></output>
-          <input id="dub-volume" type="range" min="0" max="150" step="5" />
+      <div class="group">
+        <label id="row-dub-volume" class="row slider">
+          <span class="text" data-t="quick.dubVolume"></span>
+          <output class="value"></output>
+          <input type="range" min="0" max="150" step="5" data-setting="dubVolume" />
         </label>
-        <label class="slider">
-          <span id="label-original-volume"></span>
-          <output id="value-original-volume"></output>
-          <input id="original-volume" type="range" min="0" max="100" step="5" />
+        <label class="row slider">
+          <span class="text" data-t="quick.originalVolume"></span>
+          <output class="value"></output>
+          <input type="range" min="0" max="100" step="5" data-setting="originalVolume" />
         </label>
       </div>
-    </main>
 
-    <button id="update" class="update" type="button" hidden></button>
+      <button id="update" class="button" type="button" hidden></button>
+    </main>
 
     <script type="module" src="./quick.ts"></script>
   </body>

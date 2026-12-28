@@ -1,737 +1,442 @@
-import type {
-  HardwareTierId,
-  LanguageCode,
-  LiveStep,
-  ModelsMemoryState,
-  OutputMode,
-  SessionStatus,
-  UiLanguage,
-} from './types';
+import type { LanguageCode, UiLanguage } from './types';
 
-export interface Translations {
-  appName: string;
-  tabLive: string;
-  tabModels: string;
-  tabLogs: string;
-  openSettingsTab: string;
-  settingsPageSubtitle: string;
-  modeLabels: Record<OutputMode, string>;
-  startDubbing: string;
-  startWithDownload: string;
-  stopDubbing: string;
-  sourceLanguage: string;
-  targetLanguage: string;
-  langAuto: string;
-  langEn: string;
-  langFa: string;
-  langNames: Record<LanguageCode, string>;
-  swapLanguages: string;
-  webgpuShort: string;
-  cpuShort: string;
-  stepHear: string;
-  stepText: string;
-  stepTranslate: string;
-  stepVoice: string;
-  stepSkipped: string;
-  heardLabel: string;
-  translatedLabel: string;
-  waitingSpeech: string;
-  stepHeadlines: Record<LiveStep, string>;
-  memoryStateLabels: Record<ModelsMemoryState, string>;
-  mixerTitle: string;
-  autoPauseVideo: string;
-  smartSyncPause: string;
-  autoGenderVoice: string;
-  useYoutubeCaptions: string;
-  showSourceSubtitle: string;
-  originalVolume: string;
-  dubVolume: string;
-  dubRate: string;
-  modelsSummaryReady: string;
-  modelsSummaryMissing: string;
-  manageModelsLink: string;
-  presetLabel: string;
-  tierShort: Record<HardwareTierId, string>;
-  tiers: Record<HardwareTierId, { name: string; subtitle: string }>;
-  modelsHint: string;
-  stageAsr: string;
-  stageMt: string;
-  stageTts: string;
-  modelCached: string;
-  modelBuiltIn: string;
-  modelNeedsDownload: string;
-  modelDownloading: string;
-  modelLoadingCache: string;
-  modelReadyLive: string;
-  modelError: string;
-  deleteModelBtn: string;
-  testVoiceBtn: string;
-  testingVoiceBtn: string;
-  exportSrtBtn: string;
-  noSubtitlesToExport: string;
-  preloadModels: string;
-  downloadingModelsBtn: string;
-  cancelDownloadBtn: string;
-  retryDownloadBtn: string;
-  downloadCancelled: string;
-  modelsReadyBtn: string;
-  storageTitle: string;
-  storageLocationPath: string;
-  clearCache: string;
-  cacheCleared: string;
-  modelDeleted: string;
-  statusLabels: Record<SessionStatus, string>;
-  livePreviewTitle: string;
-  noTranscriptYet: string;
-  logsTitle: string;
-  logsEmpty: string;
-  copyLogs: string;
-  logsCopied: string;
-  reportGitHub: string;
-  clearLogs: string;
-  errorNoActiveTab: string;
-  errorProtectedTab: string;
-  onboardingTitle: string;
-  onboardingBody: string;
-  onboardingCta: string;
-  demoBtn: string;
-  demoRunningBtn: string;
-  sourceModeSrt: string;
-  sourceModeLiveAudio: string;
-  providerLocal: string;
-  providerAzure: string;
-  providerGemini: string;
-  providerOpenAi: string;
-  providerElevenLabs: string;
-  apiPresetsTitle: string;
-  presetGeminiFree: string;
-  presetGeminiFreeSub: string;
-  presetGeminiFreeTag: string;
-  presetHybridFree: string;
-  presetHybridFreeSub: string;
-  presetHybridFreeTag: string;
-  presetProStudio: string;
-  presetProStudioSub: string;
-  presetProStudioTag: string;
-  presetAllLocal: string;
-  presetAllLocalSub: string;
-  presetAllLocalTag: string;
-  noLocalDownloadNeeded: string;
-  geminiCardTitle: string;
-  geminiKeyPlaceholder: string;
-  geminiGetKeyLink: string;
-  moreKeysTitle: string;
-  azureKeyPlaceholder: string;
-  azureGetKeyLink: string;
-  openaiKeyPlaceholder: string;
-  elevenlabsKeyPlaceholder: string;
-  elevenlabsCustomVoicePlaceholder: string;
-  apiBadgeActive: string;
-  apiBadgeKeyNeeded: string;
-  apiKeySavedBadge: string;
-  apiUsageTitle: string;
-  apiUsageIdle: string;
-  apiUsageCooldown: string;
-  apiUsageDailyLimit: string;
-  apiUsageLimitNote: string;
-  genderFemale: string;
-  genderMale: string;
-  monitorTitle: string;
-  monitorHwLabel: string;
-  monitorSpeedLabel: string;
-  monitorApiLabel: string;
-  monitorIdle: string;
-  monitorLocalMode: string;
-  appearanceTitle: string;
-  uiFontFamilyLabel: string;
-  uiFontSizeLabel: string;
-  uiFontOptions: Record<'system' | 'vazirmatn' | 'tahoma' | 'inter' | 'mono', string>;
-  uiFontSizeOptions: Record<'compact' | 'normal' | 'large', string>;
-  glossaryTitle: string;
-  glossaryHint: string;
-  glossaryPlaceholder: string;
-  glossaryCountSuffix: string;
-  voiceProfilesLabel: string;
-  femaleVoiceLabel: string;
-  maleVoiceLabel: string;
-  updateAvailablePrefix: string;
-  updateDownloadBtn: string;
-  updateNowPrefix: string;
-  updateInstallHint: string;
-  openExtensionsBtn: string;
-  justUpdatedPrefix: string;
-  releaseNotesLink: string;
-  checkUpdatesBtn: string;
-  checkingUpdatesBtn: string;
-  upToDateNote: string;
-  footerPrivacy: string;
-  /** Texts of the toolbar popup and the session report. */
+const EN = {
+  appName: 'AvaDub',
+  langNames: {
+    auto: 'Automatic',
+    en: 'English',
+    de: 'German',
+    fr: 'French',
+    es: 'Spanish',
+    ar: 'Arabic',
+    tr: 'Turkish',
+    ru: 'Russian',
+    zh: 'Chinese',
+    ja: 'Japanese',
+    ko: 'Korean',
+    it: 'Italian',
+    pt: 'Portuguese',
+    hi: 'Hindi',
+    fa: 'Persian (Iran)',
+    prs: 'Persian (Dari)',
+  } as Record<LanguageCode, string>,
+
+  /** Texts of the toolbar popup. The settings page uses some of them too. */
   quick: {
-    settings: string;
-    sourceLanguage: string;
-    outputLabel: string;
-    modes: Record<OutputMode, string>;
-    start: string;
-    startSubtitles: string;
-    stop: string;
-    dubVolume: string;
-    originalVolume: string;
-    ready: string;
-    firstDownload: string;
-    openVideoFirst: string;
-    needsKey: string;
-    otherTab: string;
-    loading: string;
-    downloading: string;
-    checkingCaptions: string;
-    noCaptions: string;
-    preparing: string;
-    paused: string;
-    listening: string;
-    running: string;
-    startFromToolbar: string;
-    saveSessions: string;
-    sessionsHint: string;
-    noSessions: string;
-  };
-}
-
-export const I18N: Record<UiLanguage, Translations> = {
-  fa: {
-    appName: 'آواداب',
-    tabLive: 'پخش زنده',
-    tabModels: 'مدل‌ها',
-    tabLogs: 'گزارش‌ها',
-    openSettingsTab: 'باز کردن تنظیمات در تب کامل مرورگر',
-    settingsPageSubtitle: 'تنظیمات کامل موتورها، کلیدهای API، صدا و حافظه',
-    modeLabels: {
-      subtitles: 'فقط زیرنویس',
-      'dub-and-subtitles': 'دوبله + زیرنویس',
-      'dub-only': 'فقط صدا',
-    },
-    startDubbing: 'شروع دوبله زنده',
-    startWithDownload: 'دانلود و شروع',
-    stopDubbing: 'توقف',
-    sourceLanguage: 'زبان ویدیو',
-    targetLanguage: 'ترجمه به',
-    langAuto: 'تشخیص خودکار',
-    langEn: 'انگلیسی',
-    langFa: 'فارسی (ایران)',
-    langNames: {
-      auto: 'تشخیص خودکار',
-      en: 'انگلیسی',
-      de: 'آلمانی',
-      fr: 'فرانسوی',
-      es: 'اسپانیایی',
-      ar: 'عربی',
-      tr: 'ترکی',
-      ru: 'روسی',
-      zh: 'چینی',
-      ja: 'ژاپنی',
-      ko: 'کره‌ای',
-      it: 'ایتالیایی',
-      pt: 'پرتغالی',
-      hi: 'هندی',
-      fa: 'فارسی (ایران)',
-      prs: 'فارسی دری (افغانستان)',
-    },
-    swapLanguages: 'جابه‌جایی زبان‌ها',
-    webgpuShort: 'WebGPU',
-    cpuShort: 'CPU',
-    stepHear: 'شنیدن',
-    stepText: 'متن',
-    stepTranslate: 'ترجمه',
-    stepVoice: 'صدا',
-    stepSkipped: 'خاموش',
-    heardLabel: 'شنیده شد',
-    translatedLabel: 'فارسی',
-    waitingSpeech: 'منتظر صدای گفتار ویدیو...',
-    stepHeadlines: {
-      idle: 'آماده شروع روی این تب',
-      downloading: 'در حال دانلود مدل‌ها...',
-      'loading-cache': 'بارگذاری مدل از حافظه به رم...',
-      hearing: 'در حال گوش دادن به ویدیو...',
-      transcribing: 'تبدیل گفتار به متن...',
-      translating: 'در حال ترجمه به فارسی...',
-      speaking: 'در حال پخش صدای فارسی...',
-      error: 'خطایی رخ داد',
-    },
-    memoryStateLabels: {
-      unloaded: 'آماده',
-      downloading: 'دانلود...',
-      'loading-cache': 'بارگذاری...',
-      'warm-ram': 'در رم ⚡',
-    },
-    mixerTitle: 'تنظیمات همگام‌سازی و صدا',
-    autoPauseVideo: 'توقف خودکار ویدیو تا آماده شدن مدل‌ها',
-    smartSyncPause: 'مکث هوشمند ویدیو هنگام پخش دوبله',
-    autoGenderVoice: 'تغییر خودکار صدای زن/مرد مطابق گوینده ویدیو',
-    useYoutubeCaptions: 'آزمایشی: زیرنویس یوتیوب (CC)',
-    showSourceSubtitle: 'نمایش متن اصلی کنار زیرنویس فارسی',
-    originalVolume: 'صدای اصلی ویدیو',
-    dubVolume: 'صدای دوبله',
-    dubRate: 'سرعت گفتار',
-    modelsSummaryReady: 'مدل‌ها آماده',
-    modelsSummaryMissing: 'نیاز به دانلود',
-    manageModelsLink: 'تنظیمات',
-    presetLabel: 'کیفیت محلی',
-    tierShort: {
-      'ultra-light': 'سبک',
-      balanced: 'متعادل',
-      'high-quality': 'روان',
-      'max-quality': 'حرفه‌ای',
-    },
-    tiers: {
-      'ultra-light': {
-        name: 'CPU سبک',
-        subtitle: 'Whisper Tiny · NLLB-200 · صدای مانا (~1 GB)',
-      },
-      balanced: {
-        name: 'متعادل',
-        subtitle: 'Whisper Base · NLLB-200 · صدای مانا (~1.1 GB)',
-      },
-      'high-quality': {
-        name: 'روان GPU (پیشنهادی)',
-        subtitle: 'Whisper Small · Gemma 2 2B · صدای مانا (~1.7 GB)',
-      },
-      'max-quality': {
-        name: 'حرفه‌ای GPU',
-        subtitle: 'Whisper Large v3 · Gemma 2 2B · صدای مانا (~2.3 GB)',
-      },
-    },
-    modelsHint: 'انتخاب مدل دانلود خودکار ندارد — هر زمان آماده بودید دکمه دانلود را بزنید.',
-    stageAsr: 'گفتار (ASR)',
-    stageMt: 'مترجم (MT)',
-    stageTts: 'صدا (TTS)',
-    modelCached: 'ذخیره',
-    modelBuiltIn: 'داخلی · ۰ MB',
-    modelNeedsDownload: 'نیاز به دانلود',
-    modelDownloading: 'دانلود',
-    modelLoadingCache: 'بارگذاری',
-    modelReadyLive: 'در رم ⚡',
-    modelError: 'خطا',
-    deleteModelBtn: 'حذف',
-    testVoiceBtn: '▶ تست',
-    testingVoiceBtn: 'پخش...',
-    exportSrtBtn: 'دانلود SRT',
-    noSubtitlesToExport: 'هنوز زیرنویسی برای دانلود ثبت نشده است.',
-    preloadModels: 'دانلود مدل‌های محلی',
-    downloadingModelsBtn: 'در حال آماده‌سازی...',
-    cancelDownloadBtn: 'توقف دانلود',
-    retryDownloadBtn: '↻ تلاش مجدد',
-    downloadCancelled: 'دانلود متوقف شد.',
-    modelsReadyBtn: 'مدل‌های انتخاب‌شده آماده هستند ✓',
-    storageTitle: 'حافظه محلی مرورگر',
-    storageLocationPath: 'ذخیره امن داخل مرورگر (هر زمان قابل حذف)',
-    clearCache: 'پاک‌سازی',
-    cacheCleared: 'همه مدل‌های محلی پاک شدند.',
-    modelDeleted: 'مدل از حافظه حذف شد.',
-    statusLabels: {
-      idle: 'آماده',
-      starting: 'بارگذاری...',
-      downloading: 'دانلود...',
-      listening: 'گوش دادن',
-      processing: 'ترجمه...',
-      speaking: 'پخش صدا',
-      error: 'خطا',
-    },
-    livePreviewTitle: 'تاریخچه جملات',
-    noTranscriptYet: 'ویدیویی پخش کنید و دکمه شروع را بزنید.',
-    logsTitle: 'گزارش زنده عملکرد و خطاها',
-    logsEmpty: 'هنوز رویدادی ثبت نشده است.',
-    copyLogs: 'کپی گزارش',
-    logsCopied: 'گزارش کپی شد.',
-    reportGitHub: 'گزارش در GitHub',
-    clearLogs: 'پاک کردن',
-    errorNoActiveTab: 'تب ویدیوی فعالی پیدا نشد.',
-    errorProtectedTab: 'صفحات سیستمی مرورگر قابل ضبط نیستند.',
-    onboardingTitle: 'شروع سریع',
-    onboardingBody: 'نصب مدل محلی یا کلید رایگان Gemini',
-    onboardingCta: 'نصب سریع',
-    demoBtn: '▶ تست ۳ث',
-    demoRunningBtn: 'تست...',
-    sourceModeSrt: 'زیرنویس SRT · بدون تاخیر',
-    sourceModeLiveAudio: 'صدای زنده · لحظه‌ای',
-    providerLocal: 'محلی',
-    providerAzure: 'Azure ایرانی',
-    providerGemini: 'Gemini',
-    providerOpenAi: 'OpenAI',
-    providerElevenLabs: 'ElevenLabs',
-    apiPresetsTitle: 'پیشنهادهای آماده (۱ کلیک)',
-    presetHybridFree: 'ترکیبی رایگان ★',
-    presetHybridFreeSub: 'ترجمه Gemini + صدای محلی',
-    presetHybridFreeTag: 'رایگان',
-    presetAllLocal: '۱۰۰٪ آفلاین',
-    presetAllLocalSub: 'بدون کلید · کاملاً خصوصی',
-    presetAllLocalTag: 'محلی',
-    presetGeminiFree: 'جمنای کامل',
-    presetGeminiFreeSub: 'صدای Gemini (رایگان ۱۰ خط/روز)',
-    presetGeminiFreeTag: 'پولی',
-    presetProStudio: 'ElevenLabs',
-    presetProStudioSub: 'صدای استودیویی · بدون سقف',
-    presetProStudioTag: 'استودیو',
-    noLocalDownloadNeeded: 'نیازی به دانلود مدل محلی نیست ✓',
-    geminiCardTitle: 'کلیدهای API (فقط روی سیستم شما)',
-    geminiKeyPlaceholder: 'کلید رایگان Gemini را اینجا بزنید (AIza...)',
-    geminiGetKeyLink: 'دریافت رایگان ↗',
-    moreKeysTitle: 'کلیدهای بیشتر (Azure ایرانی / OpenAI / ElevenLabs)',
-    azureKeyPlaceholder: 'کلید رایگان Azure Speech (۵۰۰هزار کاراکتر/ماه)',
-    azureGetKeyLink: 'رایگان ۵۰۰K ↗',
-    openaiKeyPlaceholder: 'کلید OpenAI (sk-...)',
-    elevenlabsKeyPlaceholder: 'کلید ElevenLabs',
-    elevenlabsCustomVoicePlaceholder: 'شناسه صدای دلخواه ایرانی ElevenLabs (اختیاری)',
-    apiBadgeActive: 'API · ۰ MB',
-    apiBadgeKeyNeeded: 'نیاز به کلید',
-    apiKeySavedBadge: 'کلید ذخیره شد ✓',
-    apiUsageTitle: 'مصرف و سهمیه API',
-    apiUsageIdle: 'هنوز درخواستی ارسال نشده',
-    apiUsageCooldown: 'وقفه محدودیت سرعت',
-    apiUsageDailyLimit: 'سقف روزانه پر شد — جابه‌جایی به صدای محلی',
-    apiUsageLimitNote: 'نکته: صدای Gemini رایگان فقط ۱۰ خط در روز دارد؛ برای استفاده نامحدود «ترکیبی رایگان ★» را انتخاب کنید.',
-    genderFemale: 'گوینده: زن',
-    genderMale: 'گوینده: مرد',
-    monitorTitle: 'مانیتور زنده سیستم و API',
-    monitorHwLabel: 'سخت‌افزار / رم',
-    monitorSpeedLabel: 'سرعت پردازش',
-    monitorApiLabel: 'مصرف API',
-    monitorIdle: 'آماده',
-    monitorLocalMode: '۱۰۰٪ محلی',
-    appearanceTitle: 'ظاهر، فونت و واژه‌نامه اختصاصی',
-    uiFontFamilyLabel: 'فونت رابط کاربری',
-    uiFontSizeLabel: 'اندازه فونت',
-    uiFontOptions: {
-      system: 'پیش‌فرض سیستم',
-      vazirmatn: 'وزیرمتن (فارسی مدرن)',
-      tahoma: 'تاهوما (کلاسیک)',
-      inter: 'Inter (لاتین خوانا)',
-      mono: 'Monospace (فنی)',
-    },
-    uiFontSizeOptions: {
-      compact: 'فشرده',
-      normal: 'معمولی',
-      large: 'بزرگ',
-    },
-    glossaryTitle: 'واژه‌نامه و تلفظ اختصاصی',
-    glossaryHint: 'هر خط یک عبارت: مثلاً Shopify = شاپیفای (برای حفظ نام برند و تلفظ دقیق)',
-    glossaryPlaceholder: 'Shopify = شاپیفای\nClaude = کلود\nAvaDub = آواداب',
-    glossaryCountSuffix: 'مورد',
-    voiceProfilesLabel: 'پروفایل صدای زن / مرد (تشخیص خودکار)',
-    femaleVoiceLabel: 'صدای زن',
-    maleVoiceLabel: 'صدای مرد',
-    updateAvailablePrefix: 'نسخه جدید آماده است:',
-    updateDownloadBtn: 'دانلود ZIP ↗',
-    updateNowPrefix: 'آپدیت به',
-    updateInstallHint: 'فایل ZIP را استخراج و جایگزین پوشه آواداب کنید، سپس روی صفحه افزونه‌ها دکمه ↻ را بزنید.',
-    openExtensionsBtn: 'صفحه افزونه‌ها ↗',
-    justUpdatedPrefix: 'به‌روزرسانی انجام شد:',
-    releaseNotesLink: 'تغییرات نسخه ↗',
-    checkUpdatesBtn: 'بررسی آپدیت',
-    checkingUpdatesBtn: 'در حال بررسی...',
-    upToDateNote: 'به‌روز است ✓',
-    footerPrivacy: 'محلی روی مرورگر یا کلید شخصی شما — بدون سرور واسطه',
-    quick: {
-      settings: 'تنظیمات',
-      sourceLanguage: 'زبان ویدیو',
-      outputLabel: 'نوع خروجی',
-      modes: {
-        'dub-and-subtitles': 'صدا و زیرنویس',
-        'dub-only': 'فقط صدا',
-        subtitles: 'فقط زیرنویس',
-      },
-      start: 'شروع دوبله',
-      startSubtitles: 'شروع زیرنویس',
-      stop: 'توقف',
-      dubVolume: 'صدای دوبله',
-      originalVolume: 'صدای اصلی ویدیو هنگام دوبله',
-      ready: 'آماده است. ویدیو را باز کنید و شروع را بزنید.',
-      firstDownload: 'بار اول حدود {size} مگابایت دانلود می‌شود. بعد از آن لازم نیست.',
-      openVideoFirst: 'اول یک صفحه با ویدیو باز کنید.',
-      needsKey: 'این حالت کلید API لازم دارد. آن را در تنظیمات وارد کنید.',
-      otherTab: 'آواداب در یک تب دیگر روشن است.',
-      loading: 'مدل‌ها آماده می‌شوند…',
-      downloading: 'مدل‌ها دانلود می‌شوند… {percent}٪',
-      checkingCaptions: 'زیرنویس ویدیو بررسی می‌شود…',
-      noCaptions: 'این ویدیو زیرنویس ندارد. مدل شنیدن آماده می‌شود…',
-      preparing: 'جمله‌های اول آماده می‌شوند…',
-      paused: 'ویدیو متوقف است.',
-      listening: 'به صدای ویدیو گوش می‌دهد…',
-      running: 'آواداب روی این ویدیو روشن است.',
-      startFromToolbar:
-        'برای شروع، به تب ویدیو بروید و روی نماد آواداب در نوار مرورگر بزنید.',
-      saveSessions: 'ذخیره گزارش جلسه‌ها',
-      sessionsHint:
-        'گزارش جلسه‌ها فقط روی همین رایانه است. در آن زمان‌ها، نام مدل‌ها و خطاها هست، نه عنوان ویدیو و نه متن آن.',
-      noSessions: 'هنوز جلسه‌ای ثبت نشده است.',
-    },
-  },
-  en: {
-    appName: 'AvaDub',
-    tabLive: 'Live',
-    tabModels: 'Models',
-    tabLogs: 'Logs',
-    openSettingsTab: 'Open full settings in browser tab',
-    settingsPageSubtitle: 'Full Engine, API Keys, Voice & Storage Settings',
-    modeLabels: {
+    settings: 'Settings…',
+    otherLanguage: 'فارسی',
+    sourceLanguage: 'Video Language',
+    targetLanguage: 'Translate To',
+    output: 'Output',
+    modes: {
+      'dub-and-subtitles': 'Voice and Subtitles',
+      'dub-only': 'Voice',
       subtitles: 'Subtitles',
-      'dub-and-subtitles': 'Dub + Sub',
-      'dub-only': 'Dub Only',
     },
-    startDubbing: 'Start Live',
-    startWithDownload: 'Download & Start',
-    stopDubbing: 'Stop',
-    sourceLanguage: 'Video',
-    targetLanguage: 'Translate to',
-    langAuto: 'Auto Detect',
-    langEn: 'English',
-    langFa: 'Persian (Iran)',
-    langNames: {
-      auto: 'Auto Detect',
-      en: 'English',
-      de: 'German',
-      fr: 'French',
-      es: 'Spanish',
-      ar: 'Arabic',
-      tr: 'Turkish',
-      ru: 'Russian',
-      zh: 'Chinese',
-      ja: 'Japanese',
-      ko: 'Korean',
-      it: 'Italian',
-      pt: 'Portuguese',
-      hi: 'Hindi',
-      fa: 'Persian (Iran)',
-      prs: 'Persian (Dari)',
+    start: 'Start Dubbing',
+    startSubtitles: 'Start Subtitles',
+    stop: 'Stop',
+    dubVolume: 'Dub Volume',
+    originalVolume: 'Original Sound During the Dub',
+    ready: 'Ready. Open a video and press Start.',
+    firstDownload: 'The first start downloads about {size}. Later starts need no download.',
+    openVideoFirst: 'Open a page with a video first.',
+    needsKey: 'This setup needs an API key.',
+    openKeys: 'Add API Key…',
+    otherTab: 'AvaDub is running in another tab.',
+    loading: 'Loading the models…',
+    downloading: 'Downloading the models… {percent}%',
+    checkingCaptions: 'Looking for the video captions…',
+    noCaptions: 'This video has no captions. Loading the listening model…',
+    preparing: 'Preparing the first lines…',
+    paused: 'The video is paused.',
+    listening: 'Listening to the video…',
+    running: 'AvaDub is running on this video.',
+    problem: 'Something Went Wrong',
+    noTab: 'No tab with a video was found.',
+    protectedPage: 'The browser does not let AvaDub listen on its own pages.',
+    update: 'Version {version} Is Available…',
+  },
+
+  settings: {
+    title: 'AvaDub Settings',
+    panes: {
+      general: 'General',
+      sound: 'Sound & Voice',
+      models: 'Models',
+      keys: 'API Keys',
+      words: 'Word List',
+      activity: 'Activity',
+      help: 'Help & About',
     },
-    swapLanguages: 'Swap languages',
-    webgpuShort: 'WebGPU',
-    cpuShort: 'CPU',
-    stepHear: 'Hear',
-    stepText: 'Text',
-    stepTranslate: 'Translate',
-    stepVoice: 'Voice',
-    stepSkipped: 'Off',
-    heardLabel: 'Heard',
-    translatedLabel: 'Persian',
-    waitingSpeech: 'Waiting for speech from video...',
-    stepHeadlines: {
-      idle: 'Ready on this tab',
-      downloading: 'Downloading local models...',
-      'loading-cache': 'Loading saved models into RAM...',
-      hearing: 'Listening to video audio...',
-      transcribing: 'Converting speech to text...',
-      translating: 'Translating into Persian...',
-      speaking: 'Playing dubbed Persian voice...',
-      error: 'Something went wrong',
+
+    appearance: 'Appearance',
+    appLanguage: 'Language',
+    textSize: 'Text Size',
+    textSizeHint: 'Also sets the size of the subtitles on the video.',
+    textSizes: { compact: 'Small', normal: 'Medium', large: 'Large' },
+    font: 'Font',
+    fontHint: 'A font other than System must be installed on this computer.',
+    fonts: {
+      system: 'System',
+      vazirmatn: 'Vazirmatn',
+      tahoma: 'Tahoma',
+      inter: 'Inter',
+      mono: 'Monospaced',
     },
-    memoryStateLabels: {
-      unloaded: 'Standby',
-      downloading: 'Downloading',
-      'loading-cache': 'Loading...',
-      'warm-ram': 'Warm ⚡',
+    translation: 'Translation',
+    swap: 'Swap Languages',
+    originalText: 'Show Original Text',
+    originalTextHint: 'Shows the original line together with the translation.',
+    video: 'Video',
+    useCaptions: 'Use Video Captions',
+    useCaptionsHint:
+      'Lighter and faster than listening. AvaDub still listens when a video has no captions.',
+    pauseLoading: 'Pause While Loading',
+    pauseLoadingHint: 'Holds the video until the models are ready.',
+    pauseBehind: 'Pause to Catch Up',
+    pauseBehindHint: 'Holds the video for a moment when the dub falls behind.',
+
+    volume: 'Volume and Speed',
+    speed: 'Speaking Speed',
+    voice: 'Voice',
+    playSample: 'Play Sample',
+    playing: 'Playing…',
+    matchSpeaker: 'Match the Speaker',
+    matchSpeakerHint: 'Uses a female or a male voice, like the person in the video.',
+    femaleVoice: 'Female Voice',
+    maleVoice: 'Male Voice',
+
+    onThisComputer: 'On This Computer',
+    onThisComputerHint: 'Free and private. The video sound and text stay on this computer.',
+    withKey: 'With an API Key',
+    withKeyHint: 'Text or sound goes to the service you choose, under your own account.',
+    recommended: 'Recommended',
+    installed: 'Installed',
+    toDownload: '{size} to download',
+    download: 'Download',
+    downloadHint: 'You can also skip this. AvaDub downloads what is missing at the first start.',
+    downloadReady: 'All models for this setup are installed.',
+    downloadNone: 'This setup needs no download.',
+    downloadMissing: 'This setup still needs {size}.',
+    downloadFailed: 'The download did not finish.',
+    downloadStart: 'Download',
+    tryAgain: 'Try Again',
+    cancel: 'Cancel',
+    stages: { asr: 'Speech Recognition', mt: 'Translation', tts: 'Voice' },
+    provider: 'Runs On',
+    providers: {
+      local: 'This Computer',
+      azure: 'Azure Speech',
+      gemini: 'Google Gemini',
+      openai: 'OpenAI',
+      elevenlabs: 'ElevenLabs',
     },
-    mixerTitle: 'Sync & Audio Controls',
-    autoPauseVideo: 'Auto-pause video while models load',
-    smartSyncPause: 'Smart-pause video while dub speaks',
-    autoGenderVoice: 'Auto-switch Male/Female voice to match speaker',
-    useYoutubeCaptions: 'Experimental: YouTube English CC',
-    showSourceSubtitle: 'Show original text alongside subtitle',
-    originalVolume: 'Video volume',
-    dubVolume: 'Dub volume',
-    dubRate: 'Speech speed',
-    modelsSummaryReady: 'Ready',
-    modelsSummaryMissing: 'Needs download',
-    manageModelsLink: 'Configure',
-    presetLabel: 'Local Hardware Tier',
-    tierShort: {
-      'ultra-light': 'Fast CPU',
-      balanced: 'Balanced',
-      'high-quality': 'Fluent GPU',
-      'max-quality': 'Pro GPU',
-    },
-    tiers: {
-      'ultra-light': {
-        name: 'Fast CPU',
-        subtitle: 'Whisper Tiny · NLLB-200 · Mana Voice (~1 GB)',
-      },
-      balanced: {
-        name: 'Balanced',
-        subtitle: 'Whisper Base · NLLB-200 · Mana Voice (~1.1 GB)',
-      },
-      'high-quality': {
-        name: 'Fluent GPU',
-        subtitle: 'Whisper Small · Gemma 2 2B · Mana Voice (~1.7 GB)',
-      },
-      'max-quality': {
-        name: 'Pro GPU',
-        subtitle: 'Whisper Large v3 · Gemma 2 2B · Mana Voice (~2.3 GB)',
-      },
-    },
-    modelsHint: 'Selecting a local model never auto-downloads — click Download when ready.',
-    stageAsr: 'Speech (ASR)',
-    stageMt: 'Translator (MT)',
-    stageTts: 'Voice (TTS)',
-    modelCached: 'Saved',
-    modelBuiltIn: 'Built-in · 0 MB',
-    modelNeedsDownload: 'Not downloaded',
-    modelDownloading: 'Downloading',
-    modelLoadingCache: 'Loading',
-    modelReadyLive: 'Warm ⚡',
-    modelError: 'Error',
-    deleteModelBtn: 'Delete',
-    testVoiceBtn: '▶ Test',
-    testingVoiceBtn: 'Playing...',
-    exportSrtBtn: 'Export SRT',
-    noSubtitlesToExport: 'No subtitles recorded yet to export.',
-    preloadModels: 'Download Local Models',
-    downloadingModelsBtn: 'Preparing...',
-    cancelDownloadBtn: 'Cancel',
-    retryDownloadBtn: '↻ Retry',
-    downloadCancelled: 'Download cancelled.',
-    modelsReadyBtn: 'Selected Models Ready ✓',
-    storageTitle: 'Browser Local Storage',
-    storageLocationPath: 'Stored privately inside Brave/Chrome extension cache (delete anytime)',
-    clearCache: 'Clear All',
-    cacheCleared: 'All local models removed.',
-    modelDeleted: 'Model deleted from storage.',
-    statusLabels: {
-      idle: 'Ready',
-      starting: 'Loading...',
-      downloading: 'Downloading...',
-      listening: 'Listening',
-      processing: 'Translating',
-      speaking: 'Speaking',
-      error: 'Error',
-    },
-    livePreviewTitle: 'Recent Lines',
-    noTranscriptYet: 'Play a video and click "Start Live".',
-    logsTitle: 'Live Diagnostics & Stage Timings',
-    logsEmpty: 'No events logged yet.',
-    copyLogs: 'Copy Log',
-    logsCopied: 'Diagnostic log copied.',
-    reportGitHub: 'Report on GitHub',
-    clearLogs: 'Clear',
-    errorNoActiveTab: 'No active video tab found.',
-    errorProtectedTab: 'Cannot capture protected browser pages.',
-    onboardingTitle: 'Quick Setup',
-    onboardingBody: 'Install local models or add a free Gemini key',
-    onboardingCta: 'Quick Install',
-    demoBtn: '▶ 3s Demo',
-    demoRunningBtn: 'Testing...',
-    sourceModeSrt: 'SRT Transcript · 0s Lag',
-    sourceModeLiveAudio: 'Live Audio · Real-Time',
-    providerLocal: 'Local',
-    providerAzure: 'Azure Iran',
-    providerGemini: 'Gemini',
-    providerOpenAi: 'OpenAI',
-    providerElevenLabs: 'ElevenLabs',
-    apiPresetsTitle: 'Quick Setup Presets',
-    presetHybridFree: 'Hybrid Free ★',
-    presetHybridFreeSub: 'Gemini Lite MT + Local voice',
-    presetHybridFreeTag: 'Free',
-    presetAllLocal: '100% Offline',
-    presetAllLocalSub: 'Zero keys · Private in browser',
-    presetAllLocalTag: 'Local',
-    presetGeminiFree: 'Gemini Full',
-    presetGeminiFreeSub: 'Gemini TTS (Free: 10 lines/day)',
-    presetGeminiFreeTag: 'Paid',
-    presetProStudio: 'ElevenLabs',
-    presetProStudioSub: 'Studio dub · No Gemini cap',
-    presetProStudioTag: 'Pro',
-    noLocalDownloadNeeded: 'No local download needed ✓',
-    geminiCardTitle: 'API Keys (Stored Locally Only)',
-    geminiKeyPlaceholder: 'Paste free Gemini API key (AIza...)',
-    geminiGetKeyLink: 'Get Free Key ↗',
-    moreKeysTitle: 'More Keys (Azure Iranian / OpenAI / ElevenLabs)',
-    azureKeyPlaceholder: 'Free Azure Speech key (500K chars/mo)',
-    azureGetKeyLink: 'Free 500K ↗',
-    openaiKeyPlaceholder: 'OpenAI API key (sk-...)',
-    elevenlabsKeyPlaceholder: 'ElevenLabs API key',
-    elevenlabsCustomVoicePlaceholder: 'Custom ElevenLabs Iranian Voice ID (optional)',
-    apiBadgeActive: 'API · 0 MB',
-    apiBadgeKeyNeeded: 'Key needed',
-    apiKeySavedBadge: 'Key saved ✓',
-    apiUsageTitle: 'API Usage & Quota',
-    apiUsageIdle: 'No API calls yet',
-    apiUsageCooldown: 'Rate-limit pause',
-    apiUsageDailyLimit: 'Daily free cap hit — auto-switched to local voice',
-    apiUsageLimitNote: 'Tip: Free Gemini TTS is capped at 10 lines/day by Google. Use "Hybrid Free ★" for unlimited dubbing.',
-    genderFemale: 'Speaker: Female',
-    genderMale: 'Speaker: Male',
-    monitorTitle: 'Live Hardware & API Monitor',
-    monitorHwLabel: 'Hardware / RAM',
-    monitorSpeedLabel: 'Stage Speed',
-    monitorApiLabel: 'API Usage',
-    monitorIdle: 'Idle',
-    monitorLocalMode: '100% Local',
-    appearanceTitle: 'UI Font, Voice Profiles & Glossary',
-    uiFontFamilyLabel: 'UI Font Family',
-    uiFontSizeLabel: 'UI Font Size',
-    uiFontOptions: {
-      system: 'System Default',
-      vazirmatn: 'Vazirmatn (Modern FA)',
-      tahoma: 'Tahoma (Classic)',
-      inter: 'Inter (Clean Sans)',
-      mono: 'Monospace',
-    },
-    uiFontSizeOptions: {
-      compact: 'Compact',
-      normal: 'Normal',
-      large: 'Large',
-    },
-    glossaryTitle: 'Custom Glossary & Pronunciation',
-    glossaryHint: 'One per line: e.g. Shopify = شاپیفای (guides translation & TTS pronunciation)',
-    glossaryPlaceholder: 'Shopify = شاپیفای\nClaude = کلود\nAvaDub = آواداب',
-    glossaryCountSuffix: 'terms',
-    voiceProfilesLabel: 'Speaker Gender Voice Profiles (Local)',
-    femaleVoiceLabel: 'Female Voice',
-    maleVoiceLabel: 'Male Voice',
-    updateAvailablePrefix: 'New version available:',
-    updateDownloadBtn: 'Download ZIP ↗',
-    updateNowPrefix: 'Update to',
-    updateInstallHint: 'Unzip over your AvaDub folder, then click Reload (↻) on the Extensions page.',
-    openExtensionsBtn: 'Extensions ↗',
-    justUpdatedPrefix: 'Updated successfully to',
-    releaseNotesLink: "What's new ↗",
-    checkUpdatesBtn: 'Check updates',
-    checkingUpdatesBtn: 'Checking...',
-    upToDateNote: 'Up to date ✓',
-    footerPrivacy: 'Local in Browser or Your Own API Keys — Zero Middleman Server',
-    quick: {
-      settings: 'Settings',
-      sourceLanguage: 'Video language',
-      outputLabel: 'Output',
-      modes: {
-        'dub-and-subtitles': 'Voice + subtitles',
-        'dub-only': 'Voice',
-        subtitles: 'Subtitles',
-      },
-      start: 'Start dubbing',
-      startSubtitles: 'Start subtitles',
-      stop: 'Stop',
-      dubVolume: 'Dub volume',
-      originalVolume: 'Original sound during the dub',
-      ready: 'Ready. Open a video and press Start.',
-      firstDownload: 'The first start downloads about {size} MB. Later starts need no download.',
-      openVideoFirst: 'Open a page with a video first.',
-      needsKey: 'This setup needs an API key. Add it in the settings.',
-      otherTab: 'AvaDub is running in another tab.',
-      loading: 'Loading the models…',
-      downloading: 'Downloading the models… {percent}%',
-      checkingCaptions: 'Looking for the video captions…',
-      noCaptions: 'This video has no captions. Loading the listening model…',
-      preparing: 'Preparing the first lines…',
-      paused: 'The video is paused.',
-      listening: 'Listening to the video…',
-      running: 'AvaDub is running on this video.',
-      startFromToolbar:
-        'To start, go to the tab with the video and click the AvaDub icon in the browser toolbar.',
-      saveSessions: 'Save session report',
-      sessionsHint:
-        'The session report stays on this computer. It holds timings, model names and errors, but no video title and no text.',
-      noSessions: 'No sessions recorded yet.',
-    },
+    model: 'Model',
+    status: 'Status',
+    builtIn: 'Part of the browser or the system',
+    notInstalled: 'Not installed',
+    inMemory: 'Installed and loaded',
+    preparing: 'Loading…',
+    failed: 'Could not be loaded',
+    keyReady: 'Ready, with your API key',
+    keyMissing: 'Needs an API key',
+    addKey: 'Add Key',
+    storage: 'Installed Models',
+    storageHint: 'The browser stores the models. You can delete the ones you no longer use.',
+    storageEmpty: 'No models are installed yet.',
+    total: 'Total',
+    delete: 'Delete…',
+    deleteAll: 'Delete All…',
+    deleteTitle: 'Delete “{name}”?',
+    deleteAllTitle: 'Delete all installed models?',
+    deleteHint: 'AvaDub must download it again before it can use it.',
+    deleteConfirm: 'Delete',
+
+    key: 'API Key',
+    keyPlaceholder: 'Paste the key here',
+    getKey: 'Get a Key',
+    region: 'Region',
+    customVoice: 'Voice ID',
+    customVoiceHint: 'The ID of a voice in your ElevenLabs account.',
+    keysHint: 'Keys stay in this browser. AvaDub sends a key only to the service it belongs to.',
+    usage: 'Usage',
+    usageSession: 'Requests in This Session',
+    usageMinute: 'Requests in the Last Minute',
+    usageLimit: 'The service has reached its limit for today.',
+    usagePause: 'The service asks for a pause of {seconds} seconds.',
+
+    wordsTitle: 'Your Words',
+    wordsHint:
+      'Write one word per line, then an equals sign and how AvaDub should say it. This helps with names and brands.',
+    wordsPlaceholder: 'Shopify = شاپیفای\nAvaDub = آواداب',
+    wordsCount: 'Words: {count}',
+
+    now: 'Now',
+    idle: 'To start, open a video and click the AvaDub icon in the browser toolbar.',
+    example: 'Play a Short Example',
+    lastLine: 'Last Line',
+    timing: 'Time per Line',
+    computer: 'This Computer',
+    graphics: 'Graphics Card',
+    graphicsYes: 'Used',
+    graphicsNo: 'Not available',
+    memory: 'Memory in Use',
+    speaker: 'Speaker',
+    female: 'Female voice',
+    male: 'Male voice',
+    recent: 'Recent Lines',
+    recentEmpty: 'The lines of a video appear here while AvaDub runs.',
+    export: 'Export Subtitles…',
+
+    version: 'Version {version}',
+    checkUpdates: 'Check for Updates',
+    checking: 'Checking…',
+    upToDate: 'Up to Date',
+    updateFailed: 'Could Not Check',
+    whatsNew: 'What’s New',
+    updateNow: 'Update',
+    updateSteps:
+      'Unpack the downloaded file over your AvaDub folder. Then click the reload button of AvaDub on the extensions page.',
+    openExtensions: 'Open Extensions Page',
+    updated: 'AvaDub was updated to version {version}.',
+    close: 'Close',
+    problems: 'Problems',
+    report: 'Report a Problem…',
+    reportHint: 'Opens GitHub with the log filled in. You can read it before you send it.',
+    copyLog: 'Copy Log',
+    copied: 'Copied',
+    saveSessions: 'Save Session Report…',
+    sessionsHint:
+      'Saves timings, model names and errors of your last sessions as a file. It holds no video title and no text.',
+    noSessions: 'No Sessions Yet',
+    log: 'Log',
+    logEmpty: 'The log is empty.',
+    clearLog: 'Clear Log',
+    privacy:
+      'AvaDub has no server of its own. It works on this computer or with your own API keys.',
   },
 };
+
+export type Translations = typeof EN;
+
+const FA: Translations = {
+  appName: 'آواداب',
+  langNames: {
+    auto: 'خودکار',
+    en: 'انگلیسی',
+    de: 'آلمانی',
+    fr: 'فرانسوی',
+    es: 'اسپانیایی',
+    ar: 'عربی',
+    tr: 'ترکی',
+    ru: 'روسی',
+    zh: 'چینی',
+    ja: 'ژاپنی',
+    ko: 'کره‌ای',
+    it: 'ایتالیایی',
+    pt: 'پرتغالی',
+    hi: 'هندی',
+    fa: 'فارسی (ایران)',
+    prs: 'فارسی دری (افغانستان)',
+  },
+
+  quick: {
+    settings: 'تنظیمات…',
+    otherLanguage: 'English',
+    sourceLanguage: 'زبان ویدیو',
+    targetLanguage: 'ترجمه به',
+    output: 'خروجی',
+    modes: {
+      'dub-and-subtitles': 'صدا و زیرنویس',
+      'dub-only': 'صدا',
+      subtitles: 'زیرنویس',
+    },
+    start: 'شروع دوبله',
+    startSubtitles: 'شروع زیرنویس',
+    stop: 'توقف',
+    dubVolume: 'صدای دوبله',
+    originalVolume: 'صدای اصلی ویدیو هنگام دوبله',
+    ready: 'آماده است. ویدیو را باز کنید و شروع را بزنید.',
+    firstDownload: 'بار اول حدود {size} دانلود می‌شود. بعد از آن لازم نیست.',
+    openVideoFirst: 'اول یک صفحه با ویدیو باز کنید.',
+    needsKey: 'این حالت کلید API لازم دارد.',
+    openKeys: 'افزودن کلید API…',
+    otherTab: 'آواداب در یک تب دیگر روشن است.',
+    loading: 'مدل‌ها آماده می‌شوند…',
+    downloading: 'مدل‌ها دانلود می‌شوند… {percent}٪',
+    checkingCaptions: 'زیرنویس ویدیو بررسی می‌شود…',
+    noCaptions: 'این ویدیو زیرنویس ندارد. مدل شنیدن آماده می‌شود…',
+    preparing: 'جمله‌های اول آماده می‌شوند…',
+    paused: 'ویدیو متوقف است.',
+    listening: 'به صدای ویدیو گوش می‌دهد…',
+    running: 'آواداب روی این ویدیو روشن است.',
+    problem: 'مشکلی پیش آمد',
+    noTab: 'تبی با ویدیو پیدا نشد.',
+    protectedPage: 'مرورگر اجازه نمی‌دهد آواداب روی صفحه‌های خودش گوش کند.',
+    update: 'نسخه {version} آماده است…',
+  },
+
+  settings: {
+    title: 'تنظیمات آواداب',
+    panes: {
+      general: 'عمومی',
+      sound: 'صدا و گوینده',
+      models: 'مدل‌ها',
+      keys: 'کلیدهای API',
+      words: 'واژه‌نامه',
+      activity: 'فعالیت',
+      help: 'راهنما و درباره',
+    },
+
+    appearance: 'ظاهر',
+    appLanguage: 'زبان',
+    textSize: 'اندازه متن',
+    textSizeHint: 'اندازه زیرنویس روی ویدیو هم با آن تغییر می‌کند.',
+    textSizes: { compact: 'کوچک', normal: 'متوسط', large: 'بزرگ' },
+    font: 'قلم',
+    fontHint: 'قلم‌های دیگر، جز «سیستم»، باید روی این رایانه نصب باشند.',
+    fonts: {
+      system: 'سیستم',
+      vazirmatn: 'وزیرمتن',
+      tahoma: 'تاهوما',
+      inter: 'Inter',
+      mono: 'هم‌عرض',
+    },
+    translation: 'ترجمه',
+    swap: 'جابه‌جایی زبان‌ها',
+    originalText: 'نمایش متن اصلی',
+    originalTextHint: 'جمله اصلی را همراه ترجمه نشان می‌دهد.',
+    video: 'ویدیو',
+    useCaptions: 'استفاده از زیرنویس ویدیو',
+    useCaptionsHint:
+      'از گوش دادن سبک‌تر و سریع‌تر است. اگر ویدیو زیرنویس نداشته باشد، آواداب باز هم گوش می‌دهد.',
+    pauseLoading: 'مکث هنگام آماده شدن',
+    pauseLoadingHint: 'ویدیو را تا آماده شدن مدل‌ها نگه می‌دارد.',
+    pauseBehind: 'مکث برای رسیدن دوبله',
+    pauseBehindHint: 'وقتی دوبله عقب می‌ماند، ویدیو را کمی نگه می‌دارد.',
+
+    volume: 'بلندی و سرعت',
+    speed: 'سرعت گفتار',
+    voice: 'گوینده',
+    playSample: 'پخش نمونه',
+    playing: 'در حال پخش…',
+    matchSpeaker: 'هماهنگ با گوینده ویدیو',
+    matchSpeakerHint: 'مثل فرد داخل ویدیو، از صدای زن یا مرد استفاده می‌کند.',
+    femaleVoice: 'صدای زن',
+    maleVoice: 'صدای مرد',
+
+    onThisComputer: 'روی همین رایانه',
+    onThisComputerHint: 'رایگان و خصوصی. صدا و متن ویدیو از این رایانه بیرون نمی‌رود.',
+    withKey: 'با کلید API',
+    withKeyHint: 'متن یا صدا به سرویسی که انتخاب می‌کنید و با حساب خودتان فرستاده می‌شود.',
+    recommended: 'پیشنهادی',
+    installed: 'نصب شده',
+    toDownload: '{size} دانلود',
+    download: 'دانلود',
+    downloadHint: 'این کار اجباری نیست. آواداب هنگام شروع اول، هر چه کم باشد دانلود می‌کند.',
+    downloadReady: 'همه مدل‌های این حالت نصب شده‌اند.',
+    downloadNone: 'این حالت دانلود لازم ندارد.',
+    downloadMissing: 'برای این حالت هنوز {size} لازم است.',
+    downloadFailed: 'دانلود کامل نشد.',
+    downloadStart: 'دانلود',
+    tryAgain: 'تلاش دوباره',
+    cancel: 'لغو',
+    stages: { asr: 'تشخیص گفتار', mt: 'ترجمه', tts: 'صدا' },
+    provider: 'محل اجرا',
+    providers: {
+      local: 'همین رایانه',
+      azure: 'Azure Speech',
+      gemini: 'Google Gemini',
+      openai: 'OpenAI',
+      elevenlabs: 'ElevenLabs',
+    },
+    model: 'مدل',
+    status: 'وضعیت',
+    builtIn: 'بخشی از مرورگر یا سیستم',
+    notInstalled: 'نصب نشده',
+    inMemory: 'نصب شده و آماده در حافظه',
+    preparing: 'در حال آماده شدن…',
+    failed: 'آماده نشد',
+    keyReady: 'آماده، با کلید API شما',
+    keyMissing: 'کلید API لازم دارد',
+    addKey: 'افزودن کلید',
+    storage: 'مدل‌های نصب شده',
+    storageHint: 'مرورگر مدل‌ها را نگه می‌دارد. مدل‌هایی را که دیگر لازم ندارید می‌توانید حذف کنید.',
+    storageEmpty: 'هنوز مدلی نصب نشده است.',
+    total: 'مجموع',
+    delete: 'حذف…',
+    deleteAll: 'حذف همه…',
+    deleteTitle: '«{name}» حذف شود؟',
+    deleteAllTitle: 'همه مدل‌های نصب شده حذف شوند؟',
+    deleteHint: 'برای استفاده دوباره، آواداب باید آن را از نو دانلود کند.',
+    deleteConfirm: 'حذف',
+
+    key: 'کلید API',
+    keyPlaceholder: 'کلید را اینجا بچسبانید',
+    getKey: 'گرفتن کلید',
+    region: 'منطقه',
+    customVoice: 'شناسه صدا',
+    customVoiceHint: 'شناسه یک صدا در حساب ElevenLabs شما.',
+    keysHint: 'کلیدها در همین مرورگر می‌مانند. آواداب هر کلید را فقط به سرویس خودش می‌فرستد.',
+    usage: 'مصرف',
+    usageSession: 'درخواست‌ها در این جلسه',
+    usageMinute: 'درخواست‌ها در دقیقه گذشته',
+    usageLimit: 'سهمیه امروز این سرویس تمام شده است.',
+    usagePause: 'سرویس {seconds} ثانیه مکث می‌خواهد.',
+
+    wordsTitle: 'واژه‌های شما',
+    wordsHint:
+      'در هر خط یک واژه بنویسید، بعد علامت مساوی و سپس شکلی که آواداب باید بگوید. این برای نام‌ها و برندها مفید است.',
+    wordsPlaceholder: 'Shopify = شاپیفای\nAvaDub = آواداب',
+    wordsCount: 'تعداد واژه‌ها: {count}',
+
+    now: 'اکنون',
+    idle: 'برای شروع، یک ویدیو باز کنید و روی نماد آواداب در نوار مرورگر بزنید.',
+    example: 'پخش یک نمونه کوتاه',
+    lastLine: 'آخرین جمله',
+    timing: 'زمان برای هر جمله',
+    computer: 'این رایانه',
+    graphics: 'کارت گرافیک',
+    graphicsYes: 'استفاده می‌شود',
+    graphicsNo: 'در دسترس نیست',
+    memory: 'حافظه در حال استفاده',
+    speaker: 'گوینده ویدیو',
+    female: 'صدای زن',
+    male: 'صدای مرد',
+    recent: 'جمله‌های اخیر',
+    recentEmpty: 'وقتی آواداب روشن است، جمله‌های ویدیو اینجا می‌آیند.',
+    export: 'ذخیره زیرنویس…',
+
+    version: 'نسخه {version}',
+    checkUpdates: 'بررسی به‌روزرسانی',
+    checking: 'در حال بررسی…',
+    upToDate: 'به‌روز است',
+    updateFailed: 'بررسی نشد',
+    whatsNew: 'تازه‌ها',
+    updateNow: 'به‌روزرسانی',
+    updateSteps:
+      'فایل دانلود شده را روی پوشه آواداب باز کنید. بعد در صفحه افزونه‌ها دکمه بارگذاری دوباره آواداب را بزنید.',
+    openExtensions: 'باز کردن صفحه افزونه‌ها',
+    updated: 'آواداب به نسخه {version} به‌روز شد.',
+    close: 'بستن',
+    problems: 'مشکل‌ها',
+    report: 'گزارش مشکل…',
+    reportHint: 'GitHub را با گزارش آماده باز می‌کند. پیش از فرستادن می‌توانید آن را بخوانید.',
+    copyLog: 'کپی گزارش',
+    copied: 'کپی شد',
+    saveSessions: 'ذخیره گزارش جلسه‌ها…',
+    sessionsHint:
+      'زمان‌ها، نام مدل‌ها و خطاهای جلسه‌های اخیر را در یک فایل ذخیره می‌کند. عنوان ویدیو و متن در آن نیست.',
+    noSessions: 'هنوز جلسه‌ای نیست',
+    log: 'رویدادها',
+    logEmpty: 'هنوز رویدادی ثبت نشده است.',
+    clearLog: 'پاک کردن رویدادها',
+    privacy: 'آواداب سرور خودش را ندارد. روی همین رایانه یا با کلید API خودتان کار می‌کند.',
+  },
+};
+
+export const I18N: Record<UiLanguage, Translations> = { en: EN, fa: FA };
 
 export function getTranslations(lang: UiLanguage): Translations {
   return I18N[lang] ?? I18N.en;
