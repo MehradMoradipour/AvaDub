@@ -42,7 +42,11 @@ import {
   type UiLanguage,
 } from '../shared/types';
 import {
+  acknowledgeCurrentVersion,
+  checkJustUpdated,
   checkLatestGitHubRelease,
+  triggerExtensionUpdate,
+  type JustUpdatedInfo,
   type ReleaseUpdateInfo,
 } from '../shared/update-checker';
 import { getAppVersion } from '../shared/version';
@@ -63,7 +67,9 @@ let state: ExtensionStateSnapshot | null = null;
 let activeTab: PopupTab = isFullSettingsPage ? 'models' : 'live';
 let onboardingDismissed = false;
 let updateDismissed = false;
+let updateInstallGuideVisible = false;
 let latestReleaseInfo: ReleaseUpdateInfo | null = null;
+let justUpdatedInfo: JustUpdatedInfo | null = null;
 
 const UI_FONT_STACKS: Record<UiFontFamily, string> = {
   system:
@@ -146,9 +152,25 @@ function renderUpdateBanner(): void {
   byId('footer-version').textContent = `v${getAppVersion()}`;
   const checkBtn = byId<HTMLButtonElement>('btn-check-updates');
   if (!checkBtn.disabled) {
-    checkBtn.textContent = t.checkUpdatesBtn;
+    checkBtn.textContent = latestReleaseInfo?.updateAvailable
+      ? `${t.updateNowPrefix} v${latestReleaseInfo.latestVersion} ↗`
+      : t.checkUpdatesBtn;
   }
 
+  // Post-update confirmation banner ("Updated successfully to vX.Y.Z ✓")
+  const justBanner = byId('just-updated-banner');
+  if (justUpdatedInfo) {
+    byId('lbl-just-updated-text').textContent =
+      `${t.justUpdatedPrefix} v${justUpdatedInfo.currentVersion} ✓`;
+    const notesLink = byId<HTMLAnchorElement>('link-release-notes');
+    notesLink.textContent = t.releaseNotesLink;
+    notesLink.href = justUpdatedInfo.releaseNotesUrl;
+    justBanner.classList.remove('hidden');
+  } else {
+    justBanner.classList.add('hidden');
+  }
+
+  // New version available banner with explicit version number & 1-click update action
   const banner = byId('update-banner');
   if (!latestReleaseInfo?.updateAvailable || updateDismissed) {
     banner.classList.add('hidden');
@@ -156,9 +178,11 @@ function renderUpdateBanner(): void {
   }
   byId('lbl-update-text').textContent =
     `${t.updateAvailablePrefix} v${latestReleaseInfo.latestVersion}`;
-  const link = byId<HTMLAnchorElement>('link-update-dl');
-  link.textContent = t.updateDownloadBtn;
-  link.href = latestReleaseInfo.downloadUrl;
+  byId('btn-update-now').textContent =
+    `${t.updateNowPrefix} v${latestReleaseInfo.latestVersion} ⬇`;
+  byId('lbl-update-hint').textContent = t.updateInstallHint;
+  byId('btn-open-extensions').textContent = t.openExtensionsBtn;
+  byId('update-install-row').classList.toggle('hidden', !updateInstallGuideVisible);
   banner.classList.remove('hidden');
 }
 
@@ -1284,9 +1308,17 @@ function bindEvents(): void {
       uiFontFamily: (e.target as HTMLSelectElement).value as UiFontFamily,
     });
   });
+  const UI_TO_SUBTITLE_PX: Record<UiFontSize, number> = {
+    compact: 17,
+    normal: 20,
+    large: 26,
+  };
   for (const sz of ['compact', 'normal', 'large'] as const) {
     byId(`font-size-${sz}`).addEventListener('click', () => {
-      void updateSettings({ uiFontSize: sz });
+      void updateSettings({
+        uiFontSize: sz,
+        subtitleFontSize: UI_TO_SUBTITLE_PX[sz],
+      });
     });
   }
   byId<HTMLSelectElement>('select-female-voice').addEventListener('change', (e) => {
@@ -1410,6 +1442,28 @@ function bindEvents(): void {
     byId('update-banner').classList.add('hidden');
   });
 
+  byId('btn-update-now').addEventListener('click', () => {
+    if (!latestReleaseInfo) return;
+    void triggerExtensionUpdate(latestReleaseInfo).then((mode) => {
+      if (mode === 'zip-download') {
+        updateInstallGuideVisible = true;
+        renderUpdateBanner();
+      }
+    });
+  });
+
+  byId('btn-open-extensions').addEventListener('click', () => {
+    if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
+      void chrome.tabs.create({ url: 'chrome://extensions' });
+    }
+  });
+
+  byId('btn-just-updated-dismiss').addEventListener('click', () => {
+    justUpdatedInfo = null;
+    byId('just-updated-banner').classList.add('hidden');
+    void acknowledgeCurrentVersion(getAppVersion());
+  });
+
   byId('btn-check-updates').addEventListener('click', () => {
     const btn = byId<HTMLButtonElement>('btn-check-updates');
     const note = byId('update-status-note');
@@ -1422,7 +1476,9 @@ function bindEvents(): void {
       .then((info) => {
         latestReleaseInfo = info;
         renderUpdateBanner();
-        if (info && !info.updateAvailable) {
+        if (info?.updateAvailable) {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        } else if (info && !info.updateAvailable) {
           note.textContent = getTranslations(settings.uiLanguage).upToDateNote;
           note.classList.remove('hidden');
           window.setTimeout(() => note.classList.add('hidden'), 3200);
@@ -1430,7 +1486,7 @@ function bindEvents(): void {
       })
       .finally(() => {
         btn.disabled = false;
-        btn.textContent = getTranslations(settings.uiLanguage).checkUpdatesBtn;
+        renderUpdateBanner();
       });
   });
 
@@ -1702,7 +1758,15 @@ async function init(): Promise<void> {
       .then(() => syncState());
   }
 
-  // Passive cached check (6h TTL) against GitHub Releases for newer extension versions
+  // Show 1-time confirmation banner if user just upgraded to a newer version
+  void checkJustUpdated(getAppVersion()).then((updated) => {
+    if (updated) {
+      justUpdatedInfo = updated;
+      renderUpdateBanner();
+    }
+  });
+
+  // Passive cached check (30m TTL) against GitHub Releases for newer extension versions
   void checkLatestGitHubRelease(getAppVersion()).then((info) => {
     if (info) {
       latestReleaseInfo = info;

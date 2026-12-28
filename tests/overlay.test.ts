@@ -57,4 +57,32 @@ describe('Floating Shadow DOM subtitle overlay', () => {
     const box = host!.shadowRoot!.querySelector('.avadub-box')!;
     expect(box.classList.contains('visible')).toBe(false);
   });
+
+  it('applies UI font family and size live to YouTube overlay subtitles and status pill', () => {
+    const overlay = new SubtitleOverlay();
+    overlay.show(
+      {
+        id: 'sub-3',
+        timestamp: Date.now(),
+        sourceText: 'Scaled text',
+        translatedText: 'متن بزرگ',
+        sourceLang: 'en',
+        targetLang: 'fa',
+        latencyMs: 500,
+        tier: 'balanced',
+      },
+      { ...DEFAULT_SETTINGS, uiFontSize: 'large', subtitleFontSize: 26, uiFontFamily: 'tahoma' }
+    );
+
+    const shadow = document.getElementById('avadub-subtitle-overlay-host')!.shadowRoot!;
+    const translated = shadow.querySelector('.avadub-translated') as HTMLDivElement;
+    const source = shadow.querySelector('.avadub-source') as HTMLDivElement;
+    const pill = shadow.querySelector('.avadub-pill') as HTMLDivElement;
+    const box = shadow.querySelector('.avadub-box') as HTMLDivElement;
+
+    expect(translated.style.fontSize).toBe('26px');
+    expect(source.style.fontSize).toBe('17px');
+    expect(pill.style.fontSize).toBe('14px');
+    expect(box.style.fontFamily.toLowerCase()).toContain('tahoma');
+  });
 });

@@ -55,11 +55,33 @@ body {
 }
 
 html.ui-size-compact {
-  --ui-base-size: 11px;
+  --ui-base-size: 10.5px;
 }
 
 html.ui-size-compact .card {
-  padding: 8px 9px;
+  padding: 7px 9px;
+}
+
+html.ui-size-compact .brand-name {
+  font-size: 13px;
+}
+
+html.ui-size-compact .hero-headline {
+  font-size: 11.5px;
+}
+
+html.ui-size-compact .hero-detail,
+html.ui-size-compact .step-name,
+html.ui-size-compact .live-heard,
+html.ui-size-compact .summary-text,
+html.ui-size-compact .feed-source,
+html.ui-size-compact .mon-val {
+  font-size: 10px;
+}
+
+html.ui-size-compact .live-translated,
+html.ui-size-compact .feed-target {
+  font-size: 11px;
 }
 
 html.ui-size-compact .seg-btn,
@@ -67,12 +89,17 @@ html.ui-size-compact .nav-tab,
 html.ui-size-compact .ctrl-select,
 html.ui-size-compact .prov-select,
 html.ui-size-compact .tile-title,
-html.ui-size-compact .section-label {
-  font-size: 10.5px;
+html.ui-size-compact .section-label,
+html.ui-size-compact .stage-label {
+  font-size: 10px;
 }
 
 html.ui-size-large {
-  --ui-base-size: 13.5px;
+  --ui-base-size: 14px;
+}
+
+html.ui-size-large .brand-name {
+  font-size: 16.5px;
 }
 
 html.ui-size-large .seg-btn,
@@ -81,22 +108,38 @@ html.ui-size-large .ctrl-select,
 html.ui-size-large .prov-select,
 html.ui-size-large .tile-title,
 html.ui-size-large .section-label,
+html.ui-size-large .stage-label,
 html.ui-size-large .check-row,
 html.ui-size-large .accordion-summary {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 html.ui-size-large .hero-headline {
-  font-size: 14px;
+  font-size: 15px;
 }
 
-html.ui-size-large .live-translated {
-  font-size: 13.5px;
+html.ui-size-large .hero-detail,
+html.ui-size-large .step-name,
+html.ui-size-large .live-heard,
+html.ui-size-large .summary-text,
+html.ui-size-large .mon-val {
+  font-size: 12px;
+}
+
+html.ui-size-large .mon-label,
+html.ui-size-large .mon-sub,
+html.ui-size-large .feed-source {
+  font-size: 10.5px;
+}
+
+html.ui-size-large .live-translated,
+html.ui-size-large .feed-target {
+  font-size: 14.5px;
 }
 
 html.ui-size-large .cta-btn {
-  font-size: 13px;
-  height: 40px;
+  font-size: 13.5px;
+  height: 42px;
 }
 
 .app {
@@ -1741,13 +1784,20 @@ input[type='range'] {
 
 .update-bar {
   display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  border: 1px solid rgba(15, 118, 110, 0.28);
+  min-width: 0;
+}
+
+.update-top {
+  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 9px;
-  border-radius: 10px;
-  background: var(--accent-soft);
-  border: 1px solid rgba(15, 118, 110, 0.25);
   min-width: 0;
 }
 
@@ -1772,18 +1822,84 @@ input[type='range'] {
   display: inline-flex;
   align-items: center;
   height: 24px;
-  padding: 0 8px;
+  padding: 0 9px;
+  border: none;
   border-radius: 7px;
   background: var(--accent);
   color: #ffffff;
+  font-family: inherit;
   font-size: 10.5px;
   font-weight: 700;
-  text-decoration: none;
+  cursor: pointer;
   white-space: nowrap;
 }
 
 .update-cta:hover {
   filter: brightness(1.06);
+}
+
+.update-guide {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 5px;
+  border-top: 1px dashed rgba(15, 118, 110, 0.24);
+}
+
+.update-hint {
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--ink-2);
+  min-width: 0;
+}
+
+.update-ext-btn {
+  flex-shrink: 0;
+  border: 1px solid rgba(15, 118, 110, 0.35);
+  background: var(--surface);
+  color: var(--accent-ink);
+  border-radius: 6px;
+  padding: 3px 7px;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.just-updated-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: var(--blue-soft);
+  border: 1px solid rgba(2, 132, 199, 0.25);
+  min-width: 0;
+}
+
+.just-updated-text {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--blue);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.just-updated-link {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--blue);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.just-updated-link:hover {
+  text-decoration: underline;
 }
 
 .footer {

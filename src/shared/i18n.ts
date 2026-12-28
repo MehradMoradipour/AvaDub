@@ -156,6 +156,11 @@ export interface Translations {
   maleVoiceLabel: string;
   updateAvailablePrefix: string;
   updateDownloadBtn: string;
+  updateNowPrefix: string;
+  updateInstallHint: string;
+  openExtensionsBtn: string;
+  justUpdatedPrefix: string;
+  releaseNotesLink: string;
   checkUpdatesBtn: string;
   checkingUpdatesBtn: string;
   upToDateNote: string;
@@ -384,8 +389,13 @@ export const I18N: Record<UiLanguage, Translations> = {
     voiceProfilesLabel: 'پروفایل صدای زن / مرد (تشخیص خودکار)',
     femaleVoiceLabel: 'صدای زن',
     maleVoiceLabel: 'صدای مرد',
-    updateAvailablePrefix: 'نسخه جدید منتشر شد:',
+    updateAvailablePrefix: 'نسخه جدید آماده است:',
     updateDownloadBtn: 'دانلود ZIP ↗',
+    updateNowPrefix: 'آپدیت به',
+    updateInstallHint: 'فایل ZIP را استخراج و جایگزین پوشه آواداب کنید، سپس روی صفحه افزونه‌ها دکمه ↻ را بزنید.',
+    openExtensionsBtn: 'صفحه افزونه‌ها ↗',
+    justUpdatedPrefix: 'به‌روزرسانی انجام شد:',
+    releaseNotesLink: 'تغییرات نسخه ↗',
     checkUpdatesBtn: 'بررسی آپدیت',
     checkingUpdatesBtn: 'در حال بررسی...',
     upToDateNote: 'به‌روز است ✓',
@@ -614,6 +624,11 @@ export const I18N: Record<UiLanguage, Translations> = {
     maleVoiceLabel: 'Male Voice',
     updateAvailablePrefix: 'New version available:',
     updateDownloadBtn: 'Download ZIP ↗',
+    updateNowPrefix: 'Update to',
+    updateInstallHint: 'Unzip over your AvaDub folder, then click Reload (↻) on the Extensions page.',
+    openExtensionsBtn: 'Extensions ↗',
+    justUpdatedPrefix: 'Updated successfully to',
+    releaseNotesLink: "What's new ↗",
     checkUpdatesBtn: 'Check updates',
     checkingUpdatesBtn: 'Checking...',
     upToDateNote: 'Up to date ✓',

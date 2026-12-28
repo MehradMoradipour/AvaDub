@@ -2,9 +2,12 @@ export const GITHUB_RELEASES_API_URL =
   'https://api.github.com/repos/MehradMoradipour/AvaDub/releases/latest';
 export const GITHUB_RELEASES_PAGE_URL =
   'https://github.com/MehradMoradipour/AvaDub/releases/latest';
+export const GITHUB_RELEASE_TAG_BASE =
+  'https://github.com/MehradMoradipour/AvaDub/releases/tag/v';
 
 const UPDATE_CACHE_KEY = 'avadub_release_check_v1';
-const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours (keeps well within unauthenticated GitHub rate limits)
+const LAST_SEEN_VERSION_KEY = 'avadub_last_seen_version_v1';
+const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes (fast detection, well below GitHub 60 req/hr cap)
 
 export interface ReleaseUpdateInfo {
   currentVersion: string;
@@ -13,6 +16,12 @@ export interface ReleaseUpdateInfo {
   releaseUrl: string;
   downloadUrl: string;
   checkedAt: number;
+}
+
+export interface JustUpdatedInfo {
+  previousVersion: string;
+  currentVersion: string;
+  releaseNotesUrl: string;
 }
 
 interface GitHubReleaseAsset {
@@ -74,7 +83,7 @@ export function extractReleaseDownloadUrl(payload: GitHubReleaseResponse): {
 
 /**
  * Checks GitHub Releases for a newer version of AvaDub.
- * Caches results for 6 hours in `chrome.storage.local` unless `forceRefresh` is true.
+ * Caches results for 30 minutes in `chrome.storage.local` unless `forceRefresh` is true.
  * Never throws on network/offline errors — returns null silently if unreachable.
  */
 export async function checkLatestGitHubRelease(
@@ -131,4 +140,71 @@ export async function checkLatestGitHubRelease(
   } catch {
     return null;
   }
+}
+
+/**
+ * Detects whether the extension was just upgraded since the user last opened it,
+ * so the UI can show a clean "Updated to vX.Y.Z ✓" confirmation banner.
+ */
+export async function checkJustUpdated(
+  currentVersion: string
+): Promise<JustUpdatedInfo | null> {
+  if (typeof chrome === 'undefined' || !chrome.storage?.local) return null;
+  try {
+    const stored = await chrome.storage.local.get(LAST_SEEN_VERSION_KEY);
+    const lastSeen = stored[LAST_SEEN_VERSION_KEY] as string | undefined;
+    if (!lastSeen) {
+      await chrome.storage.local.set({ [LAST_SEEN_VERSION_KEY]: currentVersion });
+      return null;
+    }
+    if (compareSemver(currentVersion, lastSeen) > 0) {
+      return {
+        previousVersion: lastSeen,
+        currentVersion,
+        releaseNotesUrl: `${GITHUB_RELEASE_TAG_BASE}${currentVersion}`,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function acknowledgeCurrentVersion(currentVersion: string): Promise<void> {
+  if (typeof chrome === 'undefined' || !chrome.storage?.local) return;
+  try {
+    await chrome.storage.local.set({ [LAST_SEEN_VERSION_KEY]: currentVersion });
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+/**
+ * Triggers the smoothest update flow allowed by Chrome/Brave:
+ * - On Chrome Web Store builds (`update_url` present), requests a silent automatic update check.
+ * - On unpacked GitHub Release builds, starts the direct `.zip` download cleanly in a new tab.
+ */
+export async function triggerExtensionUpdate(
+  info: ReleaseUpdateInfo
+): Promise<'store-auto' | 'zip-download'> {
+  if (typeof chrome !== 'undefined' && chrome.runtime?.getManifest) {
+    const manifest = chrome.runtime.getManifest() as chrome.runtime.Manifest & {
+      update_url?: string;
+    };
+    if (manifest.update_url && typeof chrome.runtime.requestUpdateCheck === 'function') {
+      try {
+        await chrome.runtime.requestUpdateCheck();
+        return 'store-auto';
+      } catch {
+        // Fall back to direct ZIP download
+      }
+    }
+  }
+
+  if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
+    await chrome.tabs.create({ url: info.downloadUrl });
+  } else if (typeof window !== 'undefined') {
+    window.open(info.downloadUrl, '_blank', 'noopener,noreferrer');
+  }
+  return 'zip-download';
 }

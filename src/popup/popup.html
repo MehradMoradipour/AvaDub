@@ -51,12 +51,27 @@
       </div>
 
       <div class="shell-body">
-        <!-- Slim GitHub Release Update Banner (shown only when a newer GitHub Release exists) -->
+        <!-- Slim GitHub Release Update Banner (shown when a newer GitHub Release exists) -->
         <section id="update-banner" class="update-bar hidden" role="status">
-          <span id="lbl-update-text" class="update-text"></span>
+          <div class="update-top">
+            <span id="lbl-update-text" class="update-text"></span>
+            <div class="update-actions">
+              <button id="btn-update-now" class="update-cta" type="button"></button>
+              <button id="btn-update-dismiss" class="onb-close" type="button" aria-label="Close">×</button>
+            </div>
+          </div>
+          <div id="update-install-row" class="update-guide hidden">
+            <span id="lbl-update-hint" class="update-hint"></span>
+            <button id="btn-open-extensions" class="update-ext-btn" type="button"></button>
+          </div>
+        </section>
+
+        <!-- Slim Post-Update Confirmation Banner (shown once right after upgrading version) -->
+        <section id="just-updated-banner" class="just-updated-bar hidden" role="status">
+          <span id="lbl-just-updated-text" class="just-updated-text"></span>
           <div class="update-actions">
-            <a id="link-update-dl" class="update-cta" href="https://github.com/MehradMoradipour/AvaDub/releases/latest" target="_blank" rel="noopener noreferrer"></a>
-            <button id="btn-update-dismiss" class="onb-close" type="button" aria-label="Close">×</button>
+            <a id="link-release-notes" class="just-updated-link" href="https://github.com/MehradMoradipour/AvaDub/releases/latest" target="_blank" rel="noopener noreferrer"></a>
+            <button id="btn-just-updated-dismiss" class="onb-close" type="button" aria-label="Close">×</button>
           </div>
         </section>
 

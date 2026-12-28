@@ -25,6 +25,15 @@ const OVERLAY_FONT_STACKS: Record<string, string> = {
   mono: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
 };
 
+const OVERLAY_SIZE_PRESETS: Record<
+  'compact' | 'normal' | 'large',
+  { translatedPx: number; sourcePx: number; pillPx: number }
+> = {
+  compact: { translatedPx: 17, sourcePx: 11.5, pillPx: 11 },
+  normal: { translatedPx: 20, sourcePx: 13, pillPx: 12 },
+  large: { translatedPx: 26, sourcePx: 16, pillPx: 14 },
+};
+
 const STATUS_BADGE_TEXT: Record<SessionStatus, string> = {
   idle: '',
   starting: 'AvaDub • Starting...',
@@ -90,8 +99,19 @@ class SubtitleOverlay {
       this.ccBtn.classList.toggle('off', !showSrc);
       this.ccBtn.title = showSrc ? 'Hide original text' : 'Show original text';
     }
-    if (this.translatedEl && this.currentSettings.subtitleFontSize) {
-      this.translatedEl.style.fontSize = `${this.currentSettings.subtitleFontSize}px`;
+    const sizePreset =
+      OVERLAY_SIZE_PRESETS[this.currentSettings.uiFontSize || 'normal'] ||
+      OVERLAY_SIZE_PRESETS.normal;
+    const translatedPx = this.currentSettings.subtitleFontSize || sizePreset.translatedPx;
+    if (this.translatedEl) {
+      this.translatedEl.style.fontSize = `${translatedPx}px`;
+    }
+    if (this.sourceEl) {
+      const scaledSource = Math.max(11, Math.round(translatedPx * 0.65));
+      this.sourceEl.style.fontSize = `${scaledSource}px`;
+    }
+    if (this.statusPill) {
+      this.statusPill.style.fontSize = `${sizePreset.pillPx}px`;
     }
     const fontStack =
       OVERLAY_FONT_STACKS[this.currentSettings.uiFontFamily || 'system'] ||

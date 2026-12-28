@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  acknowledgeCurrentVersion,
+  checkJustUpdated,
   compareSemver,
   extractReleaseDownloadUrl,
   GITHUB_RELEASES_PAGE_URL,
@@ -35,5 +37,27 @@ describe('GitHub Release update checker', () => {
 
     const fallback = extractReleaseDownloadUrl({});
     expect(fallback.downloadUrl).toBe(GITHUB_RELEASES_PAGE_URL);
+  });
+
+  it('detects post-update version transition once and clears after acknowledgement', async () => {
+    const mem: Record<string, unknown> = {};
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      storage: {
+        local: {
+          get: async (k: string) => ({ [k]: mem[k] }),
+          set: async (obj: Record<string, unknown>) => Object.assign(mem, obj),
+        },
+      },
+    };
+
+    // First install records version silently (no post-update banner)
+    expect(await checkJustUpdated('0.2.0')).toBeNull();
+    // Upgrade 0.2.0 -> 0.3.0 triggers post-update banner!
+    const upgraded = await checkJustUpdated('0.3.0');
+    expect(upgraded?.previousVersion).toBe('0.2.0');
+    expect(upgraded?.currentVersion).toBe('0.3.0');
+    // After user dismisses, banner does not repeat
+    await acknowledgeCurrentVersion('0.3.0');
+    expect(await checkJustUpdated('0.3.0')).toBeNull();
   });
 });
