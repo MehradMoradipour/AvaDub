@@ -36,7 +36,9 @@ export function renderUsage(): void {
   byId('usage-minute').textContent = (usage?.requestsLastMin ?? 0).toLocaleString(language);
   const seconds = Math.ceil(((usage?.cooldownUntilMs ?? 0) - Date.now()) / 1000);
   byId('usage-limit').textContent = usage?.dailyLimitHit
-    ? t.usageLimit
+    ? usage.autoFallbackActive
+      ? t.usageLocalVoice
+      : t.usageLimit
     : seconds > 0
       ? t.usagePause.replace('{seconds}', seconds.toLocaleString(language))
       : '';

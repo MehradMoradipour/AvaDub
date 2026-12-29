@@ -57,11 +57,14 @@ export class OnlineLimits {
 
     if (stage === 'tts' && parsed.isDailyLimit) {
       this.geminiTtsDailyBlocked = true;
+      const available = this.engine.voices.hasOfflineVoice();
       this.apiUsage = {
         ...this.apiUsage,
         dailyLimitHit: true,
-        autoFallbackActive: true,
-        rateLimitMessage: `${parsed.shortReason} — switched to the local voice`,
+        autoFallbackActive: available,
+        rateLimitMessage: available
+          ? `${parsed.shortReason} — switched to the installed voice`
+          : `${parsed.shortReason} — choose a local voice in Models to continue dubbing`,
       };
       this.engine.report.log('warn', 'api', this.apiUsage.rateLimitMessage);
       this.engine.report.emitState({ apiUsage: { ...this.apiUsage } });

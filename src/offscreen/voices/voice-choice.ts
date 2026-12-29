@@ -1,5 +1,6 @@
 import { resolveVoiceId } from '../../engines/local/local-tts';
 import { isPersianLanguage, type TargetLanguageCode } from '../../shared/languages';
+import { isModelInstalled } from '../../shared/models/model-needs';
 import { getVoicePool, pickSubstitute } from '../../shared/models/speaker-voices';
 import type { TtsProvider } from '../../shared/settings';
 import type { Engine } from '../engine';
@@ -35,6 +36,11 @@ export class VoiceChoice {
     return this.engine.settings.ttsProvider === 'gemini' && this.engine.limits.geminiTtsDailyBlocked
       ? 'local'
       : this.engine.settings.ttsProvider;
+  }
+
+  /** A quota error is not permission to download a voice the user never chose. */
+  hasOfflineVoice(id = resolveVoiceId('', this.engine.settings.targetLang)): boolean {
+    return this.readyVoices.has(id) || isModelInstalled(id, this.engine.modelMemory.storage);
   }
 
   get usesSystemVoice(): boolean {
@@ -121,6 +127,7 @@ export class VoiceChoice {
 
   /** Gets a further voice ready while the dub goes on with the voices it has. */
   private loadVoiceInBackground(voiceId: string): void {
+    if (this.engine.settings.ttsProvider === 'gemini' && !this.hasOfflineVoice(voiceId)) return;
     if (
       this.readyVoices.has(voiceId) ||
       this.voiceLoads.has(voiceId) ||

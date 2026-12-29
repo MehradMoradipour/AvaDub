@@ -143,6 +143,9 @@ export class Speech {
 
     // The daily limit of Gemini can also be reached with this line
     const localVoice = resolveVoiceId(voiceId, targetLang);
+    if (this.engine.settings.ttsProvider === 'gemini' && !this.engine.voices.hasOfflineVoice(localVoice)) {
+      return cancelled;
+    }
     await this.engine.voices.loadLocalVoice(localVoice, targetLang);
     if (hasEnded()) return cancelled;
     const phonemeIds = await this.getPhonemes(textWithGlossary, targetLang, localVoice);

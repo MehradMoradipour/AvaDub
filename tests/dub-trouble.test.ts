@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { GEMMA_MODEL_ID } from '../src/shared/models/model-ids';
+import { AVA_MODEL_ID, GEMMA_MODEL_ID } from '../src/shared/models/model-ids';
 import { DEFAULT_SETTINGS } from '../src/shared/settings';
 import {
   getState,
@@ -56,7 +56,27 @@ describe('The limits of Gemini', () => {
     expect(getSubtitles()).toEqual(lines.map((_, i) => `${i}`));
   });
 
-  it('speaks with the local voice after the daily limit, until there is a new key', async () => {
+  it('keeps captions without downloading a voice when the daily limit is reached', async () => {
+    const gemini = vi.fn(() => ({
+      status: 429, json: { error: { message: 'Quota exceeded: requests per day' } },
+    }));
+    replay.gemini = gemini;
+    await start(lines, { ...oneVoice, ttsProvider: 'gemini', geminiApiKey: 'key' });
+    await playTo(lines, 20000);
+    expect(gemini).toHaveBeenCalledOnce();
+    expect(getRequests('INIT_TTS_ONLY')).toHaveLength(0);
+    expect(getSubtitles().length).toBeGreaterThan(1);
+    expect((await getState()).apiUsage).toMatchObject({
+      dailyLimitHit: true,
+      autoFallbackActive: false,
+    });
+  });
+
+  it('speaks with the installed voice after the daily limit, until there is a new key', async () => {
+    const cache = await import('../src/engines/files/model-cache');
+    const storage = await cache.inspectModelCache();
+    storage.models[AVA_MODEL_ID].cached = true;
+    vi.spyOn(cache, 'inspectModelCache').mockResolvedValue(storage);
     let calls = 0;
     replay.gemini = () => {
       calls += 1;

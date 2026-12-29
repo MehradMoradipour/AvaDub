@@ -278,7 +278,8 @@ const EN = {
     usage: 'Usage',
     usageSession: 'Requests in This Session',
     usageMinute: 'Requests in the Last Minute',
-    usageLimit: 'The service has reached its limit for today.',
+    usageLimit: 'Daily limit reached. Choose a local model in Models to continue.',
+    usageLocalVoice: 'Daily voice limit reached. Using an installed voice.',
     usagePause: 'The service asks for a pause of {seconds} seconds.',
 
     wordsTitle: 'Your Words',
@@ -616,7 +617,8 @@ const FA: Translations = {
     usage: 'مصرف',
     usageSession: 'درخواست‌ها در این جلسه',
     usageMinute: 'درخواست‌ها در دقیقه گذشته',
-    usageLimit: 'سهمیه امروز این سرویس تمام شده است.',
+    usageLimit: 'سهمیهٔ امروز تمام شده است. برای ادامه از بخش مدل‌ها یک مدل محلی انتخاب کنید.',
+    usageLocalVoice: 'سهمیهٔ امروز صدا تمام شد. از صدای نصب‌شده استفاده می‌شود.',
     usagePause: 'سرویس {seconds} ثانیه مکث می‌خواهد.',
 
     wordsTitle: 'واژه‌های شما',

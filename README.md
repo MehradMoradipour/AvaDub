@@ -45,7 +45,7 @@
 ### Mix-and-Match Per-Stage BYOK Cloud APIs & Smart Presets
 Independently combine **Local** and **Cloud API** engines for Speech (ASR), Translator (MT), and Voice (TTS):
 - **Microsoft Azure AI Speech Neural TTS:** Native Iranian voices **`fa-IR-DilaraNeural`** (Female) & **`fa-IR-FaridNeural`** (Male) with **500,000 free characters/month** on Azure Free F0 tier.
-- **Google Gemini:** Selectable `3.5 Flash-Lite`, `3.8 Flash` and two `3.8 TTS` voice models (`2.5 Flash-Lite`, `Flash` and `Pro` for accounts that used them before), with a **Live API Usage & Quota Meter** and **429 Circuit Breaker** (automatically falls back to the local Persian voice if Google's limit for the voice is reached).
+- **Google Gemini:** Selectable `3.5 Flash-Lite`, `3.8 Flash` and two `3.8 TTS` voice models (`2.5 Flash-Lite`, `Flash` and `Pro` for accounts that used them before), with a **Live API Usage & Quota Meter** and **429 Circuit Breaker**. At the daily TTS limit, AvaDub uses the default local voice only if it is already installed. Otherwise, choose a local voice in Models to continue dubbing.
 - **OpenAI:** `Whisper-1`, `GPT-4o Mini`, and `TTS-1`.
 - **ElevenLabs:** `Multilingual v2` built-in voices + **Custom Iranian Voice ID** input.
 
