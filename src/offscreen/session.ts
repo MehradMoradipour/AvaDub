@@ -189,6 +189,7 @@ export class DubSession {
 
     // Captions can still arrive while the listening model loads
     if (this.engine.preparer.scheduler.isActive) {
+      this.engine.loader.releaseAsrForCaptions();
       this.engine.preparer.startLookAhead();
       return;
     }

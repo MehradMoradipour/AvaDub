@@ -165,11 +165,9 @@ export class ModelLoader {
     const needLocalMt = settings.mtProvider === 'local';
     const needLocalTts = this.engine.shouldDub() && settings.ttsProvider === 'local';
 
-    // Free old worker heaps cleanly when switching models or when SRT mode doesn't need Whisper!
-    if (skipLocalAsr && this.asrWorker.isReady) {
-      this.asrWorker.reset();
-      this.lastLoadedAsrId = '';
-      this.engine.report.log('info', 'models', 'Freed ASR worker RAM (YouTube SRT mode active)');
+    // A new YouTube tab may have no captions. Keep a warm recognizer until we know.
+    if (skipLocalAsr && !this.engine.session.captionsPending) {
+      this.releaseAsrForCaptions();
     } else if (
       needLocalAsr &&
       this.lastLoadedAsrId &&
@@ -396,6 +394,18 @@ export class ModelLoader {
       ...(settings.mtProvider === 'local' ? [settings.mtModelId] : []),
       ...(this.engine.shouldDub() && settings.ttsProvider === 'local' ? [settings.ttsModelId] : []),
     ];
+  }
+
+  releaseAsrForCaptions(): void {
+    if (!this.asrWorker.isReady) return;
+    this.asrWorker.reset();
+    this.lastLoadedAsrId = '';
+    // Late captions may arrive after a full preload. The warm signature must no
+    // longer promise that a subsequent audio-only session has a live recognizer.
+    if (this.loadedSignature === this.getModelSignature(this.engine.settings)) {
+      this.loadedSignature = this.getModelSignature(this.engine.settings, true);
+    }
+    this.engine.report.log('info', 'models', 'Freed ASR worker RAM (YouTube SRT mode active)');
   }
 
   private getModelSignature(settings: AvaDubSettings, skipLocalAsr = false): string {

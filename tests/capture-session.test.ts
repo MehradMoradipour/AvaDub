@@ -476,6 +476,31 @@ it('loads the models of B itself after the load of A failed', async () => {
   });
 });
 
+it('keeps Whisper while checking the next tab and releases it only when captions arrive', async () => {
+  const requests: WorkerRequest[] = [];
+  const terminate = vi.fn();
+  vi.stubGlobal('Worker', class {
+    onmessage!: (event: { data: WorkerResponse }) => void;
+    terminate = terminate;
+    postMessage(req: WorkerRequest) {
+      requests.push(req);
+      this.onmessage({ data: { type: 'RESULT', id: req.id, ok: true, data: true } });
+    }
+  });
+  const local = { asrProvider: 'local', outputMode: 'subtitles' } as const;
+  await start(11, local);
+  await controller.stopCapture();
+  await start(22, { ...local, translationSourceMode: 'srt-lookahead' });
+  await vi.advanceTimersByTimeAsync(6500);
+  expect(requests.filter(req => req.type === 'INIT_ENV')).toHaveLength(1);
+  expect(terminate).not.toHaveBeenCalled();
+  await controller.stopCapture();
+  await start(33, { ...local, translationSourceMode: 'srt-lookahead' });
+  controller.handleVideoTranscript(pack('B'));
+  await vi.advanceTimersByTimeAsync(300);
+  expect(terminate).toHaveBeenCalledOnce();
+});
+
 it('keeps the local translation model after a stop in the middle of a line', async () => {
   const requests: WorkerRequest[] = [];
   const terminate = vi.fn();
