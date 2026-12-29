@@ -18,19 +18,19 @@
     "version:bump": "node scripts/bump-version.mjs"
   },
   "dependencies": {
-    "@diffusionstudio/piper-wasm": "^1.0.0",
-    "@huggingface/transformers": "^4.4.0",
-    "@mlc-ai/web-llm": "^0.2.89",
-    "onnxruntime-web": "^1.21.0"
+    "@diffusionstudio/piper-wasm": "1.0.0",
+    "@huggingface/transformers": "4.4.0",
+    "@mlc-ai/web-llm": "0.2.89",
+    "onnxruntime-web": "1.31.1"
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",
-    "@types/chrome": "^0.0.310",
-    "@types/node": "^22.13.0",
-    "@webgpu/types": "^0.1.74",
-    "jsdom": "^26.0.0",
-    "typescript": "^5.7.3",
-    "vite": "^6.2.0",
-    "vitest": "^5.1.2"
+    "@types/chrome": "0.0.310",
+    "@types/node": "22.20.8",
+    "@webgpu/types": "0.1.74",
+    "jsdom": "27.4.0",
+    "typescript": "5.9.3",
+    "vite": "6.4.6",
+    "vitest": "5.1.2"
   }
 }

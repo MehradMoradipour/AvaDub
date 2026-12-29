@@ -18,6 +18,8 @@ One folder for each part of the extension: `background/` (start, stop, settings)
 
 ## Local Development Setup
 
+Use Node.js 22.12 or later on the 22.x line, or Node.js 24 or 26. The CI build uses Node.js 22.
+
 ```bash
 git clone https://github.com/MehradMoradipour/AvaDub.git
 cd AvaDub
