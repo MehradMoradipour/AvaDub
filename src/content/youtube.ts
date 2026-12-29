@@ -2,7 +2,7 @@ import {
   extractVideoGlossary,
   mergeIntoFullSentences,
   parseYoutubeJson3,
-} from '../shared/transcript';
+} from '../shared/captions/transcript';
 import {
   bindPrimaryVideoSync,
   emitVideoSync,

@@ -1,4 +1,4 @@
-import { stripPersianDiacritics } from './persian-g2p';
+import { stripPersianDiacritics } from './persian/persian-g2p';
 
 export interface GlossaryEntry {
   term: string;

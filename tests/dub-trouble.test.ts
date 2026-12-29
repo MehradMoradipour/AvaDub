@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { GEMMA_MODEL_ID } from '../src/shared/tiers';
+import { GEMMA_MODEL_ID } from '../src/shared/models/tiers';
 import { DEFAULT_SETTINGS } from '../src/shared/types';
 import {
   getState,

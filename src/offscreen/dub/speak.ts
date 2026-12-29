@@ -1,17 +1,17 @@
 import { DubPlaybackQueue } from '../../audio/playback-queue';
 import { computeAutoFitRate } from '../../audio/vad-chunker';
 import { getWavDurationMs } from '../../audio/wav';
+import { resolveVoiceId } from '../../engines/local/local-tts';
 import {
   azureSynthesizeSpeech,
   elevenlabsSynthesizeSpeech,
   openaiSynthesizeSpeech,
-} from '../../engines/cloud-providers';
-import { geminiSynthesizeSpeech } from '../../engines/gemini-engine';
-import { resolveVoiceId } from '../../engines/local-tts';
+} from '../../engines/online/cloud-providers';
+import { geminiSynthesizeSpeech } from '../../engines/online/gemini-engine';
 import { applyGlossaryPronunciation } from '../../shared/glossary';
-import { preparePersianForReading, preparePersianForTts } from '../../shared/persian';
-import { stripPersianDiacritics } from '../../shared/persian-g2p';
-import { isAvaVoice } from '../../shared/tiers';
+import { isAvaVoice } from '../../shared/models/tiers';
+import { preparePersianForReading, preparePersianForTts } from '../../shared/persian/persian';
+import { stripPersianDiacritics } from '../../shared/persian/persian-g2p';
 import type { TargetLanguageCode } from '../../shared/types';
 import { isPersianLanguage } from '../../shared/types';
 import type { Engine } from '../engine';

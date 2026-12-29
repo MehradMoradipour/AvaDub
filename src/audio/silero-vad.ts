@@ -1,6 +1,6 @@
 import * as ort from 'onnxruntime-web/wasm';
-import { VAD_OPFS_DIR } from '../engines/model-cache';
-import { loadModelFile } from '../engines/opfs';
+import { VAD_OPFS_DIR } from '../engines/files/model-cache';
+import { loadModelFile } from '../engines/files/opfs';
 
 export const SILERO_VAD_MODEL_URL =
   'https://huggingface.co/onnx-community/silero-vad/resolve/main/onnx/model_quantized.onnx';

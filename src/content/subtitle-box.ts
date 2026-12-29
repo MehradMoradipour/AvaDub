@@ -1,6 +1,6 @@
+import { exportSubtitlesToSrt } from '../shared/captions/subtitles-export';
 import type { PageSettings } from '../shared/page-settings';
-import { detectTextDirection, isRtlLanguage } from '../shared/persian';
-import { exportSubtitlesToSrt } from '../shared/subtitles-export';
+import { detectTextDirection, isRtlLanguage } from '../shared/persian/persian';
 import type { OutputMode, RuntimeMessage, SessionStatus, SubtitlePayload } from '../shared/types';
 import { OVERLAY_FONT_STACKS, OVERLAY_SIZE_PRESETS, SUBTITLE_BOX_CSS } from './subtitle-style';
 

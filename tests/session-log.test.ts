@@ -5,7 +5,7 @@ import {
   SessionRecorder,
   summarize,
   upsertSession,
-} from '../src/shared/session-log';
+} from '../src/shared/logs/session-log';
 
 const INFO: SessionInfo = {
   appVersion: '0.3.0',

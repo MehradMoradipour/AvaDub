@@ -364,8 +364,8 @@ export function useReplay(): void {
         constructor(public text: string) {}
       }
     );
-    vi.doMock('../../src/shared/persian', async (importOriginal) => ({
-      ...(await importOriginal<typeof import('../../src/shared/persian')>()),
+    vi.doMock('../../src/shared/persian/persian', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('../../src/shared/persian/persian')>()),
       preparePersianForTts: (text: string) => text,
       preparePersianForReading: (text: string) => text,
     }));

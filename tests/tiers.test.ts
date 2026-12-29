@@ -12,7 +12,7 @@ import {
   SOURCE_LANGUAGE_LIST,
   TTS_MODEL_OPTIONS,
   WHISPER_LANG_NAMES,
-} from '../src/shared/tiers';
+} from '../src/shared/models/tiers';
 import { DEFAULT_SETTINGS } from '../src/shared/types';
 
 describe('Model lists', () => {

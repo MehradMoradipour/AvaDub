@@ -1,6 +1,6 @@
 import { readDeviceMemory } from '../shared/device-memory';
+import { TRANSLATION_LOG_STORAGE_KEY, type TranslationLog } from '../shared/logs/translation-log';
 import { checkPageChange, pickPageSettings } from '../shared/page-settings';
-import { TRANSLATION_LOG_STORAGE_KEY, type TranslationLog } from '../shared/translation-log';
 import type { RuntimeMessage, SubtitlePayload } from '../shared/types';
 import { mergeAuto, pickSetup } from '../shared/types';
 import { applySettings, resetSpeakerCount, startDubbing, stopDubbing } from './dub-session';

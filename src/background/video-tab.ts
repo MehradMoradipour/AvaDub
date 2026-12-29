@@ -1,4 +1,4 @@
-import { isYouTubeUrl } from '../shared/transcript';
+import { isYouTubeUrl } from '../shared/captions/transcript';
 import type { RuntimeMessage } from '../shared/types';
 import { currentSettings } from './settings';
 import { captureGeneration } from './state';

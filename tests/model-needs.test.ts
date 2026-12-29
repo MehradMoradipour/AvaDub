@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { getMissingModels, getStageModelIds, lacksGraphicsCard } from '../src/shared/model-needs';
+import {
+  getMissingModels,
+  getStageModelIds,
+  lacksGraphicsCard,
+} from '../src/shared/models/model-needs';
 import {
   ACCURATE_LISTENING_MODEL_ID,
   FIREFOX_MODEL_ID,
   GEMMA_MODEL_ID,
   LISTENING_MODEL_ID,
-} from '../src/shared/tiers';
+} from '../src/shared/models/tiers';
 import { type AvaDubSettings, DEFAULT_SETTINGS } from '../src/shared/types';
 
 const MEDIUM = 'Xenova/whisper-medium';

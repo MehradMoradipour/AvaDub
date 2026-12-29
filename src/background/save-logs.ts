@@ -1,9 +1,13 @@
-import { SESSION_LOG_STORAGE_KEY, type SessionRecord, upsertSession } from '../shared/session-log';
+import {
+  SESSION_LOG_STORAGE_KEY,
+  type SessionRecord,
+  upsertSession,
+} from '../shared/logs/session-log';
 import {
   getLogFileName,
   TRANSLATION_LOG_STORAGE_KEY,
   type TranslationLog,
-} from '../shared/translation-log';
+} from '../shared/logs/translation-log';
 import type { SubtitlePayload } from '../shared/types';
 
 const SUBTITLES_KEY = 'avadub_session_subtitles_v1';

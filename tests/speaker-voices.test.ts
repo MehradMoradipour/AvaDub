@@ -4,7 +4,7 @@ import { computeSpeakerFeatures, MEL_BINS } from '../src/audio/speaker-features'
 import { SpeakerTracker } from '../src/audio/speaker-tracker';
 import { getWavDurationMs, pcmToWavBuffer } from '../src/audio/wav';
 import { VoiceDirector } from '../src/offscreen/voices/voice-director';
-import { getVoicePool, pickSubstitute, pickVoice } from '../src/shared/speaker-voices';
+import { getVoicePool, pickSubstitute, pickVoice } from '../src/shared/models/speaker-voices';
 import { DEFAULT_SETTINGS } from '../src/shared/types';
 
 /** Voice prints of three clearly different people. */

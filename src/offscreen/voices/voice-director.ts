@@ -2,7 +2,7 @@ import { AudioHistory } from '../../audio/audio-history';
 import { SpeakerTracker } from '../../audio/speaker-tracker';
 import { computeRms } from '../../audio/vad-chunker';
 import { detectSpeakerGender } from '../../audio/voice-gender';
-import { pickVoice, type VoiceGender, type VoicePool } from '../../shared/speaker-voices';
+import { pickVoice, type VoiceGender, type VoicePool } from '../../shared/models/speaker-voices';
 import type { SpeakerCount, SpeakerInfo } from '../../shared/types';
 
 /** The voice of a line is chosen after this much of it was heard. */

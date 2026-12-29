@@ -4,7 +4,7 @@ import {
   getLogFileName,
   pickLinesToCompare,
   type TranslationLog,
-} from '../src/shared/translation-log';
+} from '../src/shared/logs/translation-log';
 
 function createLog(): TranslationLog {
   return {

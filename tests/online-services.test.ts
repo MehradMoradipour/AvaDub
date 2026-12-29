@@ -6,13 +6,13 @@ import {
   openaiSynthesizeSpeech,
   openaiTranscribeAudio,
   openaiTranslateText,
-} from '../src/engines/cloud-providers';
+} from '../src/engines/online/cloud-providers';
 import {
   geminiSynthesizeSpeech,
   geminiTranscribeAudio,
   geminiTranslateBatch,
   geminiTranslateText,
-} from '../src/engines/gemini-engine';
+} from '../src/engines/online/gemini-engine';
 
 const KEY = 'secret-key';
 const sound = new Float32Array(1600);

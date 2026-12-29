@@ -4,7 +4,7 @@ import {
   NO_COMPARISON,
   pickLinesToCompare,
   type TranslationLog,
-} from '../../shared/translation-log';
+} from '../../shared/logs/translation-log';
 import type { AvaDubSettings, LanguageCode, TargetLanguageCode } from '../../shared/types';
 import type { Engine } from '../engine';
 

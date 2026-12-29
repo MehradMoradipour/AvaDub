@@ -1,14 +1,14 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { completePatch } from '../src/popup/store';
-import { formatSize, getText } from '../src/popup/ui';
+import { completePatch } from '../src/pages/common/store';
+import { formatSize, getText } from '../src/pages/common/ui';
 import { getTranslations, type Translations } from '../src/shared/i18n';
-import { ALL_LOCAL, findPreset, isAllLocal, PRESETS, recommendLevel } from '../src/shared/presets';
-import { NLLB_MODEL_ID } from '../src/shared/tiers';
+import { ALL_LOCAL, findPreset, isAllLocal, PRESETS, recommendLevel } from '../src/shared/models/presets';
+import { NLLB_MODEL_ID } from '../src/shared/models/tiers';
 import { DEFAULT_SETTINGS, type AvaDubSettings } from '../src/shared/types';
 
-const PAGES = ['quick.html', 'popup.html'].map((name) =>
-  fs.readFileSync(`src/popup/${name}`, 'utf8')
+const PAGES = ['popup/quick.html', 'settings/settings.html'].map((name) =>
+  fs.readFileSync(`src/pages/${name}`, 'utf8')
 );
 
 function collect(attribute: string): string[] {

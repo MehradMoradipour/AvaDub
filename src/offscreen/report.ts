@@ -1,6 +1,6 @@
 import { formatBytes } from '../shared/format';
-import { RingLogger } from '../shared/logger';
-import { isModelInstalled } from '../shared/model-needs';
+import { RingLogger } from '../shared/logs/logger';
+import { isModelInstalled } from '../shared/models/model-needs';
 import type {
   ExtensionStateSnapshot,
   LiveTelemetry,

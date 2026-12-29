@@ -1,6 +1,6 @@
-import { describeBrowser, SessionRecorder } from '../shared/session-log';
-import type { VideoContextPack } from '../shared/transcript';
-import { addTranslation, type TranslationLog } from '../shared/translation-log';
+import type { VideoContextPack } from '../shared/captions/transcript';
+import { describeBrowser, SessionRecorder } from '../shared/logs/session-log';
+import { addTranslation, type TranslationLog } from '../shared/logs/translation-log';
 import type { RuntimeMessage } from '../shared/types';
 import { getAppVersion } from '../shared/version';
 import type { Engine } from './engine';

@@ -1,6 +1,6 @@
 import type { CustomModel, ModelProgress } from '../../shared/types';
-import type { WorkerRequest, WorkerResponse } from '../ai-worker';
-import type { SpeakerWorkerRequest } from '../speaker-worker';
+import type { WorkerRequest, WorkerResponse } from '../../workers/ai-worker';
+import type { SpeakerWorkerRequest } from '../../workers/speaker-worker';
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 type WorkerPayload = DistributiveOmit<WorkerRequest | SpeakerWorkerRequest, 'id'>;

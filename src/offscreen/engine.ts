@@ -1,4 +1,4 @@
-import { setCustomModels } from '../shared/tiers';
+import { setCustomModels } from '../shared/models/tiers';
 import type { AvaDubSettings } from '../shared/types';
 import { DEFAULT_SETTINGS } from '../shared/types';
 import { TabSound } from './capture/tab-sound';

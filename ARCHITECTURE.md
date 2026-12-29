@@ -19,10 +19,10 @@ flowchart LR
 | Directory / File | Responsibility |
 | :--- | :--- |
 | `src/popup/quick.*` | Toolbar popup on one screen: languages, output mode, Start/Stop, dub and original volume, number of speakers, one plain status line (`src/shared/status-text.ts`) |
-| `src/popup/popup.*` | Settings page in its own tab, with a sidebar of 7 panes: General, Sound & Voice, Models, API Keys, Word List, Activity, Help & About. It draws the setup list from `src/shared/presets.ts` |
-| `src/popup/panes.ts`, `model-choice.ts`, `preset-list.ts`, `downloads.ts`, `activity.ts` | Parts of the settings page: which pane is open, the model or service for each step, the ready setups, missing and stored models, and the current work with usage and log |
-| `src/popup/auto-card.ts`, `own-models.ts`, `developer.ts`, `page.ts` | Parts of the settings page: the Auto test and its result, models added with a link, the translation log with the model comparison, and the helpers that all panes share |
-| `src/popup/live.ts`, `banners.ts` | On both pages: the last lines and what the app does now, and the messages about the first download and new versions |
+| `src/popup/popup.*` | Settings page in its own tab, with a sidebar of 7 panes: General, Sound & Voice, Models, API Keys, Word List, Activity, Help & About. It draws the setup list from `src/shared/models/presets.ts` |
+| `src/pages/settings/panes.ts`, `model-choice.ts`, `preset-list.ts`, `downloads.ts`, `activity.ts` | Parts of the settings page: which pane is open, the model or service for each step, the ready setups, missing and stored models, and the current work with usage and log |
+| `src/pages/settings/auto-card.ts`, `own-models.ts`, `developer.ts`, `page.ts` | Parts of the settings page: the Auto test and its result, models added with a link, the translation log with the model comparison, and the helpers that all panes share |
+| `src/pages/common/live.ts`, `banners.ts` | On both pages: the last lines and what the app does now, and the messages about the first download and new versions |
 | `src/popup/ui.*`, `store.ts`, `typography.ts` | Shared by both pages: colors for light and dark mode, controls, and the settings and state they show. In the HTML, `data-t` names the text of an element and `data-setting` the setting of a control |
 | `src/background/service-worker.ts` | Wakes up for each event, restores the state first (the browser stops this script often) and refuses what a website may not ask |
 | `src/background/messages.ts`, `state.ts`, `settings.ts` | What each message does; the state the pages show and the badge; the saved settings and the change of older ones |
@@ -34,8 +34,8 @@ flowchart LR
 | `src/offscreen/voices/` | `voice-director.ts` decides who speaks and which voice this person gets in the dub. `voice-choice.ts` gets these voices and the speaker model ready |
 | `src/offscreen/tools/` | The Auto setup (`auto-test.ts`, `auto-setup.ts`, `graphics-speed.ts`), the comparison of translation models, the voice sample and the example |
 | `src/offscreen/report.ts`, `logs.ts` | State, live numbers and log for the pages. Session log and translation log |
-| `src/offscreen/speaker-worker.ts` | Voice prints from the CAM++ speaker model, in a worker of its own |
-| `src/offscreen/ai-worker.ts` | Isolated off-thread inference for Whisper, the Mozilla translator, WebLLM language models, NLLB-200, the tiny-ava voices, Neural Ezafe ALBERT ONNX, and Piper VITS ONNX |
+| `src/workers/speaker-worker.ts` | Voice prints from the CAM++ speaker model, in a worker of its own |
+| `src/workers/ai-worker.ts` | Isolated off-thread inference for Whisper, the Mozilla translator, WebLLM language models, NLLB-200, the tiny-ava voices, Neural Ezafe ALBERT ONNX, and Piper VITS ONNX |
 | `native/translator/` | Small Rust wrapper around `fxtranslate`. `build.sh` compiles it to `public/wasm/translator.wasm`, which is committed, so a normal build needs no Rust |
 | `src/engines/` | Pluggable engines: `local-asr.ts`, `local-translator.ts`, `firefox-translator.ts`, `local-tts.ts`, `ava-voice.ts` (the small Persian voices), `local-ezafe.ts`, `local-speaker.ts`, `gemini-engine.ts`, `cloud-providers.ts`, `mimic-voice.ts` (voices in the Mimic 3 format), `patient-fetch.ts` (asks a busy model host again), `model-cache.ts`, `model-link.ts` (checks the link of a model that the user adds), `opfs.ts` (kept model files) |
 | `src/audio/` | Pure audio DSP: `silero-vad.ts`, `vad-chunker.ts` (16 kHz resampler + hysteresis + auto-fit rate), `voice-gender.ts` (autocorrelation F0 Male/Female detector), `speaker-features.ts` + `speaker-tracker.ts` (tell people apart by their voice prints), `audio-history.ts` (last 10 s of video sound), `playback-queue.ts` |
@@ -57,8 +57,8 @@ flowchart LR
 5. Without the speaker model (30 MB), only the pitch decides. Without captions, the finished piece of speech is used instead of its first second.
 
 ## Persian Speech
-1. `src/shared/spoken-persian.ts` turns written Persian into everyday Persian. One table of verbs gives the spoken forms and their sounds.
-2. Parisa, Mana and the man (`src/engines/ava-voice.ts`): the text goes to the worker, a small reading model gives one group of sounds for each word, and `correctPersianSounds` replaces the ones it is known to misread. English words come from a word list. The sounds are kept, so another voice can speak the same line without reading it again.
+1. `src/shared/persian/spoken-persian.ts` turns written Persian into everyday Persian. One table of verbs gives the spoken forms and their sounds.
+2. Parisa, Mana and the man (`src/engines/local/ava-voice.ts`): the text goes to the worker, a small reading model gives one group of sounds for each word, and `correctPersianSounds` replaces the ones it is known to misread. English words come from a word list. The sounds are kept, so another voice can speak the same line without reading it again.
 3. Piper voices: Ezafe model, vowel signs (`persian-g2p.ts`), then espeak in the offscreen document.
 
 ## Smart Pause With Captions
@@ -73,10 +73,10 @@ The video waits when the next line is not ready, or when the dub would run more 
 - Models leave the memory 5 minutes after the last use.
 
 ## Translation Log (Developer Mode)
-`src/shared/translation-log.ts` holds the lines of one video with the translation of each model and its time. It is written only in developer mode, to `Downloads/AvaDub/`, because it contains the text of the video. `AVADUB_COMPARE_MODELS` runs up to 40 lines of the last log through other models.
+`src/shared/logs/translation-log.ts` holds the lines of one video with the translation of each model and its time. It is written only in developer mode, to `Downloads/AvaDub/`, because it contains the text of the video. `AVADUB_COMPARE_MODELS` runs up to 40 lines of the last log through other models.
 
 ## Session Log
-`src/shared/session-log.ts` records one entry per session: app version, hardware, chosen models, model load time, time per step (median and 95th percentile), seconds buffered ahead, and the number of spoken, skipped and late lines. The last 50 sessions stay in `chrome.storage.local` on the user's computer. They hold no video title, address, text or API key, and nothing is sent anywhere. The pane `Help & About` saves them as a JSON file.
+`src/shared/logs/session-log.ts` records one entry per session: app version, hardware, chosen models, model load time, time per step (median and 95th percentile), seconds buffered ahead, and the number of spoken, skipped and late lines. The last 50 sessions stay in `chrome.storage.local` on the user's computer. They hold no video title, address, text or API key, and nothing is sent anywhere. The pane `Help & About` saves them as a JSON file.
 
 ## What the Video Page May Know
 The overlay runs in the process of a website, so it gets as little as possible.

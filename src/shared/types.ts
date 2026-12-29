@@ -1,9 +1,9 @@
-import type { LogEntry } from './logger';
+import type { VideoContextPack } from './captions/transcript';
+import type { LogEntry } from './logs/logger';
+import type { SessionRecord } from './logs/session-log';
+import type { ComparisonState, TranslationLog } from './logs/translation-log';
+import type { SelectableModelOption } from './models/tiers';
 import type { PageSettings } from './page-settings';
-import type { SessionRecord } from './session-log';
-import type { SelectableModelOption } from './tiers';
-import type { VideoContextPack } from './transcript';
-import type { ComparisonState, TranslationLog } from './translation-log';
 
 export interface VideoSyncPayload {
   videoId: string;
@@ -371,7 +371,7 @@ export type RuntimeMessage =
    * The result names what changed against the setup in `before`.
    */
   | { type: 'AVADUB_RUN_AUTO'; allowLargeDownload?: boolean; before?: Setup }
-  /** Answers with a ModelLinkResult from src/engines/model-link.ts. */
+  /** Answers with a ModelLinkResult from src/engines/files/model-link.ts. */
   | { type: 'AVADUB_CHECK_MODEL_LINK'; link: string }
   /** Runs the lines of the last video through these models. Progress is in `comparison`. */
   | { type: 'AVADUB_COMPARE_MODELS'; modelIds: string[] }

@@ -1,4 +1,4 @@
-import { NO_COMPARISON } from '../shared/translation-log';
+import { NO_COMPARISON } from '../shared/logs/translation-log';
 import type { ExtensionStateSnapshot } from '../shared/types';
 
 /** What the pages show about the dub. */

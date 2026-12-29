@@ -1,5 +1,5 @@
-import { findPreset, getGraphicsCardModel } from '../../shared/presets';
-import { findModelOption } from '../../shared/tiers';
+import { findPreset, getGraphicsCardModel } from '../../shared/models/presets';
+import { findModelOption } from '../../shared/models/tiers';
 import type {
   AutoChoice,
   AutoPhase,

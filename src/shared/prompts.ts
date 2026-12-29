@@ -1,4 +1,4 @@
-import { ENGLISH_LANG_LABELS } from './tiers';
+import { ENGLISH_LANG_LABELS } from './models/tiers';
 import type { LanguageCode, TargetLanguageCode } from './types';
 
 export interface TranslationPromptContext {

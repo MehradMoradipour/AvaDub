@@ -1,5 +1,5 @@
-import { openaiTranslateText } from '../../engines/cloud-providers';
-import { geminiTranslateText } from '../../engines/gemini-engine';
+import { openaiTranslateText } from '../../engines/online/cloud-providers';
+import { geminiTranslateText } from '../../engines/online/gemini-engine';
 import { mergeGlossaryTerms, translateWithGlossary } from '../../shared/glossary';
 import type { LanguageCode, TargetLanguageCode } from '../../shared/types';
 import type { Engine } from '../engine';

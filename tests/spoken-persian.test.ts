@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { readEnglishWord, readPersianWord, splitForReading } from '../src/engines/ava-voice';
-import { preparePersianForReading } from '../src/shared/persian';
-import { colloquializeIranianPersian, correctPersianSounds } from '../src/shared/spoken-persian';
+import { readEnglishWord, readPersianWord, splitForReading } from '../src/engines/local/ava-voice';
+import { preparePersianForReading } from '../src/shared/persian/persian';
+import { colloquializeIranianPersian, correctPersianSounds } from '../src/shared/persian/spoken-persian';
 
 const speak = colloquializeIranianPersian;
 

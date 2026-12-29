@@ -1,4 +1,4 @@
-import { parseGeminiRateLimit } from '../../engines/gemini-engine';
+import { parseGeminiRateLimit } from '../../engines/online/gemini-engine';
 import type { ApiUsageStats } from '../../shared/types';
 import type { Engine } from '../engine';
 

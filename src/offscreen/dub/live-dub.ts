@@ -1,7 +1,7 @@
-import { openaiTranscribeAudio } from '../../engines/cloud-providers';
-import { geminiTranscribeAudio } from '../../engines/gemini-engine';
-import { preparePersianForTts } from '../../shared/persian';
-import { stripPersianDiacritics } from '../../shared/persian-g2p';
+import { openaiTranscribeAudio } from '../../engines/online/cloud-providers';
+import { geminiTranscribeAudio } from '../../engines/online/gemini-engine';
+import { preparePersianForTts } from '../../shared/persian/persian';
+import { stripPersianDiacritics } from '../../shared/persian/persian-g2p';
 import type { LanguageCode, RuntimeMessage, SubtitlePayload } from '../../shared/types';
 import { isPersianLanguage } from '../../shared/types';
 import type { Engine } from '../engine';

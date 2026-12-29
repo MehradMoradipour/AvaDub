@@ -6,7 +6,7 @@ import {
   NLLB_MODEL_ID,
   OLD_MANA_VOICE,
   setCustomModels,
-} from '../shared/tiers';
+} from '../shared/models/tiers';
 import type { AvaDubSettings } from '../shared/types';
 import { DEFAULT_SETTINGS, SETTINGS_STORAGE_KEY } from '../shared/types';
 

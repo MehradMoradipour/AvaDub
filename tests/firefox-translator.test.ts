@@ -5,8 +5,8 @@ import {
   decodeByteTokens,
   FirefoxTranslator,
   splitSentences,
-} from '../src/engines/firefox-translator';
-import { getModelFiles, getTranslationRoute } from '../src/shared/firefox-models';
+} from '../src/engines/local/firefox-translator';
+import { getModelFiles, getTranslationRoute } from '../src/shared/models/firefox-models';
 
 const BASE_URL = 'chrome-extension://avadub/';
 const hasModel = fs.existsSync('public/models/en-fa/model.enfa.intgemm.alphas.bin.gz');

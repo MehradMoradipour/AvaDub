@@ -1,6 +1,6 @@
-import { inspectModelCache } from '../../engines/model-cache';
-import { preparePersianForTts } from '../../shared/persian';
-import { stripPersianDiacritics } from '../../shared/persian-g2p';
+import { inspectModelCache } from '../../engines/files/model-cache';
+import { preparePersianForTts } from '../../shared/persian/persian';
+import { stripPersianDiacritics } from '../../shared/persian/persian-g2p';
 import type { AvaDubSettings, LanguageCode, TargetLanguageCode } from '../../shared/types';
 import { isPersianLanguage } from '../../shared/types';
 import type { Engine } from '../engine';

@@ -4,8 +4,8 @@ import {
   AZURE_TTS_VOICES,
   buildAzureSsml,
   ELEVENLABS_VOICES,
-} from '../src/engines/cloud-providers';
-import { parseGeminiRateLimit } from '../src/engines/gemini-engine';
+} from '../src/engines/online/cloud-providers';
+import { parseGeminiRateLimit } from '../src/engines/online/gemini-engine';
 
 function synthVoiceWave(f0Hz: number, durationSec = 0.5, sampleRate = 16000): Float32Array {
   const len = Math.round(durationSec * sampleRate);

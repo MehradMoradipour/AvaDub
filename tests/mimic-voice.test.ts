@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { toMimicSounds } from '../src/engines/mimic-voice';
+import { toMimicSounds } from '../src/engines/local/mimic-voice';
 
 describe('Voice from Mimic 3', () => {
   it('counts the sounds with the table of the voice', () => {

@@ -5,8 +5,8 @@ import {
   formatLogsAsReport,
   RingLogger,
   sanitizeLogText,
-} from '../src/shared/logger';
-import { stripRepetitionLoops } from '../src/shared/persian';
+} from '../src/shared/logs/logger';
+import { stripRepetitionLoops } from '../src/shared/persian/persian';
 
 describe('Diagnostic ring logger, redaction, and anti-loop filter', () => {
   it('redacts accidental API keys and Bearer tokens from logs', () => {

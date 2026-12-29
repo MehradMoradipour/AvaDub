@@ -92,8 +92,8 @@ function copyLocalWasmRuntimesPlugin(): Plugin {
 
       // Flatten the HTML pages to dist root to match manifest.json paths
       for (const entry of [
-        { src: 'dist/src/popup/quick.html', dst: 'dist/quick.html' },
-        { src: 'dist/src/popup/popup.html', dst: 'dist/popup.html' },
+        { src: 'dist/src/pages/popup/quick.html', dst: 'dist/quick.html' },
+        { src: 'dist/src/pages/settings/settings.html', dst: 'dist/popup.html' },
         { src: 'dist/src/offscreen/offscreen.html', dst: 'dist/offscreen.html' },
       ]) {
         const srcPath = path.resolve(root, entry.src);
@@ -125,11 +125,11 @@ export default defineConfig({
     target: 'es2022',
     rollupOptions: {
       input: {
-        quick: path.resolve(__dirname, 'src/popup/quick.html'),
-        popup: path.resolve(__dirname, 'src/popup/popup.html'),
+        quick: path.resolve(__dirname, 'src/pages/popup/quick.html'),
+        popup: path.resolve(__dirname, 'src/pages/settings/settings.html'),
         offscreen: path.resolve(__dirname, 'src/offscreen/offscreen.html'),
-        'ai-worker': path.resolve(__dirname, 'src/offscreen/ai-worker.ts'),
-        'speaker-worker': path.resolve(__dirname, 'src/offscreen/speaker-worker.ts'),
+        'ai-worker': path.resolve(__dirname, 'src/workers/ai-worker.ts'),
+        'speaker-worker': path.resolve(__dirname, 'src/workers/speaker-worker.ts'),
         'service-worker': path.resolve(__dirname, 'src/background/service-worker.ts'),
       },
       output: {

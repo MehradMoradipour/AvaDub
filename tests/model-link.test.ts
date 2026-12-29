@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { checkModelLink, findLanguageModel, parseModelLink } from '../src/engines/model-link';
+import { checkModelLink, findLanguageModel, parseModelLink } from '../src/engines/files/model-link';
 
 const file = (rfilename: string, size = 1e6) => ({ rfilename, size });
 

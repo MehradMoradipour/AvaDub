@@ -2,8 +2,8 @@ import {
   clearAllCachedModels,
   deleteSingleCachedModel,
   inspectModelCache,
-} from '../../engines/model-cache';
-import { FIREFOX_MODEL_ID, getFilesId } from '../../shared/tiers';
+} from '../../engines/files/model-cache';
+import { FIREFOX_MODEL_ID, getFilesId } from '../../shared/models/tiers';
 import type {
   AvaDubSettings,
   DeviceMemory,

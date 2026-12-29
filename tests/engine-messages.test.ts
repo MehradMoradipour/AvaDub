@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { NO_COMPARISON } from '../src/shared/translation-log';
-import type { TranslationLog } from '../src/shared/translation-log';
+import { NO_COMPARISON } from '../src/shared/logs/translation-log';
+import type { TranslationLog } from '../src/shared/logs/translation-log';
 import { DEFAULT_SETTINGS, pickSetup, type RuntimeMessage } from '../src/shared/types';
 import { ask, makeLines, MAN, replay, send, start, useReplay } from './helpers/replay';
 

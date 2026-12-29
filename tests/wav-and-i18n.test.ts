@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { wrapPcm16ToWav } from '../src/engines/gemini-engine';
-import { pcmToWavBuffer } from '../src/engines/local-tts';
+import { pcmToWavBuffer } from '../src/engines/local/local-tts';
+import { wrapPcm16ToWav } from '../src/engines/online/gemini-engine';
 import { getDirection, getTranslations, I18N } from '../src/shared/i18n';
 
 describe('WAV encoder and FA/EN i18n integrity', () => {

@@ -1,4 +1,4 @@
-import { isModelInstalled } from '../../shared/model-needs';
+import { isModelInstalled } from '../../shared/models/model-needs';
 import type {
   AutoPhase,
   AutoResult,

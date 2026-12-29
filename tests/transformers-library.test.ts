@@ -1,7 +1,7 @@
 /** What AvaDub expects from Transformers.js itself. The real library runs, only the network is made up. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createAggregateProgressTracker } from '../src/engines/local-asr';
-import { LocalPersianEzafe } from '../src/engines/local-ezafe';
+import { createAggregateProgressTracker } from '../src/engines/local/local-asr';
+import { LocalPersianEzafe } from '../src/engines/local/local-ezafe';
 import type { ModelProgress } from '../src/shared/types';
 
 // The library keeps the fetch that it finds at its start. Here it is a model host that is blocked.

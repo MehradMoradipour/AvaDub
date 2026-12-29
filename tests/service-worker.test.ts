@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { SESSION_LOG_STORAGE_KEY } from '../src/shared/session-log';
-import { TRANSLATION_LOG_STORAGE_KEY } from '../src/shared/translation-log';
+import { SESSION_LOG_STORAGE_KEY } from '../src/shared/logs/session-log';
+import { TRANSLATION_LOG_STORAGE_KEY } from '../src/shared/logs/translation-log';
 import { DEFAULT_SETTINGS } from '../src/shared/types';
 import type { RuntimeMessage } from '../src/shared/types';
 

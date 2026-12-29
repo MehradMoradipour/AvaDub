@@ -1,7 +1,7 @@
-import { geminiTranslateBatch } from '../../engines/gemini-engine';
+import { geminiTranslateBatch } from '../../engines/online/gemini-engine';
+import type { TimedSentenceCue } from '../../shared/captions/transcript';
 import { mergeGlossaryTerms } from '../../shared/glossary';
-import { stripPersianDiacritics } from '../../shared/persian-g2p';
-import type { TimedSentenceCue } from '../../shared/transcript';
+import { stripPersianDiacritics } from '../../shared/persian/persian-g2p';
 import type { LanguageCode } from '../../shared/types';
 import { isPersianLanguage } from '../../shared/types';
 import type { Engine } from '../engine';

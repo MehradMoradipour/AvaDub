@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { makePatient } from '../src/engines/patient-fetch';
+import { makePatient } from '../src/engines/files/patient-fetch';
 
 describe('Downloads from a busy model host', () => {
   afterEach(() => vi.restoreAllMocks());

@@ -1,5 +1,5 @@
-import { resolveVoiceId } from '../../engines/local-tts';
-import { getVoicePool, pickSubstitute } from '../../shared/speaker-voices';
+import { resolveVoiceId } from '../../engines/local/local-tts';
+import { getVoicePool, pickSubstitute } from '../../shared/models/speaker-voices';
 import type { TargetLanguageCode, TtsProvider } from '../../shared/types';
 import { isPersianLanguage } from '../../shared/types';
 import type { Engine } from '../engine';

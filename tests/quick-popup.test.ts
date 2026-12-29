@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { isYouTubeUrl } from '../src/shared/captions/transcript';
 import { getTranslations } from '../src/shared/i18n';
-import { getMissingModels } from '../src/shared/model-needs';
+import { NO_COMPARISON } from '../src/shared/logs/translation-log';
+import { getMissingModels } from '../src/shared/models/model-needs';
+import { findModelOption, NLLB_MODEL_ID, SPEAKER_MODEL_OPTION } from '../src/shared/models/tiers';
 import { describeStatus, STATUS_DETAIL } from '../src/shared/status-text';
-import { findModelOption, NLLB_MODEL_ID, SPEAKER_MODEL_OPTION } from '../src/shared/tiers';
-import { isYouTubeUrl } from '../src/shared/transcript';
-import { NO_COMPARISON } from '../src/shared/translation-log';
 import {
   DEFAULT_SETTINGS,
   type AvaDubSettings,
@@ -153,10 +153,10 @@ describe('People in the video', () => {
         onChanged: { addListener: vi.fn() },
       },
     });
-    const html = fs.readFileSync('src/popup/quick.html', 'utf8');
+    const html = fs.readFileSync('src/pages/popup/quick.html', 'utf8');
     document.body.innerHTML = html.slice(html.indexOf('<body>') + 6, html.indexOf('<script'));
     vi.resetModules();
-    await import('../src/popup/quick');
+    await import('../src/pages/popup/quick');
     await vi.waitFor(() => expect(document.getElementById('toggle')?.textContent).toBe('Stop'));
     return (id: string) => document.getElementById(id) as HTMLElement;
   }

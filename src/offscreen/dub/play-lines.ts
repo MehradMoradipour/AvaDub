@@ -1,6 +1,6 @@
-import { getVoicePool, pickSubstitute } from '../../shared/speaker-voices';
+import type { TimedSentenceCue, VideoContextPack } from '../../shared/captions/transcript';
+import { getVoicePool, pickSubstitute } from '../../shared/models/speaker-voices';
 import { STATUS_DETAIL } from '../../shared/status-text';
-import type { TimedSentenceCue, VideoContextPack } from '../../shared/transcript';
 import type {
   DeviceMemory,
   RuntimeMessage,

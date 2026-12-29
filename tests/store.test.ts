@@ -12,7 +12,7 @@ describe('Settings in an open page', () => {
   let sent: RuntimeMessage[];
   let answers: Array<() => void>;
   let changeStorage: StorageListener;
-  let store: typeof import('../src/popup/store');
+  let store: typeof import('../src/pages/common/store');
 
   beforeEach(async () => {
     sent = [];
@@ -33,7 +33,7 @@ describe('Settings in an open page', () => {
       },
     });
     vi.resetModules();
-    store = await import('../src/popup/store');
+    store = await import('../src/pages/common/store');
     await store.connect(() => {});
   });
 

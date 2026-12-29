@@ -4,7 +4,7 @@ import {
   extractVideoGlossary,
   mergeIntoFullSentences,
   parseYoutubeJson3,
-} from '../src/shared/transcript';
+} from '../src/shared/captions/transcript';
 
 const clip = (baseRate = 1): DubClip => ({
   wavBuffer: new ArrayBuffer(100),

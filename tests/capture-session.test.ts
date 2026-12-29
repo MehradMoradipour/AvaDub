@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { WorkerRequest, WorkerResponse } from '../src/offscreen/ai-worker';
 import type { Engine } from '../src/offscreen/engine';
-import type { VideoContextPack } from '../src/shared/transcript';
+import type { VideoContextPack } from '../src/shared/captions/transcript';
 import { DEFAULT_SETTINGS } from '../src/shared/types';
 import type {
   AvaDubSettings,
@@ -9,6 +8,7 @@ import type {
   RuntimeMessage,
   VideoSyncPayload,
 } from '../src/shared/types';
+import type { WorkerRequest, WorkerResponse } from '../src/workers/ai-worker';
 
 const ai = vi.hoisted(() => ({
   inspectModelCache: vi.fn(async () => ({ models: {}, totalCachedBytes: 42 })),
@@ -17,12 +17,12 @@ const ai = vi.hoisted(() => ({
   openaiSynthesizeSpeech: vi.fn(),
   geminiTranslateBatch: vi.fn(),
 }));
-vi.mock('../src/engines/cloud-providers', () => ai);
-vi.mock('../src/engines/gemini-engine', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/engines/gemini-engine')>()),
+vi.mock('../src/engines/online/cloud-providers', () => ai);
+vi.mock('../src/engines/online/gemini-engine', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/engines/online/gemini-engine')>()),
   geminiTranslateBatch: ai.geminiTranslateBatch,
 }));
-vi.mock('../src/engines/model-cache', () => ({
+vi.mock('../src/engines/files/model-cache', () => ({
   inspectModelCache: ai.inspectModelCache,
 }));
 vi.mock('../src/audio/silero-vad', () => ({

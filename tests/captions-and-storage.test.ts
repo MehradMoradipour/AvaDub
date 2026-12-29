@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { YouTubeCaptionDeduplicator } from '../src/content/yt-captions';
-import { formatBytes } from '../src/engines/model-cache';
-import { preparePersianForTts } from '../src/shared/persian';
+import { formatBytes } from '../src/engines/files/model-cache';
+import { preparePersianForTts } from '../src/shared/persian/persian';
 
 describe('YouTube caption deduplicator, Persian TTS prep, and storage formatting', () => {
   it('formats byte counts cleanly for storage display', () => {

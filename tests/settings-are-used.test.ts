@@ -15,13 +15,13 @@ const read = (folder: string): string =>
  * no code outside the pages reads. The end-to-end tests check that the effect is the right one.
  */
 describe('Every setting', () => {
-  const engine = ['offscreen', 'background', 'content', 'engines'].map((name) => read(`src/${name}`));
+  const engine = ['offscreen', 'workers', 'background', 'content', 'engines'].map((name) => read(`src/${name}`));
   const helpers = ['speaker-voices.ts', 'model-needs.ts'].map((name) =>
-    fs.readFileSync(`src/shared/${name}`, 'utf8')
+    fs.readFileSync(`src/shared/models/${name}`, 'utf8')
   );
   const code = [...engine, ...helpers].join('\n');
-  const pages = ['quick.html', 'popup.html'].map((name) =>
-    fs.readFileSync(`src/popup/${name}`, 'utf8')
+  const pages = ['popup/quick.html', 'settings/settings.html'].map((name) =>
+    fs.readFileSync(`src/pages/${name}`, 'utf8')
   );
   const controls = new Set(
     pages.flatMap((html) => [...html.matchAll(/data-setting="(\w+)"/g)].map(([, name]) => name))

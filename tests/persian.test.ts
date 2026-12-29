@@ -5,20 +5,20 @@ import {
   isRtlLanguage,
   normalizePersianText,
   preparePersianForTts,
-} from '../src/shared/persian';
+} from '../src/shared/persian/persian';
 import {
   appendEzafe,
   numberToPersianWords,
   stripPersianDiacritics,
   transliterateLatinToPersianPhonetic,
   vocalizePersianForTts,
-} from '../src/shared/persian-g2p';
-import { colloquializeIranianPersian } from '../src/shared/spoken-persian';
+} from '../src/shared/persian/persian-g2p';
+import { colloquializeIranianPersian } from '../src/shared/persian/spoken-persian';
 import { buildTtsTranslationSystemPrompt } from '../src/shared/prompts';
 import {
   exportSubtitlesToSrt,
   exportSubtitlesToVtt,
-} from '../src/shared/subtitles-export';
+} from '../src/shared/captions/subtitles-export';
 
 describe('Persian text normalization & ASR transcript cleaning', () => {
   it('converts Arabic Yeh and Kaf to standard Persian characters', () => {

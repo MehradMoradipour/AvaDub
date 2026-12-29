@@ -1,6 +1,6 @@
 /** The settings page without models: every control is stored, shown again and answers a click. */
 import type { Page } from '@playwright/test';
-import { GEMMA_2_MODEL_ID } from '../../src/shared/tiers';
+import { GEMMA_2_MODEL_ID } from '../../src/shared/models/tiers';
 import { DEFAULT_SETTINGS, type AvaDubSettings } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
 
