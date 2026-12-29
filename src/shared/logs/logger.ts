@@ -17,13 +17,15 @@ const SECRET_PATTERNS: RegExp[] = [
   /sk_[0-9a-fA-F]{20,}/g,
   /Bearer\s+[0-9A-Za-z\-_.]+/gi,
   /([?&]key=)[^&\s"']+/gi,
-  /((?:xi-api-key|ocp-apim-subscription-key)\s*[:=]\s*)[0-9A-Za-z\-_]{12,}/gi,
+  /((?:xi-api-key|x-goog-api-key|ocp-apim-subscription-key)\s*[:=]\s*)[^\s,"']+/gi,
 ];
 
 export function sanitizeLogText(input: string): string {
   let out = input;
   for (const pat of SECRET_PATTERNS) {
-    out = out.replace(pat, (_m, prefix?: string) => (prefix ? `${prefix}[REDACTED]` : '[REDACTED]'));
+    out = out.replace(pat, (_match, prefix) =>
+      typeof prefix === 'string' ? `${prefix}[REDACTED]` : '[REDACTED]'
+    );
   }
   return out;
 }
@@ -42,7 +44,10 @@ export class RingLogger {
       level,
       scope,
       message: sanitizeLogText(message),
-      data,
+      data: data && Object.fromEntries(Object.entries(data).map(([key, value]) => {
+        if (/key$|token$|authorization|password|secret/i.test(key)) return [key, '[REDACTED]'];
+        return [key, typeof value === 'string' ? sanitizeLogText(value) : value];
+      })),
     };
     this.entries.push(entry);
     if (this.entries.length > MAX_LOGS) {
@@ -94,16 +99,9 @@ export function formatLogsAsReport(params: {
   return sanitizeLogText([...header, ...lines].join('\n'));
 }
 
-export function buildGitHubIssueUrl(title: string, reportBody: string): string {
-  const trimmedBody =
-    reportBody.length > 3200
-      ? reportBody.slice(0, 3200) + '\n...(truncated — full log copied to clipboard)'
-      : reportBody;
-
+/** Only the template travels to GitHub. Logs and error details can contain private text. */
+export function buildGitHubIssueUrl(): string {
   const url = new URL(REPO_ISSUES_URL);
   url.searchParams.set('template', 'bug_report.yml');
-  url.searchParams.set('title', title);
-  // Fields of a GitHub form are filled by their id. `body` works only without a form.
-  url.searchParams.set('logs', trimmedBody);
   return url.toString();
 }

@@ -134,10 +134,7 @@ export function copyReport(): Promise<void> {
   return navigator.clipboard.writeText(getReport());
 }
 
-/** Opens a new issue on GitHub with the log. The person reads it there before sending it. */
+/** The separate Copy Log button lets the user review and choose what to share. */
 export function reportProblem(): void {
-  void copyReport().catch(() => {});
-  const problem = getProblem();
-  const title = problem ? `[Bug]: ${problem.slice(0, 72)}` : '[Bug]: ';
-  void chrome.tabs.create({ url: buildGitHubIssueUrl(title, getReport()) });
+  void chrome.tabs.create({ url: buildGitHubIssueUrl() });
 }

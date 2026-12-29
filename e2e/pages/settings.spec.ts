@@ -224,7 +224,8 @@ test('logs, reports and notes answer the click', async ({ app }) => {
   await expect(note).toHaveText('The log was cleared.');
   await expect(settings.locator('#log')).toHaveText('The log is empty.');
 
-  // The report opens a form on GitHub, where each field is filled by its name in the address
+  // Only the form template travels to GitHub. Logs stay local until the user pastes them.
+  await app.browser.context.route('https://github.com/**', route => route.fulfill({ body: 'GitHub' }));
   const opened = app.browser.context.waitForEvent('page');
   await settings.locator('#pane-help .report').click();
   const report = await opened;
@@ -234,7 +235,8 @@ test('logs, reports and notes answer the click', async ({ app }) => {
   const form = new URL(address.searchParams.get('return_to') ?? address.href);
   const { pathname, searchParams } = form;
   expect(pathname).toMatch(/AvaDub\/issues\/new$/);
-  expect(searchParams.get('logs')).toContain('AvaDub Version');
+  expect([...searchParams.keys()]).toEqual(['template']);
+  expect(searchParams.get('template')).toBe('bug_report.yml');
 });
 
 test('keys never leave the storage of the browser', async ({ app }) => {

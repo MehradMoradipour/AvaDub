@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thank you for helping improve AvaDub! Please paste your sanitized AvaDub diagnostic log below (no audio or private keys are included).
+        Describe the problem below. If you include logs, review them first and remove private information.
   - type: textarea
     id: description
     attributes:
@@ -18,5 +18,5 @@ body:
     id: logs
     attributes:
       label: AvaDub Diagnostic Logs
-      description: Click "Copy Log" or "Report on GitHub" inside AvaDub's Logs panel.
+      description: Use Copy Log in Help & About, then paste only the relevant lines.
       render: text
