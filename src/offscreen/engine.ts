@@ -22,29 +22,21 @@ import {
 } from '../engines/gemini-engine';
 import { resolveVoiceId } from '../engines/local-tts';
 import {
-  clearAllCachedModels,
-  deleteSingleCachedModel,
-  inspectModelCache,
-} from '../engines/model-cache';
-import {
   applyGlossaryPronunciation,
   mergeGlossaryTerms,
   translateWithGlossary,
 } from '../shared/glossary';
-import { isModelInstalled } from '../shared/model-needs';
 import { preparePersianForReading, preparePersianForTts } from '../shared/persian';
 import { stripPersianDiacritics } from '../shared/persian-g2p';
 import { getVoicePool, pickSubstitute } from '../shared/speaker-voices';
 import { STATUS_DETAIL } from '../shared/status-text';
-import { FIREFOX_MODEL_ID, getFilesId, isAvaVoice, setCustomModels } from '../shared/tiers';
+import { isAvaVoice, setCustomModels } from '../shared/tiers';
 import type { TimedSentenceCue, VideoContextPack } from '../shared/transcript';
 import type {
   AvaDubSettings,
   DeviceMemory,
-  HardwareCapabilities,
   LanguageCode,
   RuntimeMessage,
-  StorageInventory,
   SubtitlePayload,
   TargetLanguageCode,
   TtsProvider,
@@ -55,10 +47,11 @@ import { DEFAULT_SETTINGS, isPersianLanguage } from '../shared/types';
 import { phonemizeText } from './dub/phonemes';
 import { DubLogs } from './logs';
 import { type DubClip, LookAheadScheduler, type RenderedLookAheadCue } from './lookahead-scheduler';
+import { ModelLoader } from './models/load-models';
+import { isWasmCrash, ModelMemory } from './models/model-memory';
 import { OnlineLimits } from './models/online-limits';
 import { WorkerChannel, WorkerResetError } from './models/worker-channel';
 import { Report } from './report';
-import { hasRoomForModel } from './tools/auto-setup';
 import { AutoTest } from './tools/auto-test';
 import { ModelComparison } from './tools/compare-models';
 import { Samples } from './tools/samples';
@@ -66,8 +59,6 @@ import { DECIDE_MS, type HeardLine, VoiceDirector } from './voice-director';
 
 /** How long YouTube gets to deliver its captions before the listening model is loaded. */
 const CAPTION_WAIT_MS = 6000;
-/** Unused models leave the memory after this time. */
-const RELEASE_AFTER_MS = 5 * 60000;
 
 function resolveCaptionLang(rawLang?: string): Exclude<LanguageCode, 'auto'> {
   const norm = (rawLang || '').toLowerCase();
@@ -157,34 +148,18 @@ function hasChanged(
   return names.some((name) => before[name] !== after[name]);
 }
 
-function isWasmCrash(message: string): boolean {
-  return ['Aborted', 'failed to allocate', 'out of memory', 'memory access out of bounds'].some(
-    (part) => message.includes(part)
-  );
-}
-
 /** The dub engine. It runs in a hidden page, next to the workers with the AI models. */
 export class Engine {
   // <parts>
+  readonly loader = new ModelLoader(this);
+  readonly modelMemory = new ModelMemory(this);
   readonly autoTest = new AutoTest(this);
   readonly modelComparison = new ModelComparison(this);
   readonly samples = new Samples(this);
   readonly limits = new OnlineLimits(this);
   readonly logs = new DubLogs(this);
   readonly report = new Report(this);
-  // </parts>
-
-  private asrWorker = new WorkerChannel(
-    'asr-worker',
-    (p) => this.report.handleModelProgress(p),
-    (l, s, m) => this.report.log(l, s, m)
-  );
-  mtWorker = new WorkerChannel(
-    'mt-worker',
-    (p) => this.report.handleModelProgress(p),
-    (l, s, m) => this.report.log(l, s, m)
-  );
-  private speakerWorker = new WorkerChannel(
+  speakerWorker = new WorkerChannel(
     'speaker-worker',
     () => {},
     (l, s, m) => this.report.log(l, s, m),
@@ -219,21 +194,14 @@ export class Engine {
   private holdTimer: ReturnType<typeof setTimeout> | null = null;
   private noHoldBeforeMs = 0;
   /** True while captions may still arrive, so the listening model is not needed yet. */
-  private captionsPending = false;
+  captionsPending = false;
   /** False on pages that never deliver captions. */
   private captionsPossible = false;
   private sourceToken = 0;
   private batchShareMs = 0;
-  private memory: DeviceMemory | null = null;
-  isMemoryLow = false;
-  private releaseTimer: ReturnType<typeof setTimeout> | null = null;
 
   private currentSettings: AvaDubSettings = { ...DEFAULT_SETTINGS };
-  hardware: HardwareCapabilities | null = null;
-  storage: StorageInventory | null = null;
   isRunning = false;
-  isDownloading = false;
-  private modelsReadyForRun = false;
   activeTabId: number | null = null;
 
   private mediaStream: MediaStream | null = null;
@@ -258,13 +226,13 @@ export class Engine {
   private isAsrBusy = false;
   private isMtBusy = false;
   private lastYtCaptionAt = 0;
-  private activeSessionToken = 0;
+  activeSessionToken = 0;
   private recentSpoken: Array<{ text: string; ts: number }> = [];
   private batchTranslations = new Map<number, string>();
   /** Usual translations of the user's own words, to find them in a line. */
   private glossaryWords = new Map<string, Promise<string>>();
   /** Increases when lines that are being prepared no longer fit the settings. */
-  private preparedVersion = 0;
+  preparedVersion = 0;
 
   // A voice for each speaker
   private director = new VoiceDirector({ makeVoicePrint: (pcm) => this.makeVoicePrint(pcm) });
@@ -292,14 +260,14 @@ export class Engine {
     this.currentSettings = settings;
     if (!changed) return;
     setCustomModels(customModels);
-    this.asrWorker.setCustomModels(customModels);
-    this.mtWorker.setCustomModels(customModels);
+    this.loader.asrWorker.setCustomModels(customModels);
+    this.loader.mtWorker.setCustomModels(customModels);
   }
 
   private onSpeakingChange(speaking: boolean): void {
     this.isSpeakingDub = speaking;
     this.applyDuckingVolume();
-    if (this.isRunning && this.modelsReadyForRun) {
+    if (this.isRunning && this.loader.modelsReadyForRun) {
       this.report.setStatus(speaking ? 'speaking' : 'listening');
       this.report.updateTelemetry({ step: speaking ? 'speaking' : 'hearing' });
       if (this.settings.smartSyncPause && this.shouldDub() && !this.scheduler.isActive) {
@@ -332,7 +300,7 @@ export class Engine {
   }
 
   /** The provider that speaks now. The local voice takes over at the daily limit of Gemini. */
-  private get voiceProvider(): TtsProvider {
+  get voiceProvider(): TtsProvider {
     return this.settings.ttsProvider === 'gemini' && this.limits.geminiTtsDailyBlocked
       ? 'local'
       : this.settings.ttsProvider;
@@ -345,7 +313,7 @@ export class Engine {
     );
   }
 
-  private get matchesSpeakers(): boolean {
+  get matchesSpeakers(): boolean {
     return this.settings.autoGenderVoice && this.shouldDub() && !this.usesSystemVoice;
   }
 
@@ -392,10 +360,10 @@ export class Engine {
     if (this.readyVoices.has(voiceId)) return Promise.resolve();
     let load = this.voiceLoads.get(voiceId);
     if (!load) {
-      load = this.mtWorker
+      load = this.loader.mtWorker
         .ensure()
         .then(() =>
-          this.mtWorker.call<{ espeakVoice: string }>({
+          this.loader.mtWorker.call<{ espeakVoice: string }>({
             type: 'INIT_TTS_ONLY',
             ttsModelId: voiceId,
             targetLang,
@@ -434,7 +402,7 @@ export class Engine {
   }
 
   /** The local voices are gone together with the worker that held them. */
-  private forgetLoadedVoices(): void {
+  forgetLoadedVoices(): void {
     this.readyVoices.clear();
     this.voiceLoads.clear();
   }
@@ -508,418 +476,6 @@ export class Engine {
     void this.lookAheadLoop(this.activeSessionToken);
   }
 
-  async detectHardware(downloadToken = this.downloadToken): Promise<HardwareCapabilities> {
-    let adapter: GPUAdapter | null = null;
-    try {
-      adapter = (await navigator.gpu?.requestAdapter()) ?? null;
-    } catch {
-      // No usable graphics card
-    }
-    // Some browsers imitate a graphics card on the processor, which is far too slow for models
-    const hasWebGPU = adapter !== null && !adapter.info.isFallbackAdapter;
-    const hardware = {
-      hasWebGPU,
-      hasShaderF16: hasWebGPU && Boolean(adapter?.features.has('shader-f16')),
-      deviceMemoryGB: (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8,
-      hardwareConcurrency: navigator.hardwareConcurrency || 4,
-    };
-
-    const storage = await inspectModelCache();
-    if (downloadToken !== this.downloadToken) return hardware;
-    this.hardware = hardware;
-    this.storage = storage;
-    this.report.log('info', 'system', 'Hardware & cache scanned', {
-      webgpu: hasWebGPU,
-      shaderF16: this.hardware.hasShaderF16,
-      cores: this.hardware.hardwareConcurrency,
-      cachedMB: Math.round(this.storage.totalCachedBytes / (1024 * 1024)),
-    });
-    this.report.emitState({ hardware: this.hardware, storage: this.storage });
-    return this.hardware;
-  }
-
-  async inspectStorage(): Promise<StorageInventory> {
-    this.storage = await inspectModelCache();
-    this.report.emitState({ storage: this.storage });
-    return this.storage;
-  }
-
-  async deleteModel(modelId: string): Promise<StorageInventory> {
-    if (this.asrWorker.isReady && this.report.models.asr.modelId === modelId) {
-      await this.asrWorker.call({ type: 'DISPOSE_STAGE', stage: 'asr' });
-      this.report.models.asr = { stage: 'asr', modelId: '', status: 'idle', progress: 0 };
-      this.modelsReadyForRun = false;
-      this.loadedSignature = null;
-    }
-    if (this.mtWorker.isReady && this.report.models.mt.modelId === modelId) {
-      await this.mtWorker.call({ type: 'DISPOSE_STAGE', stage: 'mt' });
-      this.report.models.mt = { stage: 'mt', modelId: '', status: 'idle', progress: 0 };
-      this.modelsReadyForRun = false;
-      this.loadedSignature = null;
-    }
-    if (this.mtWorker.isReady && getFilesId(this.report.models.tts.modelId) === modelId) {
-      await this.mtWorker.call({ type: 'DISPOSE_STAGE', stage: 'tts' });
-      this.forgetLoadedVoices();
-      this.report.models.tts = { stage: 'tts', modelId: '', status: 'idle', progress: 0 };
-      this.modelsReadyForRun = false;
-      this.loadedSignature = null;
-    }
-
-    this.storage = await deleteSingleCachedModel(modelId);
-    this.report.log('info', 'storage', `Deleted cached model: ${modelId}`);
-    this.report.emitState({ storage: this.storage, models: { ...this.report.models } });
-    return this.storage;
-  }
-
-  private loadedSignature: string | null = null;
-  private lastLoadedAsrId = '';
-  private lastLoadedMtId = '';
-  private downloadToken = 0;
-  cancelCount = 0;
-  private activePreloadPromise: Promise<void> | null = null;
-  private activePreload: { modelIds: string[]; hasDubEnded: () => boolean } | null = null;
-
-  async cancelDownload(): Promise<void> {
-    this.cancelCount += 1;
-    this.stopLoading();
-    if (!this.isRunning) this.speakerWorker.reset();
-    const token = this.downloadToken;
-    const storage = await inspectModelCache();
-    if (token !== this.downloadToken) return;
-    this.storage = storage;
-    this.report.lastError = null;
-    this.report.log('info', 'models', 'Model download cancelled by user');
-    if (!this.isRunning) this.report.updateTelemetry({ step: 'idle' });
-    this.report.setStatus(this.isRunning ? this.report.status : 'idle', '');
-    this.report.emitState({
-      isDownloading: false,
-      models: { ...this.report.models },
-      storage: this.storage,
-      lastError: null,
-    });
-  }
-
-  private stopLoading(): void {
-    this.downloadToken += 1;
-    this.isDownloading = false;
-    this.activePreloadPromise = null;
-    this.modelsReadyForRun = false;
-    this.loadedSignature = null;
-    this.lastLoadedAsrId = '';
-    this.lastLoadedMtId = '';
-    this.forgetLoadedVoices();
-
-    // Terminating active workers immediately aborts all in-flight HF / WebLLM / Piper HTTP fetches
-    this.asrWorker.reset();
-    this.mtWorker.reset();
-
-    for (const stage of ['asr', 'mt', 'tts'] as const) {
-      if (
-        this.report.models[stage].status === 'downloading' ||
-        this.report.models[stage].status === 'loading'
-      ) {
-        this.report.models[stage] = {
-          stage,
-          modelId: this.report.models[stage].modelId,
-          status: 'idle',
-          progress: 0,
-        };
-      }
-    }
-    this.report.updateTelemetry({ modelsMemoryState: 'unloaded' });
-  }
-
-  private getLocalModels(settings: AvaDubSettings, skipLocalAsr: boolean): string[] {
-    return [
-      ...(!skipLocalAsr && settings.asrProvider === 'local' ? [settings.asrModelId] : []),
-      ...(settings.mtProvider === 'local' ? [settings.mtModelId] : []),
-      ...(this.shouldDub() && settings.ttsProvider === 'local' ? [settings.ttsModelId] : []),
-    ];
-  }
-
-  private getModelSignature(settings: AvaDubSettings, skipLocalAsr = false): string {
-    return [
-      skipLocalAsr
-        ? 'srt-no-asr'
-        : settings.asrProvider === 'local'
-          ? settings.asrModelId
-          : `api-asr:${settings.asrProvider}`,
-      settings.mtProvider === 'local' ? settings.mtModelId : `api-mt:${settings.mtProvider}`,
-      this.shouldDub()
-        ? settings.ttsProvider === 'local'
-          ? settings.ttsModelId
-          : `api-tts:${settings.ttsProvider}`
-        : 'no-tts',
-      settings.targetLang,
-    ].join('|');
-  }
-
-  async preloadModels(settings: AvaDubSettings, withListening = true): Promise<void> {
-    const hasEnded = this.watchSession();
-    const { cancelCount } = this;
-    while (this.activePreloadPromise) {
-      const { modelIds, hasDubEnded } = this.activePreload!;
-      if (hasDubEnded()) {
-        // The last dub still loads its models. Models that this one does not use are not worth a wait
-        const wanted = this.getLocalModels(settings, false);
-        if (modelIds.some((id) => !wanted.includes(id))) {
-          this.report.log('info', 'models', 'Stopped loading the models of the last dub');
-          this.stopLoading();
-          break;
-        }
-      }
-      // An error there was already reported to the one who asked for those models
-      await this.activePreloadPromise.catch(() => {});
-      if (hasEnded() || cancelCount !== this.cancelCount) return;
-    }
-    this.cancelRelease();
-    this.settings = { ...settings };
-    // Captions need no speech recognition, so don't load it while they are used or expected
-    const skipLocalAsr =
-      !withListening ||
-      (this.isRunning &&
-        settings.translationSourceMode !== 'live-audio' &&
-        (this.scheduler.isActive || this.captionsPending));
-    const sig = this.getModelSignature(settings, skipLocalAsr);
-
-    // Instant return if these exact models are already warm in ai-worker RAM!
-    if (this.modelsReadyForRun && this.loadedSignature === sig) {
-      this.report.log('info', 'models', 'Models already warm in RAM — instant start');
-      return;
-    }
-
-    const token = ++this.downloadToken;
-    this.activePreload = {
-      // A voice is small, so nobody stops a load for it
-      modelIds: this.getLocalModels(settings, skipLocalAsr).filter(
-        (id) => id !== settings.ttsModelId
-      ),
-      hasDubEnded: hasEnded,
-    };
-    this.activePreloadPromise = this.runPreload(settings, sig, skipLocalAsr, token).finally(() => {
-      if (token !== this.downloadToken) return;
-      this.activePreloadPromise = null;
-      this.isDownloading = false;
-      this.report.emitState({ isDownloading: false });
-      this.scheduleRelease();
-    });
-    return this.activePreloadPromise;
-  }
-
-  /** Loads the models and also downloads what a voice for each person needs. */
-  async downloadModels(settings: AvaDubSettings): Promise<void> {
-    await this.preloadModels(settings);
-    // A running dub loads the other voices by itself
-    if (this.isRunning || !this.matchesSpeakers || this.voiceProvider !== 'local') return;
-    const token = this.downloadToken;
-    const mainVoice = this.report.models.tts;
-    let error: string | null = null;
-    this.isDownloading = true;
-    this.report.emitState({ isDownloading: true });
-    try {
-      const { female, male } = getVoicePool(settings, 'local');
-      for (const voiceId of [female[0], male[0]]) {
-        await this.loadLocalVoice(voiceId, settings.targetLang);
-      }
-      await this.speakerWorker.ensure();
-    } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
-    }
-    // Another download or a cancel took over
-    if (token !== this.downloadToken) return;
-    this.isDownloading = false;
-    this.report.models.tts = mainVoice;
-    if (this.isRunning) {
-      this.report.emitState({ isDownloading: false, models: { ...this.report.models } });
-      return;
-    }
-    this.speakerWorker.reset();
-    if (error) this.report.log('error', 'models', error);
-    this.report.lastError = error;
-    this.storage = await inspectModelCache();
-    this.report.setStatus('idle', '');
-    this.report.emitState({
-      isDownloading: false,
-      models: { ...this.report.models },
-      storage: this.storage,
-      lastError: error,
-    });
-    this.scheduleRelease();
-  }
-
-  private async runPreload(
-    settings: AvaDubSettings,
-    sig: string,
-    skipLocalAsr: boolean,
-    myDownloadToken: number
-  ): Promise<void> {
-    this.isDownloading = true;
-    this.report.lastError = null;
-
-    const hw = this.hardware ?? (await this.detectHardware(myDownloadToken));
-    if (myDownloadToken !== this.downloadToken) return;
-    const needLocalAsr = !skipLocalAsr && settings.asrProvider === 'local';
-    const needLocalMt = settings.mtProvider === 'local';
-    const needLocalTts = this.shouldDub() && settings.ttsProvider === 'local';
-
-    // Free old worker heaps cleanly when switching models or when SRT mode doesn't need Whisper!
-    if (skipLocalAsr && this.asrWorker.isReady) {
-      this.asrWorker.reset();
-      this.lastLoadedAsrId = '';
-      this.report.log('info', 'models', 'Freed ASR worker RAM (YouTube SRT mode active)');
-    } else if (
-      needLocalAsr &&
-      this.lastLoadedAsrId &&
-      this.lastLoadedAsrId !== settings.asrModelId
-    ) {
-      this.asrWorker.reset();
-      this.lastLoadedAsrId = '';
-    }
-
-    if (needLocalMt && this.lastLoadedMtId && this.lastLoadedMtId !== settings.mtModelId) {
-      this.preparedVersion += 1;
-      this.modelsReadyForRun = false;
-      this.mtWorker.reset();
-      this.lastLoadedMtId = '';
-      this.forgetLoadedVoices();
-      this.report.log(
-        'info',
-        'models',
-        'Respawned fresh translator worker to free previous LLM memory'
-      );
-    }
-
-    if (needLocalAsr) await this.asrWorker.ensure();
-    if (myDownloadToken !== this.downloadToken) return;
-    if (needLocalMt || needLocalTts) await this.mtWorker.ensure();
-    if (myDownloadToken !== this.downloadToken) return;
-
-    const anyUncached = this.getLocalModels(settings, skipLocalAsr).some((id) => {
-      return this.storage !== null && !isModelInstalled(id, this.storage);
-    });
-
-    this.report.emitState({ isDownloading: true, lastError: null });
-    this.report.setStatus(anyUncached ? 'downloading' : 'starting', '');
-    const t0 = performance.now();
-    this.report.log('info', 'models', 'Loading selected engines', {
-      asr: needLocalAsr
-        ? settings.asrModelId
-        : skipLocalAsr
-          ? 'skipped'
-          : `${settings.asrProvider}-api`,
-      mt: needLocalMt ? settings.mtModelId : `${settings.mtProvider}-api`,
-      tts: !this.shouldDub()
-        ? 'skipped'
-        : needLocalTts
-          ? settings.ttsModelId
-          : `${settings.ttsProvider}-api`,
-    });
-
-    try {
-      if (needLocalAsr) {
-        await this.asrWorker.call({
-          type: 'PRELOAD_ASR',
-          hasWebGPU: hw.hasWebGPU,
-          asrModelId: settings.asrModelId,
-        });
-        if (myDownloadToken !== this.downloadToken) return;
-        this.lastLoadedAsrId = settings.asrModelId;
-      } else {
-        this.report.models.asr = {
-          stage: 'asr',
-          modelId: skipLocalAsr ? 'youtube-srt' : `${settings.asrProvider}-api`,
-          status: 'ready',
-          progress: 100,
-        };
-      }
-
-      if (needLocalMt || needLocalTts) {
-        const info = await this.mtWorker.call<{
-          espeakVoice: string;
-          neuralEzafeReady?: boolean;
-        }>({
-          type: 'PRELOAD_MT_TTS',
-          hasWebGPU: hw.hasWebGPU,
-          mtModelId: settings.mtModelId,
-          ttsModelId: settings.ttsModelId,
-          sourceLang: settings.sourceLang,
-          targetLang: settings.targetLang,
-          needMt: needLocalMt,
-          needTts: needLocalTts,
-        });
-        if (myDownloadToken !== this.downloadToken) return;
-        if (needLocalMt) {
-          this.lastLoadedMtId = settings.mtModelId;
-        }
-        if (needLocalTts) {
-          this.readyVoices.set(settings.ttsModelId, info.espeakVoice);
-          if (info.neuralEzafeReady) {
-            this.report.log(
-              'info',
-              'g2p',
-              'Neural Persian Ezafe ONNX (persian-ezafe-albert) active'
-            );
-          }
-        }
-      }
-      if (!needLocalMt) {
-        this.report.models.mt = {
-          stage: 'mt',
-          modelId: `${settings.mtProvider}-api`,
-          status: 'ready',
-          progress: 100,
-        };
-      }
-      if (!needLocalTts && this.shouldDub()) {
-        this.report.models.tts = {
-          stage: 'tts',
-          modelId: `${settings.ttsProvider}-api`,
-          status: 'ready',
-          progress: 100,
-        };
-      }
-      const storage = await inspectModelCache();
-      if (myDownloadToken !== this.downloadToken) return;
-      this.storage = storage;
-      this.modelsReadyForRun = true;
-      this.loadedSignature = sig;
-      this.report.lastError = null;
-      this.report.updateTelemetry({
-        modelsMemoryState: 'warm-ram',
-        step: this.isRunning ? 'hearing' : 'idle',
-      });
-      this.logs.recorder?.addModelLoad(performance.now() - t0);
-      this.report.log('info', 'models', 'All local models ready', {
-        loadMs: Math.round(performance.now() - t0),
-        cachedMB: Math.round(this.storage.totalCachedBytes / (1024 * 1024)),
-      });
-      this.report.emitState({ storage: this.storage, lastError: null });
-      if (!this.isRunning) {
-        this.report.setStatus('idle', '');
-      }
-    } catch (err) {
-      if (myDownloadToken !== this.downloadToken) {
-        return;
-      }
-      const msg = err instanceof Error ? err.message : String(err);
-      this.report.lastError = msg;
-      this.modelsReadyForRun = false;
-      const storage = await inspectModelCache();
-      if (myDownloadToken !== this.downloadToken) return;
-      this.storage = storage;
-      this.report.log('error', 'models', msg);
-      this.report.status = 'error';
-      this.report.statusDetail = msg;
-      this.report.emitState({
-        storage: this.storage,
-        lastError: msg,
-        status: 'error',
-        statusDetail: msg,
-      });
-      throw err;
-    }
-  }
-
   async startCapture(
     streamId: string,
     tabId: number,
@@ -928,13 +484,13 @@ export class Engine {
     memory: DeviceMemory | null
   ): Promise<void> {
     // The dub goes first: a running Auto test or model comparison ends here
-    this.cancelCount += 1;
+    this.loader.cancelCount += 1;
     const sessionToken = await this.endSession();
     // Another start or a stop came while the last sound was closing
     if (sessionToken !== this.activeSessionToken) return;
 
-    this.memory = memory;
-    this.useSettings(this.limitToMemory(settings));
+    this.modelMemory.memory = memory;
+    this.useSettings(this.modelMemory.limitToMemory(settings));
     this.activeTabId = tabId;
     this.isRunning = true;
     this.captionsPossible = captionsPossible;
@@ -1069,9 +625,9 @@ export class Engine {
     const captionDeadline = Date.now() + CAPTION_WAIT_MS;
 
     if (!modelsLoaded) {
-      await this.preloadModels(this.settings);
+      await this.loader.preloadModels(this.settings);
       if (!isCurrent()) return;
-      if (!this.modelsReadyForRun) {
+      if (!this.loader.modelsReadyForRun) {
         // The download was cancelled, so there is nothing to run
         await this.stopCapture();
         return;
@@ -1096,7 +652,7 @@ export class Engine {
         'No captions on this video, listening to the audio instead'
       );
       this.report.setStatus('processing', STATUS_DETAIL.noCaptions);
-      await this.preloadModels(this.settings);
+      await this.loader.preloadModels(this.settings);
       if (!isCurrent()) return;
     }
     this.captionsPending = false;
@@ -1168,7 +724,7 @@ export class Engine {
 
   updateSettings(chosen: AvaDubSettings): void {
     const previous = this.settings;
-    const settings = this.limitToMemory(chosen);
+    const settings = this.modelMemory.limitToMemory(chosen);
     const isChanged = (names: Array<keyof AvaDubSettings>) => hasChanged(previous, settings, names);
     const wasDubbing = this.shouldDub();
 
@@ -1195,7 +751,7 @@ export class Engine {
     ) {
       this.restartSource(isChanged(MODEL_SETTINGS));
     } else if (isChanged(MODEL_SETTINGS)) {
-      void this.reloadModels();
+      void this.loader.reloadModels();
     } else {
       // Prepares the next lines again with the new voices and speed
       void this.lookAheadLoop(this.activeSessionToken);
@@ -1220,22 +776,8 @@ export class Engine {
     if (!this.settings.autoPauseVideo) this.controlVideo('play');
     this.captionsPending =
       this.captionsPossible && this.settings.translationSourceMode !== 'live-audio';
-    if (modelsChanged || !this.captionsPending) this.modelsReadyForRun = false;
+    if (modelsChanged || !this.captionsPending) this.loader.modelsReadyForRun = false;
     this.prepareSourceInBackground();
-  }
-
-  /** Loads newly chosen models. Lines that are already prepared are spoken meanwhile. */
-  private async reloadModels(): Promise<void> {
-    this.modelsReadyForRun = false;
-    const sessionToken = this.activeSessionToken;
-    try {
-      await this.preloadModels(this.settings);
-    } catch {
-      return; // preloadModels already reported the error
-    }
-    if (!this.isRunning || sessionToken !== this.activeSessionToken) return;
-    this.report.setStatus('listening');
-    void this.lookAheadLoop(sessionToken);
   }
 
   /** Stops the voice at once. A video that waited for its end goes on. */
@@ -1251,12 +793,12 @@ export class Engine {
   async stopCapture(): Promise<number> {
     const sessionToken = await this.endSession();
     if (sessionToken !== this.activeSessionToken) return sessionToken;
-    if (!this.isDownloading) {
+    if (!this.loader.isDownloading) {
       this.report.setStatus('idle', '');
       this.report.updateTelemetry({ step: 'idle' });
     }
     this.report.emitState({ isRunning: false, activeTabId: null, audioLevel: 0 });
-    this.scheduleRelease();
+    this.modelMemory.scheduleRelease();
     return sessionToken;
   }
 
@@ -1273,7 +815,7 @@ export class Engine {
     this.logs.finishTranslationLog();
 
     this.isRunning = false;
-    this.asrWorker.finishLineFirst();
+    this.loader.asrWorker.finishLineFirst();
     this.isAsrBusy = false;
     this.isMtBusy = false;
     this.pendingAudioSegments = [];
@@ -1334,100 +876,14 @@ export class Engine {
   private dropLinesInWork(): void {
     this.batchTranslations.clear();
     this.isLookAheadBusy = false;
-    this.mtWorker.finishLineFirst();
+    this.loader.mtWorker.finishLineFirst();
   }
 
   /** The check it returns is true as soon as the dub that runs now has ended. */
-  private watchSession(): () => boolean {
+  watchSession(): () => boolean {
     const { activeSessionToken, isRunning } = this;
     // Work outside a dub, such as the comparison of models, does not end with one
     return () => isRunning && activeSessionToken !== this.activeSessionToken;
-  }
-
-  /** Auto takes the small translator for this video when a large model has no room. */
-  private limitToMemory(settings: AvaDubSettings): AvaDubSettings {
-    const isLoaded = this.lastLoadedMtId === settings.mtModelId;
-    const isMemoryLow =
-      settings.autoMode &&
-      settings.mtProvider === 'local' &&
-      !hasRoomForModel(settings.mtModelId, this.memory, isLoaded);
-    if (isMemoryLow !== this.isMemoryLow) {
-      this.isMemoryLow = isMemoryLow;
-      this.report.emitState({ isMemoryLow });
-    }
-    if (!isMemoryLow) return settings;
-    this.report.log('info', 'models', 'Little free memory, using the small translator', {
-      freeMB: this.memory?.freeMB,
-    });
-    return { ...settings, mtModelId: FIREFOX_MODEL_ID };
-  }
-
-  /** True while a dub, a download, the Auto test or a comparison needs the models. */
-  get isBusy(): boolean {
-    return (
-      this.isRunning ||
-      this.isDownloading ||
-      this.modelComparison.comparison.phase === 'running' ||
-      ['checking', 'downloading', 'testing'].includes(this.autoTest.auto?.phase ?? 'idle')
-    );
-  }
-
-  private cancelRelease(): void {
-    if (this.releaseTimer !== null) clearTimeout(this.releaseTimer);
-    this.releaseTimer = null;
-  }
-
-  /** Gives the memory back some minutes after the last use. The downloads stay. */
-  private scheduleRelease(): void {
-    this.cancelRelease();
-    this.releaseTimer = setTimeout(() => {
-      if (this.isBusy) return;
-      this.unloadModels();
-      this.report.log('info', 'models', 'Freed the memory of unused models');
-    }, RELEASE_AFTER_MS);
-  }
-
-  unloadModels(): void {
-    this.asrWorker.reset();
-    this.mtWorker.reset();
-    this.modelsReadyForRun = false;
-    this.loadedSignature = null;
-    this.lastLoadedAsrId = '';
-    this.lastLoadedMtId = '';
-    this.forgetLoadedVoices();
-    for (const stage of ['asr', 'mt', 'tts'] as const) {
-      this.report.models[stage] = { stage, modelId: '', status: 'idle', progress: 0 };
-    }
-    this.report.updateTelemetry({ modelsMemoryState: 'unloaded', step: 'idle' });
-    this.report.emitState({ models: { ...this.report.models } });
-  }
-
-  async checkModelLink(link: string): Promise<unknown> {
-    await this.asrWorker.ensure();
-    return this.asrWorker.call({ type: 'CHECK_MODEL_LINK', link });
-  }
-
-  async clearModelCache(): Promise<StorageInventory> {
-    if (this.asrWorker.isReady) {
-      await this.asrWorker.call({ type: 'DISPOSE_STAGE', stage: 'all' });
-    }
-    if (this.mtWorker.isReady) {
-      await this.mtWorker.call({ type: 'DISPOSE_STAGE', stage: 'all' });
-      this.forgetLoadedVoices();
-    }
-    this.modelsReadyForRun = false;
-    this.loadedSignature = null;
-    this.report.updateTelemetry({ modelsMemoryState: 'unloaded', step: 'idle' });
-    this.storage = await clearAllCachedModels();
-
-    this.report.models = {
-      asr: { stage: 'asr', modelId: '', status: 'idle', progress: 0 },
-      mt: { stage: 'mt', modelId: '', status: 'idle', progress: 0 },
-      tts: { stage: 'tts', modelId: '', status: 'idle', progress: 0 },
-    };
-    this.report.log('info', 'storage', 'Cleared all cached local models');
-    this.report.emitState({ models: { ...this.report.models }, storage: this.storage });
-    return this.storage;
   }
 
   private applyDuckingVolume(): void {
@@ -1444,9 +900,13 @@ export class Engine {
     const isTalking =
       this.isSpeakingDub ||
       this.waitingCues.size > 0 ||
-      this.scheduler.hasLineWithin(this.currentVideoTimeMs, DUCK_GAP_MS, !this.modelsReadyForRun);
+      this.scheduler.hasLineWithin(
+        this.currentVideoTimeMs,
+        DUCK_GAP_MS,
+        !this.loader.modelsReadyForRun
+      );
     if (isTalking) return this.settings.originalVolume;
-    if (this.scheduler.isActive || !this.modelsReadyForRun) return 1;
+    if (this.scheduler.isActive || !this.loader.modelsReadyForRun) return 1;
     return Math.max(this.settings.originalVolume, 0.55);
   }
 
@@ -1551,14 +1011,15 @@ export class Engine {
   }
 
   private maybeEnqueueSegment(segment: Float32Array | null): void {
-    if (!segment || !this.modelsReadyForRun || this.captionsPending) return;
+    if (!segment || !this.loader.modelsReadyForRun || this.captionsPending) return;
     // When Hybrid YouTube Look-Ahead is active, pre-rendered full sentences handle dubbing with 0s lag
     if (this.scheduler.isActive) return;
     // Tab capture never hears our offscreen dub playback; only gate mic mode to prevent echo
     if (this.settings.audioSource === 'mic' && this.isSpeakingDub) return;
     const ytActive = this.settings.useYoutubeCaptions && Date.now() - this.lastYtCaptionAt < 6500;
     const canListen =
-      this.settings.asrProvider !== 'local' || this.lastLoadedAsrId === this.settings.asrModelId;
+      this.settings.asrProvider !== 'local' ||
+      this.loader.lastLoadedAsrId === this.settings.asrModelId;
     if (!ytActive && canListen) {
       this.enqueueSegment(segment);
     }
@@ -1591,7 +1052,7 @@ export class Engine {
     });
     this.applyDuckingVolume();
 
-    if (this.modelsReadyForRun) {
+    if (this.loader.modelsReadyForRun) {
       this.startLookAhead();
     }
   }
@@ -1615,15 +1076,15 @@ export class Engine {
       this.pausedVideoForSync = false;
       this.noHoldBeforeMs = 0;
       this.report.log('info', 'video', 'Detected next video navigation — reset buffer');
-      this.memory = memory;
-      const limited = this.limitToMemory(this.settings);
+      this.modelMemory.memory = memory;
+      const limited = this.modelMemory.limitToMemory(this.settings);
       if (limited !== this.settings) {
         this.settings = limited;
-        this.modelsReadyForRun = false;
+        this.loader.modelsReadyForRun = false;
       }
       if (this.settings.translationSourceMode !== 'live-audio') {
         this.captionsPending = true;
-        this.prepareSourceInBackground(this.modelsReadyForRun);
+        this.prepareSourceInBackground(this.loader.modelsReadyForRun);
       }
       return;
     }
@@ -1663,7 +1124,7 @@ export class Engine {
     if (this.videoPausedByUser || this.waitingForInitialBuffer || this.holdTimer !== null) return;
     const cue = this.scheduler.findDueCue(this.currentVideoTimeMs);
     // The video does not wait for a model that still loads, but prepared lines are spoken
-    if (!cue || (!this.modelsReadyForRun && !this.scheduler.isReady(cue))) return;
+    if (!cue || (!this.loader.modelsReadyForRun && !this.scheduler.isReady(cue))) return;
     if (this.holdVideoFor(cue)) return;
     const due = this.scheduler.popDueCue(this.currentVideoTimeMs);
     if (due) this.playRenderedLookAheadCue(due);
@@ -1800,7 +1261,7 @@ export class Engine {
     this.playDueCue();
   }
 
-  private async lookAheadLoop(sessionToken: number): Promise<void> {
+  async lookAheadLoop(sessionToken: number): Promise<void> {
     const activePack = this.scheduler.getPack();
     const isCurrent = () =>
       sessionToken === this.activeSessionToken && activePack === this.scheduler.getPack();
@@ -1808,7 +1269,12 @@ export class Engine {
     this.isLookAheadBusy = true;
 
     try {
-      while (this.isRunning && isCurrent() && this.modelsReadyForRun && this.scheduler.isActive) {
+      while (
+        this.isRunning &&
+        isCurrent() &&
+        this.loader.modelsReadyForRun &&
+        this.scheduler.isActive
+      ) {
         const job = this.pickRenderJob();
         if (!job) break;
         if ('item' in job) {
@@ -1817,7 +1283,7 @@ export class Engine {
             if (!isCurrent()) return;
           } catch (err) {
             if (!isCurrent()) return;
-            this.handleWasmCrash(err instanceof Error ? err.message : String(err));
+            this.modelMemory.handleWasmCrash(err instanceof Error ? err.message : String(err));
             break;
           }
           if (this.waitingForInitialBuffer) this.finishInitialBuffer(this.getBufferedSec());
@@ -1927,7 +1393,7 @@ export class Engine {
           const msg = err instanceof Error ? err.message : String(err);
           if (isWasmCrash(msg)) {
             this.scheduler.unmarkInFlight(nextCue.index);
-            this.handleWasmCrash(msg);
+            this.modelMemory.handleWasmCrash(msg);
             break;
           }
           this.noteFailedCue(nextCue.index, msg);
@@ -1947,18 +1413,6 @@ export class Engine {
 
   private getBufferedSec(): number {
     return Math.round(this.scheduler.getBufferedAheadMs(this.currentVideoTimeMs) / 1000);
-  }
-
-  private handleWasmCrash(reason: string): void {
-    this.mtWorker.reset();
-    this.loadedSignature = null;
-    this.lastLoadedMtId = '';
-    this.forgetLoadedVoices();
-    this.modelsReadyForRun = false;
-    const friendly = `Memory limit hit while running ${this.settings.mtModelId} — worker reset. Choose the Light setup or reload.`;
-    this.report.lastError = friendly;
-    this.report.log('error', 'lookahead', `${friendly} (${reason})`);
-    this.report.emitState({ lastError: friendly });
   }
 
   private noteFailedCue(index: number, reason: string): void {
@@ -2019,10 +1473,10 @@ export class Engine {
         enrichedContext
       );
     }
-    await this.mtWorker.ensure();
+    await this.loader.mtWorker.ensure();
     const translate = async (line: string) => {
       if (hasEnded()) throw new WorkerResetError('The dub has ended');
-      return this.mtWorker.call<string>({
+      return this.loader.mtWorker.call<string>({
         type: 'TRANSLATE',
         text: line,
         sourceLang,
@@ -2140,7 +1594,7 @@ export class Engine {
           })
         : baseRate;
 
-    const wavBuffer = await this.mtWorker.call<ArrayBuffer>({
+    const wavBuffer = await this.loader.mtWorker.call<ArrayBuffer>({
       type: 'SYNTHESIZE_PHONEMES',
       ttsModelId: localVoice,
       targetLang,
@@ -2177,13 +1631,16 @@ export class Engine {
       prepared = preparePersianForReading(text, dialect);
     } else if (isPersianLanguage(targetLang)) {
       // Layer 1: Real neural Persian Ezafe ONNX (abreza/persian-ezafe-albert, ~75 ms)
-      const withNeuralEzafe = await this.mtWorker.call<string>({ type: 'ADD_NEURAL_EZAFE', text });
+      const withNeuralEzafe = await this.loader.mtWorker.call<string>({
+        type: 'ADD_NEURAL_EZAFE',
+        text,
+      });
       // Layer 2: Dialect-aware Iranian/Dari phonology, colloquialization & spoken numbers
       prepared = preparePersianForTts(withNeuralEzafe, dialect);
     }
     if (!prepared) return [];
     const phonemeIds = readsItself
-      ? await this.mtWorker.call<number[]>({ type: 'READ_TEXT', text: prepared })
+      ? await this.loader.mtWorker.call<number[]>({ type: 'READ_TEXT', text: prepared })
       : await phonemizeText(
           prepared,
           this.readyVoices.get(voiceId) ?? (isPersianLanguage(targetLang) ? 'fa' : 'en-us')
@@ -2418,7 +1875,7 @@ export class Engine {
       while (
         this.isRunning &&
         sessionToken === this.activeSessionToken &&
-        this.modelsReadyForRun &&
+        this.loader.modelsReadyForRun &&
         this.pendingAudioSegments.length > 0
       ) {
         const next = this.pendingAudioSegments.shift();
@@ -2476,7 +1933,7 @@ export class Engine {
         );
       } else {
         const copy = new Float32Array(pcm16k);
-        const asrResult = await this.asrWorker.call<{ text: string }>(
+        const asrResult = await this.loader.asrWorker.call<{ text: string }>(
           {
             type: 'TRANSCRIBE',
             pcm16k: copy,
@@ -2552,7 +2009,7 @@ export class Engine {
       while (
         this.isRunning &&
         sessionToken === this.activeSessionToken &&
-        this.modelsReadyForRun &&
+        this.loader.modelsReadyForRun &&
         this.pendingTranslations.length > 0
       ) {
         const next = this.pendingTranslations.shift();
@@ -2576,7 +2033,7 @@ export class Engine {
   private syncIdleState(): void {
     if (
       this.isRunning &&
-      this.modelsReadyForRun &&
+      this.loader.modelsReadyForRun &&
       !this.isAsrBusy &&
       !this.isMtBusy &&
       !this.isSpeakingDub &&
@@ -2610,7 +2067,7 @@ export class Engine {
 
     try {
       if (this.settings.mtProvider === 'local' || this.settings.ttsProvider === 'local') {
-        await this.mtWorker.ensure();
+        await this.loader.mtWorker.ensure();
         if (sessionToken !== this.activeSessionToken) return null;
       }
       const effectiveSource: Exclude<LanguageCode, 'auto'> =

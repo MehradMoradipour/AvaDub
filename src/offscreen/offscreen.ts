@@ -13,21 +13,21 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
       return false;
     }
     case 'OFFSCREEN_DETECT_HARDWARE': {
-      void engine
+      void engine.modelMemory
         .detectHardware()
         .then((hw) => sendResponse({ ok: true, hardware: hw }))
         .catch((err) => sendResponse({ ok: false, error: String(err) }));
       return true;
     }
     case 'OFFSCREEN_INSPECT_STORAGE': {
-      void engine
+      void engine.modelMemory
         .inspectStorage()
         .then((storage) => sendResponse({ ok: true, storage }))
         .catch((err) => sendResponse({ ok: false, error: String(err) }));
       return true;
     }
     case 'OFFSCREEN_DELETE_MODEL': {
-      void engine
+      void engine.modelMemory
         .deleteModel(message.modelId)
         .then((storage) => sendResponse({ ok: true, storage }))
         .catch((err) => sendResponse({ ok: false, error: String(err) }));
@@ -35,11 +35,11 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
     }
     case 'OFFSCREEN_PRELOAD_MODELS': {
       sendResponse({ ok: true, started: true });
-      void engine.downloadModels(message.settings).catch(() => {});
+      void engine.loader.downloadModels(message.settings).catch(() => {});
       return false;
     }
     case 'OFFSCREEN_CHECK_MODEL_LINK': {
-      void engine
+      void engine.loader
         .checkModelLink(message.link)
         .then(sendResponse)
         .catch((err) =>
@@ -93,14 +93,14 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
       return false;
     }
     case 'OFFSCREEN_CLEAR_CACHE': {
-      void engine
+      void engine.modelMemory
         .clearModelCache()
         .then((storage) => sendResponse({ ok: true, storage }))
         .catch((err) => sendResponse({ ok: false, error: String(err) }));
       return true;
     }
     case 'OFFSCREEN_CANCEL_DOWNLOAD': {
-      void engine
+      void engine.loader
         .cancelDownload()
         .then(() => sendResponse({ ok: true }))
         .catch((err) => sendResponse({ ok: false, error: String(err) }));

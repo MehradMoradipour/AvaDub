@@ -63,8 +63,8 @@ export class Samples {
     }
 
     await this.engine.loadLocalVoice(voiceId, targetLang);
-    this.engine.storage = await inspectModelCache();
-    this.engine.report.emitState({ storage: this.engine.storage });
+    this.engine.modelMemory.storage = await inspectModelCache();
+    this.engine.report.emitState({ storage: this.engine.modelMemory.storage });
 
     const synth = await this.engine.runSynthesizeWav(rawSample, targetLang, voiceId, rate);
     if (synth.wavBuffer && synth.wavBuffer.byteLength > 44) {
@@ -92,12 +92,12 @@ export class Samples {
       tts: settings.ttsProvider,
       targetLang: settings.targetLang,
     });
-    const hw = this.engine.hardware ?? (await this.engine.detectHardware());
+    const hw = this.engine.modelMemory.hardware ?? (await this.engine.modelMemory.detectHardware());
     const needLocalMt = settings.mtProvider === 'local';
     const needLocalTts = settings.ttsProvider === 'local';
     if (needLocalMt || needLocalTts) {
-      await this.engine.mtWorker.ensure();
-      const info = await this.engine.mtWorker.call<{ espeakVoice: string }>({
+      await this.engine.loader.mtWorker.ensure();
+      const info = await this.engine.loader.mtWorker.call<{ espeakVoice: string }>({
         type: 'PRELOAD_MT_TTS',
         hasWebGPU: hw.hasWebGPU,
         mtModelId: settings.mtModelId,
@@ -110,8 +110,8 @@ export class Samples {
       if (needLocalTts) {
         this.engine.readyVoices.set(settings.ttsModelId, info.espeakVoice);
       }
-      this.engine.storage = await inspectModelCache();
-      this.engine.report.emitState({ storage: this.engine.storage });
+      this.engine.modelMemory.storage = await inspectModelCache();
+      this.engine.report.emitState({ storage: this.engine.modelMemory.storage });
     }
 
     const mtStart = performance.now();

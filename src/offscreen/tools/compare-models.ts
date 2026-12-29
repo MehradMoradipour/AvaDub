@@ -25,16 +25,16 @@ export class ModelComparison {
     log: TranslationLog,
     modelIds: string[]
   ): Promise<void> {
-    if (this.engine.isBusy) return;
+    if (this.engine.modelMemory.isBusy) return;
     const lines = pickLinesToCompare(log);
-    const cancelCount = this.engine.cancelCount;
+    const cancelCount = this.engine.loader.cancelCount;
     const sourceLang = log.sourceLang === 'auto' ? 'en' : log.sourceLang;
     this.setComparison({ phase: 'running', done: 0, total: lines.length * modelIds.length });
     try {
       for (const mtModelId of modelIds) {
         this.setComparison({ modelId: mtModelId });
         // Only the translation is compared, so no voice is loaded
-        await this.engine.preloadModels(
+        await this.engine.loader.preloadModels(
           {
             ...settings,
             mtProvider: 'local',
@@ -45,7 +45,7 @@ export class ModelComparison {
           false
         );
         for (const { atSec, source } of lines) {
-          if (cancelCount !== this.engine.cancelCount) throw new Error('Cancelled');
+          if (cancelCount !== this.engine.loader.cancelCount) throw new Error('Cancelled');
           const start = performance.now();
           const text = await this.engine.runTranslate(
             source,
@@ -69,7 +69,7 @@ export class ModelComparison {
       this.engine.logs.sendTranslationLog(log);
       this.setComparison({ phase: 'done' });
     } catch (err) {
-      const isCancelled = cancelCount !== this.engine.cancelCount;
+      const isCancelled = cancelCount !== this.engine.loader.cancelCount;
       if (!isCancelled) {
         this.engine.report.lastError = err instanceof Error ? err.message : String(err);
         this.engine.report.log('error', 'comparison', this.engine.report.lastError);
@@ -79,7 +79,7 @@ export class ModelComparison {
     } finally {
       if (!this.engine.isRunning) {
         this.engine.settings = settings;
-        this.engine.unloadModels();
+        this.engine.modelMemory.unloadModels();
       }
     }
   }

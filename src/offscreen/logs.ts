@@ -18,7 +18,7 @@ export class DubLogs {
 
   beginSessionRecord(): void {
     const { settings } = this.engine;
-    const hw = this.engine.hardware;
+    const hw = this.engine.modelMemory.hardware;
     this.recorder = new SessionRecorder({
       appVersion: getAppVersion(),
       preset: settings.autoMode ? 'auto' : 'manual',
@@ -66,7 +66,8 @@ export class DubLogs {
   beginTranslationLog(pack: VideoContextPack | null): void {
     this.finishTranslationLog();
     if (!this.engine.settings.developerMode) return;
-    const { settings, hardware } = this.engine;
+    const { settings } = this.engine;
+    const { hardware } = this.engine.modelMemory;
     const nameEngine = (provider: string, modelId: string) =>
       provider === 'local' ? modelId : provider;
     this.translationLog = {

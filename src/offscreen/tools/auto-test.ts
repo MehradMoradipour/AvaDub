@@ -51,19 +51,19 @@ export class AutoTest {
     memory: DeviceMemory | null,
     allowLargeDownload: boolean
   ): Promise<void> {
-    if (this.engine.isBusy) return;
-    const cancelCount = this.engine.cancelCount;
+    if (this.engine.modelMemory.isBusy) return;
+    const cancelCount = this.engine.loader.cancelCount;
     const stopIfCancelled = () => {
-      if (cancelCount !== this.engine.cancelCount) throw new Error('Cancelled');
+      if (cancelCount !== this.engine.loader.cancelCount) throw new Error('Cancelled');
     };
     try {
       const steps: AutoSteps = {
         setPhase: (phase) => this.setAuto(phase),
-        detectHardware: () => this.engine.detectHardware(),
-        isDownloaded: (modelId) => isModelInstalled(modelId, this.engine.storage),
+        detectHardware: () => this.engine.modelMemory.detectHardware(),
+        isDownloaded: (modelId) => isModelInstalled(modelId, this.engine.modelMemory.storage),
         load: async (candidate) => {
           stopIfCancelled();
-          await this.engine.preloadModels(candidate, false);
+          await this.engine.loader.preloadModels(candidate, false);
           stopIfCancelled();
         },
         measureWork: (candidate) => this.measureWork(candidate, stopIfCancelled),
@@ -82,7 +82,7 @@ export class AutoTest {
       } satisfies RuntimeMessage);
       this.setAuto('done', choice.result);
     } catch (err) {
-      if (cancelCount !== this.engine.cancelCount) {
+      if (cancelCount !== this.engine.loader.cancelCount) {
         this.setAuto('idle');
         return;
       }

@@ -62,13 +62,13 @@ export class Report {
   getStateSnapshot(): Partial<ExtensionStateSnapshot> {
     return {
       isRunning: this.engine.isRunning,
-      isDownloading: this.engine.isDownloading,
+      isDownloading: this.engine.loader.isDownloading,
       activeTabId: this.engine.activeTabId,
       status: this.status,
       statusDetail: this.statusDetail,
       lastError: this.lastError,
-      hardware: this.engine.hardware,
-      storage: this.engine.storage,
+      hardware: this.engine.modelMemory.hardware,
+      storage: this.engine.modelMemory.storage,
       models: { ...this.models },
       logs: this.logger.getAll(),
       telemetry: { ...this.telemetry },
@@ -76,7 +76,7 @@ export class Report {
       audioLevel: this.audioLevel,
       ...(this.engine.autoTest.auto && { auto: this.engine.autoTest.auto }),
       comparison: this.engine.modelComparison.comparison,
-      isMemoryLow: this.engine.isMemoryLow,
+      isMemoryLow: this.engine.modelMemory.isMemoryLow,
     };
   }
 
@@ -110,7 +110,7 @@ export class Report {
   }
 
   handleModelProgress(p: ModelProgress): void {
-    const alreadyCached = isModelInstalled(p.modelId, this.engine.storage);
+    const alreadyCached = isModelInstalled(p.modelId, this.engine.modelMemory.storage);
     const effectiveStatus = p.status === 'downloading' && alreadyCached ? 'loading' : p.status;
     const normalized: ModelProgress = { ...p, status: effectiveStatus };
 
