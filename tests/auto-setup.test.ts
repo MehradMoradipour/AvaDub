@@ -1,13 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { type AutoSteps, chooseSetup, hasRoomForModel } from '../src/offscreen/tools/auto-setup';
+import { FIREFOX_MODEL_ID, NLLB_MODEL_ID } from '../src/shared/models/model-ids';
 import { getGraphicsCardModel } from '../src/shared/models/presets';
-import { FIREFOX_MODEL_ID, NLLB_MODEL_ID } from '../src/shared/models/tiers';
-import {
-  type AvaDubSettings,
-  DEFAULT_SETTINGS,
-  type DeviceMemory,
-  type HardwareCapabilities,
-} from '../src/shared/types';
+import { type AvaDubSettings, DEFAULT_SETTINGS } from '../src/shared/settings';
+import type { DeviceMemory, HardwareCapabilities } from '../src/shared/types';
 
 const HARDWARE: HardwareCapabilities = {
   hasWebGPU: true,

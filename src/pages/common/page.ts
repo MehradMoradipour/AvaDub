@@ -1,7 +1,7 @@
 /** What the popup and the panes of the settings page share. */
 import { getTranslations, type Translations } from '../../shared/i18n';
 import { buildGitHubIssueUrl, formatLogsAsReport } from '../../shared/logs/logger';
-import type { RuntimeMessage } from '../../shared/types';
+import type { RuntimeMessage } from '../../shared/messages';
 import { getAppVersion } from '../../shared/version';
 import { redraw, send, store, sync } from './store';
 import { byId } from './ui';

@@ -7,14 +7,10 @@ import {
 import { LocalPersianEzafe } from '../engines/local/local-ezafe';
 import { LocalTranslator } from '../engines/local/local-translator';
 import { LocalTTS, resolveVoiceId, setOrtWasmBaseUrl } from '../engines/local/local-tts';
-import { isAvaVoice, setCustomModels } from '../shared/models/tiers';
-import {
-  isPersianLanguage,
-  type CustomModel,
-  type LanguageCode,
-  type ModelProgress,
-  type TargetLanguageCode,
-} from '../shared/types';
+import { isPersianLanguage, type LanguageCode, type TargetLanguageCode } from '../shared/languages';
+import { isAvaVoice, setCustomModels } from '../shared/models/find-model';
+import type { CustomModel } from '../shared/models/model-option';
+import type { ModelProgress } from '../shared/types';
 
 export type WorkerRequest =
   | { id: number; type: 'INIT_ENV'; wasmBaseUrl: string }

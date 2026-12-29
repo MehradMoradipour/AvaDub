@@ -1,7 +1,7 @@
 import { inspectModelCache } from '../../engines/files/model-cache';
 import { isModelInstalled } from '../../shared/models/model-needs';
 import { getVoicePool } from '../../shared/models/speaker-voices';
-import type { AvaDubSettings } from '../../shared/types';
+import type { AvaDubSettings } from '../../shared/settings';
 import type { Engine } from '../engine';
 import { WorkerChannel } from './worker-channel';
 

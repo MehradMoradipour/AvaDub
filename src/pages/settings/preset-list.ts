@@ -7,7 +7,7 @@ import {
   PRESETS,
   recommendLevel,
 } from '../../shared/models/presets';
-import { pickSetup } from '../../shared/types';
+import { pickSetup } from '../../shared/settings';
 import { element, onClick, text } from '../common/page';
 import { save, store } from '../common/store';
 import { byId, formatSize } from '../common/ui';

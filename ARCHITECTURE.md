@@ -4,8 +4,8 @@ AvaDub is a **Chrome/Brave Manifest V3** extension designed to keep audio I/O sm
 
 ```mermaid
 flowchart LR
-  Quick["quick.html / quick.ts\n(Toolbar popup: languages, output,\nStart/Stop, volumes, status)"] <--> SW
-  Popup["popup.html / popup.ts\n(Settings page: General, Sound, Models,\nAPI Keys, Word List, Activity, Help)"] <--> SW["service-worker.ts\n(Tab Capture, State Sync,\nSettings Persistence)"]
+  Quick["quick.html (pages/popup/)\n(Toolbar popup: languages, output,\nStart/Stop, volumes, status)"] <--> SW
+  Popup["popup.html (pages/settings/)\n(Settings page: General, Sound, Models,\nAPI Keys, Word List, Activity, Help)"] <--> SW["service-worker.ts\n(Tab Capture, State Sync,\nSettings Persistence)"]
   SW <--> Offscreen["offscreen.html / offscreen.ts\n(AudioContext, Silero VAD v5, Voice per Speaker,\n45s Look-Ahead Scheduler, 429 Breaker,\nPlayback Queue, Piper Phonemizer)"]
   Offscreen <--> AsrW["asrWorker (ai-worker.ts)\n(Whisper WebGPU/WASM)"]
   Offscreen <--> MtW["mtWorker (ai-worker.ts)\n(Mozilla translator, WebLLM Gemma 4,\nNLLB-200, tiny-ava voices, Ezafe ALBERT ONNX,\nPiper VITS)"]
@@ -18,12 +18,9 @@ flowchart LR
 
 | Directory / File | Responsibility |
 | :--- | :--- |
-| `src/popup/quick.*` | Toolbar popup on one screen: languages, output mode, Start/Stop, dub and original volume, number of speakers, one plain status line (`src/shared/status-text.ts`) |
-| `src/popup/popup.*` | Settings page in its own tab, with a sidebar of 7 panes: General, Sound & Voice, Models, API Keys, Word List, Activity, Help & About. It draws the setup list from `src/shared/models/presets.ts` |
-| `src/pages/settings/panes.ts`, `model-choice.ts`, `preset-list.ts`, `downloads.ts`, `activity.ts` | Parts of the settings page: which pane is open, the model or service for each step, the ready setups, missing and stored models, and the current work with usage and log |
-| `src/pages/settings/auto-card.ts`, `own-models.ts`, `developer.ts`, `page.ts` | Parts of the settings page: the Auto test and its result, models added with a link, the translation log with the model comparison, and the helpers that all panes share |
-| `src/pages/common/live.ts`, `banners.ts` | On both pages: the last lines and what the app does now, and the messages about the first download and new versions |
-| `src/popup/ui.*`, `store.ts`, `typography.ts` | Shared by both pages: colors for light and dark mode, controls, and the settings and state they show. In the HTML, `data-t` names the text of an element and `data-setting` the setting of a control |
+| `src/pages/popup/` | Toolbar popup on one screen (`quick.*`): languages, output mode, Start/Stop, dub and original volume, number of speakers, one plain status line (`src/shared/status-text.ts`) |
+| `src/pages/settings/` | Settings page in its own tab (`settings.*`), with a sidebar of 7 panes: General, Sound & Voice, Models, API Keys, Word List, Activity, Help & About. One file for each part: which pane is open (`panes.ts`), the model or service for each step (`model-choice.ts`), the ready setups (`preset-list.ts`), missing and stored models (`downloads.ts`), the Auto test and its result (`auto-card.ts`), models added with a link (`own-models.ts`), the current work with usage and log (`activity.ts`), the translation log with the model comparison (`developer.ts`) |
+| `src/pages/common/` | Shared by both pages: colors for light and dark mode and controls (`ui.*`), settings and state (`store.ts`), helpers (`page.ts`), the last lines and what the app does now (`live.ts`), the messages about the first download and new versions (`banners.ts`). In the HTML, `data-t` names the text of an element and `data-setting` the setting of a control |
 | `src/background/service-worker.ts` | Wakes up for each event, restores the state first (the browser stops this script often) and refuses what a website may not ask |
 | `src/background/messages.ts`, `state.ts`, `settings.ts` | What each message does; the state the pages show and the badge; the saved settings and the change of older ones |
 | `src/background/dub-session.ts`, `engine-page.ts`, `video-tab.ts`, `save-logs.ts` | Start and stop with `tabCapture` and its recovery; the hidden page of the engine; messages, sound and captions of the video tab (`yt-bridge.js`); the lines for the export and the saved logs |
@@ -34,13 +31,17 @@ flowchart LR
 | `src/offscreen/voices/` | `voice-director.ts` decides who speaks and which voice this person gets in the dub. `voice-choice.ts` gets these voices and the speaker model ready |
 | `src/offscreen/tools/` | The Auto setup (`auto-test.ts`, `auto-setup.ts`, `graphics-speed.ts`), the comparison of translation models, the voice sample and the example |
 | `src/offscreen/report.ts`, `logs.ts` | State, live numbers and log for the pages. Session log and translation log |
-| `src/workers/speaker-worker.ts` | Voice prints from the CAM++ speaker model, in a worker of its own |
-| `src/workers/ai-worker.ts` | Isolated off-thread inference for Whisper, the Mozilla translator, WebLLM language models, NLLB-200, the tiny-ava voices, Neural Ezafe ALBERT ONNX, and Piper VITS ONNX |
+| `src/workers/` | The AI models run here, beside the engine. `ai-worker.ts`: Whisper, the Mozilla translator, WebLLM language models, NLLB-200, the tiny-ava voices, Neural Ezafe ALBERT ONNX and Piper VITS ONNX. `speaker-worker.ts`: voice prints from the CAM++ speaker model |
 | `native/translator/` | Small Rust wrapper around `fxtranslate`. `build.sh` compiles it to `public/wasm/translator.wasm`, which is committed, so a normal build needs no Rust |
-| `src/engines/` | Pluggable engines: `local-asr.ts`, `local-translator.ts`, `firefox-translator.ts`, `local-tts.ts`, `ava-voice.ts` (the small Persian voices), `local-ezafe.ts`, `local-speaker.ts`, `gemini-engine.ts`, `cloud-providers.ts`, `mimic-voice.ts` (voices in the Mimic 3 format), `patient-fetch.ts` (asks a busy model host again), `model-cache.ts`, `model-link.ts` (checks the link of a model that the user adds), `opfs.ts` (kept model files) |
+| `src/engines/local/` | One file for each kind of local model: `local-asr.ts`, `local-translator.ts`, `firefox-translator.ts`, `local-tts.ts`, `ava-voice.ts` (the small Persian voices), `mimic-voice.ts` (voices in the Mimic 3 format), `local-ezafe.ts`, `local-speaker.ts` |
+| `src/engines/online/` | `gemini-engine.ts` and `cloud-providers.ts` (OpenAI, Azure, ElevenLabs) |
+| `src/engines/files/` | Model files: `patient-fetch.ts` (asks a busy model host again), `model-cache.ts`, `opfs.ts` (kept model files), `model-link.ts` (checks the link of a model that the user adds) |
 | `src/audio/` | Pure audio DSP: `silero-vad.ts`, `vad-chunker.ts` (16 kHz resampler + hysteresis + auto-fit rate), `voice-gender.ts` (autocorrelation F0 Male/Female detector), `speaker-features.ts` + `speaker-tracker.ts` (tell people apart by their voice prints), `audio-history.ts` (last 10 s of video sound), `playback-queue.ts` |
 | `src/content/` & `public/yt-bridge.js` | The part on the video page: `content.ts` receives the messages, `subtitle-box.ts` and `subtitle-style.ts` show the subtitles and buttons (Shadow DOM, RTL/LTR, can be moved), `video.ts` reports position and speed of the `<video>` and pauses it, `youtube.ts` gets the captions through the `/api/timedtext` `json3` bridge and notices the next video |
-| `src/shared/` | Shared types & 16 languages (`types.ts`), model lists (`tiers.ts`), setups (`presets.ts`), Mozilla's language pairs (`firefox-models.ts`), translation log (`translation-log.ts`), Iranian vs Dari G2P/colloquializer (`persian.ts`, `persian-g2p.ts`), dialect-locked prompts (`prompts.ts`), FA/EN i18n (`i18n.ts`), SRT/VTT exporter, transcript parser, diagnostic ring logger |
+| `src/shared/models/` | One list for each kind of model (`listening-models.ts`, `translation-models.ts`, `voice-models.ts`, `online-models.ts`), `find-model.ts` (looks a model up, also the added ones), setups (`presets.ts`), what a model needs (`model-needs.ts`), Mozilla's language pairs (`firefox-models.ts`) |
+| `src/shared/persian/` | Text for the voices: Iranian vs Dari reading rules (`persian.ts`, `persian-g2p.ts`), the sounds of frequent words (`word-sounds.ts`), spoken Persian (`spoken-persian.ts`) |
+| `src/shared/captions/`, `logs/` | Reading captions, SRT/VTT exporter. Diagnostic ring logger, session log, translation log |
+| `src/shared/` | `settings.ts` (all settings and their defaults), `messages.ts` (every message between the parts), `types.ts` (state and results), `languages.ts` (16 languages), dialect-locked prompts (`prompts.ts`), FA/EN texts (`i18n.ts`), word list of the user (`glossary.ts`), small helpers |
 | `scripts/` | Download of the built-in translation model (`fetch-translation-model.mjs`), MV3 bundle & CSP verifier (`verify-dist.mjs`), `.zip` packager (`zip-dist.mjs`), PNG icon generator |
 
 ## Start of a Session

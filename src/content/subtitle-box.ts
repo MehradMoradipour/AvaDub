@@ -1,7 +1,9 @@
 import { exportSubtitlesToSrt } from '../shared/captions/subtitles-export';
+import type { RuntimeMessage } from '../shared/messages';
 import type { PageSettings } from '../shared/page-settings';
 import { detectTextDirection, isRtlLanguage } from '../shared/persian/persian';
-import type { OutputMode, RuntimeMessage, SessionStatus, SubtitlePayload } from '../shared/types';
+import type { OutputMode } from '../shared/settings';
+import type { SessionStatus, SubtitlePayload } from '../shared/types';
 import { OVERLAY_FONT_STACKS, OVERLAY_SIZE_PRESETS, SUBTITLE_BOX_CSS } from './subtitle-style';
 
 const HOST_ID = 'avadub-subtitle-overlay-host';

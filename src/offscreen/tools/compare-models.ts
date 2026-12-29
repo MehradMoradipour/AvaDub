@@ -1,3 +1,4 @@
+import type { LanguageCode, TargetLanguageCode } from '../../shared/languages';
 import {
   addTranslation,
   type ComparisonState,
@@ -5,7 +6,7 @@ import {
   pickLinesToCompare,
   type TranslationLog,
 } from '../../shared/logs/translation-log';
-import type { AvaDubSettings, LanguageCode, TargetLanguageCode } from '../../shared/types';
+import type { AvaDubSettings } from '../../shared/settings';
 import type { Engine } from '../engine';
 
 /** Translates the lines of the last video with several models, for the developer mode. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pcmToWavBuffer } from '../src/engines/local/local-tts';
+import { pcmToWavBuffer } from '../src/audio/wav';
 import { wrapPcm16ToWav } from '../src/engines/online/gemini-engine';
 import { getDirection, getTranslations, I18N } from '../src/shared/i18n';
 

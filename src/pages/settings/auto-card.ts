@@ -1,7 +1,8 @@
 /** The card below the setup list: tests this computer and says what Auto found and changed. */
 import { findPreset } from '../../shared/models/presets';
+import type { Setup } from '../../shared/settings';
 import { getDownloadPercent } from '../../shared/status-text';
-import type { AutoPhase, AutoResult, PipelineStage, Setup } from '../../shared/types';
+import type { AutoPhase, AutoResult, PipelineStage } from '../../shared/types';
 import { describeStage } from '../common/live';
 import { createButton, createText, element, hasChanged, run, showNote, text } from '../common/page';
 import { isAutoRunning, store } from '../common/store';

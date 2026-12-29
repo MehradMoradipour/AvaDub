@@ -1,25 +1,24 @@
 import type {
   AsrProvider,
   AvaDubSettings,
-  DeviceMemory,
-  HardwareCapabilities,
   MtProvider,
   OutputMode,
   TtsProvider,
   UiLanguage,
-} from '../types';
+} from '../settings';
+import type { DeviceMemory, HardwareCapabilities } from '../types';
+import { getVoiceForLanguage } from './find-model';
 import {
   ACCURATE_LISTENING_MODEL_ID,
   BEST_LISTENING_MODEL_ID,
   FIREFOX_MODEL_ID,
-  getVoiceForLanguage,
   GEMMA_2_MODEL_ID,
   GEMMA_MODEL_ID,
   GEMMA_OLDER_GPU_MODEL_ID,
   LISTENING_MODEL_ID,
   NLLB_MODEL_ID,
   TINY_LISTENING_MODEL_ID,
-} from './tiers';
+} from './model-ids';
 
 /** One choice in the setup list. The settings page draws the list from this data. */
 export interface ModelPreset {

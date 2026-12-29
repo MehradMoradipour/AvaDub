@@ -1,5 +1,5 @@
 import { defineConfig } from '@playwright/test';
-import type { AvaDubSettings } from './src/shared/types';
+import type { AvaDubSettings } from './src/shared/settings';
 
 const TWO_MINUTES = 120_000;
 

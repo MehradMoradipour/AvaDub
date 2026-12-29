@@ -1,4 +1,4 @@
-import type { RuntimeMessage, VideoControlAction } from '../../shared/types';
+import type { RuntimeMessage, VideoControlAction } from '../../shared/messages';
 import type { Engine } from '../engine';
 
 /** Where the video is and how fast it plays. Also lets it wait and go on. */

@@ -1,7 +1,7 @@
 /** The settings page without models: every control is stored, shown again and answers a click. */
 import type { Page } from '@playwright/test';
-import { GEMMA_2_MODEL_ID } from '../../src/shared/models/tiers';
-import { DEFAULT_SETTINGS, type AvaDubSettings } from '../../src/shared/types';
+import { GEMMA_2_MODEL_ID } from '../../src/shared/models/model-ids';
+import { type AvaDubSettings, DEFAULT_SETTINGS } from '../../src/shared/settings';
 import { expect, test } from '../fixtures';
 
 const PANES = ['general', 'sound', 'models', 'keys', 'words', 'activity', 'help'];

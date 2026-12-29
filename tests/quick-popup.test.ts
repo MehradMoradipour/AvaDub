@@ -3,16 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isYouTubeUrl } from '../src/shared/captions/transcript';
 import { getTranslations } from '../src/shared/i18n';
 import { NO_COMPARISON } from '../src/shared/logs/translation-log';
+import type { RuntimeMessage } from '../src/shared/messages';
+import { findModelOption } from '../src/shared/models/find-model';
+import { NLLB_MODEL_ID } from '../src/shared/models/model-ids';
 import { getMissingModels } from '../src/shared/models/model-needs';
-import { findModelOption, NLLB_MODEL_ID, SPEAKER_MODEL_OPTION } from '../src/shared/models/tiers';
+import { SPEAKER_MODEL_OPTION } from '../src/shared/models/voice-models';
+import { type AvaDubSettings, DEFAULT_SETTINGS } from '../src/shared/settings';
 import { describeStatus, STATUS_DETAIL } from '../src/shared/status-text';
-import {
-  DEFAULT_SETTINGS,
-  type AvaDubSettings,
-  type ExtensionStateSnapshot,
-  type RuntimeMessage,
-  type SpeakerInfo,
-} from '../src/shared/types';
+import type { ExtensionStateSnapshot, SpeakerInfo } from '../src/shared/types';
 
 const t = getTranslations('en');
 const approxMB = (id: string) => findModelOption(id)?.approxMB ?? 0;

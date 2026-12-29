@@ -1,9 +1,6 @@
+import type { LanguageCode, TargetLanguageCode } from './languages';
 import type { TranslationPromptContext } from './prompts';
-import type {
-  LanguageCode,
-  ModelProgress,
-  TargetLanguageCode,
-} from './types';
+import type { ModelProgress } from './types';
 export { buildTtsTranslationSystemPrompt } from './prompts';
 export type { TranslationPromptContext } from './prompts';
 

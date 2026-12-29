@@ -1,7 +1,7 @@
 import { resolveVoiceId } from '../../engines/local/local-tts';
+import { isPersianLanguage, type TargetLanguageCode } from '../../shared/languages';
 import { getVoicePool, pickSubstitute } from '../../shared/models/speaker-voices';
-import type { TargetLanguageCode, TtsProvider } from '../../shared/types';
-import { isPersianLanguage } from '../../shared/types';
+import type { TtsProvider } from '../../shared/settings';
 import type { Engine } from '../engine';
 import { WorkerChannel } from '../models/worker-channel';
 import { VoiceDirector } from './voice-director';

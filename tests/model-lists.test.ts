@@ -1,19 +1,17 @@
 import { prebuiltAppConfig } from '@mlc-ai/web-llm';
 import { describe, expect, it } from 'vitest';
+import { NLLB_LANG_CODES, SOURCE_LANGUAGE_LIST, WHISPER_LANG_NAMES } from '../src/shared/languages';
 import {
-  ASR_MODEL_OPTIONS,
   findModelOption,
   getDownloadableModels,
-  FIREFOX_MODEL_ID,
   getVoiceForLanguage,
-  MT_MODEL_OPTIONS,
-  NLLB_LANG_CODES,
   resolveEffectiveDevice,
-  SOURCE_LANGUAGE_LIST,
-  TTS_MODEL_OPTIONS,
-  WHISPER_LANG_NAMES,
-} from '../src/shared/models/tiers';
-import { DEFAULT_SETTINGS } from '../src/shared/types';
+} from '../src/shared/models/find-model';
+import { ASR_MODEL_OPTIONS } from '../src/shared/models/listening-models';
+import { FIREFOX_MODEL_ID } from '../src/shared/models/model-ids';
+import { MT_MODEL_OPTIONS } from '../src/shared/models/translation-models';
+import { TTS_MODEL_OPTIONS } from '../src/shared/models/voice-models';
+import { DEFAULT_SETTINGS } from '../src/shared/settings';
 
 describe('Model lists', () => {
   it('gracefully falls back from webgpu to wasm when WebGPU is unavailable', () => {

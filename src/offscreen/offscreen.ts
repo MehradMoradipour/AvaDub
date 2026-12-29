@@ -1,5 +1,5 @@
+import type { RuntimeMessage } from '../shared/messages';
 import { isOwnPage } from '../shared/own-page';
-import type { RuntimeMessage } from '../shared/types';
 import { Engine } from './engine';
 
 const engine = new Engine();

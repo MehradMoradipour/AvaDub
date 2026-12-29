@@ -9,11 +9,10 @@ import {
 } from '../../engines/online/cloud-providers';
 import { geminiSynthesizeSpeech } from '../../engines/online/gemini-engine';
 import { applyGlossaryPronunciation } from '../../shared/glossary';
-import { isAvaVoice } from '../../shared/models/tiers';
+import { isPersianLanguage, type TargetLanguageCode } from '../../shared/languages';
+import { isAvaVoice } from '../../shared/models/find-model';
 import { preparePersianForReading, preparePersianForTts } from '../../shared/persian/persian';
 import { stripPersianDiacritics } from '../../shared/persian/persian-g2p';
-import type { TargetLanguageCode } from '../../shared/types';
-import { isPersianLanguage } from '../../shared/types';
 import type { Engine } from '../engine';
 import { phonemizeText } from './phonemes';
 

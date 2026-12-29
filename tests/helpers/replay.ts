@@ -1,15 +1,13 @@
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 import { detectSpeakerGender } from '../../src/audio/voice-gender';
 import { pcmToWavBuffer } from '../../src/audio/wav';
-import {
-  DEFAULT_SETTINGS,
-  type AvaDubSettings,
-  type DeviceMemory,
-  type ExtensionStateSnapshot,
-  type PipelineStage,
-  type RuntimeMessage,
-  type SpeakerInfo,
-  type VideoSyncPayload,
+import type { RuntimeMessage, VideoSyncPayload } from '../../src/shared/messages';
+import { type AvaDubSettings, DEFAULT_SETTINGS } from '../../src/shared/settings';
+import type {
+  DeviceMemory,
+  ExtensionStateSnapshot,
+  PipelineStage,
+  SpeakerInfo,
 } from '../../src/shared/types';
 
 /** Plays a made-up video against the real dub engine. Only models and browser are replaced. */

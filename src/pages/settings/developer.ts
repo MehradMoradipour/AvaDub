@@ -1,7 +1,7 @@
 /** Developer mode in the Activity pane: the translation log and the model comparison. */
 import { TRANSLATION_LOG_STORAGE_KEY } from '../../shared/logs/translation-log';
 import { isModelInstalled, lacksGraphicsCard } from '../../shared/models/model-needs';
-import type { SelectableModelOption } from '../../shared/models/tiers';
+import type { SelectableModelOption } from '../../shared/models/model-option';
 import { createText, element, getLabel, hasChanged, run, showNote, text } from '../common/page';
 import { redraw, save, store } from '../common/store';
 import { byId, formatSize } from '../common/ui';

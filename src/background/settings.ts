@@ -1,14 +1,10 @@
+import { findModelOption, getVoiceForLanguage, setCustomModels } from '../shared/models/find-model';
+import { NLLB_MODEL_ID, OLD_MANA_VOICE } from '../shared/models/model-ids';
 import {
-  findModelOption,
   GEMINI_TEXT_MODEL_OPTIONS,
   GEMINI_TTS_MODEL_OPTIONS,
-  getVoiceForLanguage,
-  NLLB_MODEL_ID,
-  OLD_MANA_VOICE,
-  setCustomModels,
-} from '../shared/models/tiers';
-import type { AvaDubSettings } from '../shared/types';
-import { DEFAULT_SETTINGS, SETTINGS_STORAGE_KEY } from '../shared/types';
+} from '../shared/models/online-models';
+import { type AvaDubSettings, DEFAULT_SETTINGS, SETTINGS_STORAGE_KEY } from '../shared/settings';
 
 const OLD_DEFAULT_MT_MODEL_ID = NLLB_MODEL_ID;
 

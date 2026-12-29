@@ -1,12 +1,8 @@
 import type { TimedSentenceCue, VideoContextPack } from '../../shared/captions/transcript';
+import type { RuntimeMessage, VideoSyncPayload } from '../../shared/messages';
 import { getVoicePool, pickSubstitute } from '../../shared/models/speaker-voices';
 import { STATUS_DETAIL } from '../../shared/status-text';
-import type {
-  DeviceMemory,
-  RuntimeMessage,
-  SubtitlePayload,
-  VideoSyncPayload,
-} from '../../shared/types';
+import type { DeviceMemory, SubtitlePayload } from '../../shared/types';
 import type { Engine } from '../engine';
 import { DECIDE_MS, type HeardLine } from '../voices/voice-director';
 import { type RenderedLookAheadCue } from './lookahead-scheduler';

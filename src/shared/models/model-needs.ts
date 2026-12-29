@@ -1,18 +1,10 @@
-import type {
-  AvaDubSettings,
-  HardwareCapabilities,
-  PipelineStage,
-  StorageInventory,
-} from '../types';
+import type { AvaDubSettings } from '../settings';
+import type { HardwareCapabilities, PipelineStage, StorageInventory } from '../types';
+import { findModelOption, getFilesId, getRunningModelId } from './find-model';
 import { getFirefoxModelId, getTranslationRoute } from './firefox-models';
+import { FIREFOX_MODEL_ID } from './model-ids';
 import { getVoicePool } from './speaker-voices';
-import {
-  FIREFOX_MODEL_ID,
-  findModelOption,
-  getFilesId,
-  getRunningModelId,
-  SPEAKER_MODEL_OPTION,
-} from './tiers';
+import { SPEAKER_MODEL_OPTION } from './voice-models';
 
 /** The small translator reaches other languages through English, with one more model. */
 function getTranslationModelIds({ mtModelId, sourceLang, targetLang }: AvaDubSettings): string[] {

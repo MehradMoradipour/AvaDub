@@ -1,4 +1,4 @@
-import type { LanguageCode } from '../types';
+import type { LanguageCode } from '../languages';
 
 export interface ChromeTranslatorSession {
   translate(input: string): Promise<string>;

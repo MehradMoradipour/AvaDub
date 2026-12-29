@@ -1,5 +1,6 @@
+import type { AvaDubSettings } from '../shared/settings';
 import { STATUS_DETAIL } from '../shared/status-text';
-import type { AvaDubSettings, DeviceMemory } from '../shared/types';
+import type { DeviceMemory } from '../shared/types';
 import { resolveCaptionLang } from './dub/source-language';
 import type { Engine } from './engine';
 

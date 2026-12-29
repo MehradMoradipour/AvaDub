@@ -1,4 +1,5 @@
-import { isPersianLanguage, type AvaDubSettings, type TtsProvider } from '../types';
+import { isPersianLanguage } from '../languages';
+import type { AvaDubSettings, TtsProvider } from '../settings';
 import { ELEVENLABS_VOICES } from './cloud-catalog';
 
 export type VoiceGender = 'female' | 'male';

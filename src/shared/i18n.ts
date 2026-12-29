@@ -1,4 +1,5 @@
-import type { LanguageCode, UiLanguage } from './types';
+import type { LanguageCode } from './languages';
+import type { UiLanguage } from './settings';
 
 const EN = {
   appName: 'AvaDub',

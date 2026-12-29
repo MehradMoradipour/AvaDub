@@ -1,4 +1,4 @@
-import type { LanguageCode } from '../types';
+import type { LanguageCode } from '../languages';
 
 /** Mozilla's public storage for the translation models that Firefox uses. */
 const MODEL_BASE_URL =

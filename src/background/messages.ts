@@ -1,8 +1,9 @@
 import { readDeviceMemory } from '../shared/device-memory';
 import { TRANSLATION_LOG_STORAGE_KEY, type TranslationLog } from '../shared/logs/translation-log';
+import type { RuntimeMessage } from '../shared/messages';
 import { checkPageChange, pickPageSettings } from '../shared/page-settings';
-import type { RuntimeMessage, SubtitlePayload } from '../shared/types';
-import { mergeAuto, pickSetup } from '../shared/types';
+import { pickSetup } from '../shared/settings';
+import { mergeAuto, type SubtitlePayload } from '../shared/types';
 import { applySettings, resetSpeakerCount, startDubbing, stopDubbing } from './dub-session';
 import {
   ensureOffscreenDocument,

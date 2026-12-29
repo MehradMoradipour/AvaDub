@@ -1,7 +1,7 @@
 import { openaiTranslateText } from '../../engines/online/cloud-providers';
 import { geminiTranslateText } from '../../engines/online/gemini-engine';
 import { mergeGlossaryTerms, translateWithGlossary } from '../../shared/glossary';
-import type { LanguageCode, TargetLanguageCode } from '../../shared/types';
+import type { LanguageCode, TargetLanguageCode } from '../../shared/languages';
 import type { Engine } from '../engine';
 import { WorkerResetError } from '../models/worker-channel';
 

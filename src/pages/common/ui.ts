@@ -1,5 +1,5 @@
 import { getDirection, type Translations } from '../../shared/i18n';
-import type { AvaDubSettings, StageProvider, UiLanguage } from '../../shared/types';
+import type { AvaDubSettings, StageProvider, UiLanguage } from '../../shared/settings';
 import { save, store } from './store';
 import { applyTypographySettings } from './typography';
 

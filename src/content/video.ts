@@ -1,4 +1,4 @@
-import type { RuntimeMessage, VideoControlAction, VideoSyncPayload } from '../shared/types';
+import type { RuntimeMessage, VideoControlAction, VideoSyncPayload } from '../shared/messages';
 
 /** Whether AvaDub dubs the video of this page. */
 export let isSessionActiveOnTab = false;

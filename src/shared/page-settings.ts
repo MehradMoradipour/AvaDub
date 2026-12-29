@@ -1,4 +1,4 @@
-import type { AvaDubSettings } from './types';
+import type { AvaDubSettings } from './settings';
 
 /**
  * What the part of AvaDub on the video page knows about the settings. It runs in the process of a

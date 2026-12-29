@@ -1,5 +1,5 @@
-import type { ExtensionStateSnapshot, RuntimeMessage } from '../shared/types';
-import { mergeAuto } from '../shared/types';
+import type { RuntimeMessage } from '../shared/messages';
+import { type ExtensionStateSnapshot, mergeAuto } from '../shared/types';
 import { loadSettings } from './settings';
 import { state, updateBadge, updateState } from './state';
 

@@ -1,5 +1,6 @@
 import type { ModelRecord } from '@mlc-ai/web-llm';
-import type { CustomModel, UiLanguage } from '../../shared/types';
+import type { CustomModel } from '../../shared/models/model-option';
+import type { UiLanguage } from '../../shared/settings';
 
 const HUB = 'https://huggingface.co';
 

@@ -1,4 +1,5 @@
-import type { CustomModel, ModelProgress } from '../../shared/types';
+import type { CustomModel } from '../../shared/models/model-option';
+import type { ModelProgress } from '../../shared/types';
 import type { WorkerRequest, WorkerResponse } from '../../workers/ai-worker';
 import type { SpeakerWorkerRequest } from '../../workers/speaker-worker';
 

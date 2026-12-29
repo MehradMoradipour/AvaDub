@@ -1,4 +1,5 @@
-import type { PipelineStage, UiLanguage } from '../types';
+import type { UiLanguage } from '../settings';
+import type { PipelineStage } from '../types';
 
 type Text = Record<UiLanguage, string>;
 

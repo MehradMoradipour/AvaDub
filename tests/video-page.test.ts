@@ -1,7 +1,8 @@
 // @vitest-environment-options { "url": "https://www.youtube.com/watch?v=first" }
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SubtitleOverlay } from '../src/content/subtitle-box';
-import { DEFAULT_SETTINGS, type RuntimeMessage } from '../src/shared/types';
+import type { RuntimeMessage } from '../src/shared/messages';
+import { DEFAULT_SETTINGS } from '../src/shared/settings';
 
 const HOST = 'avadub-subtitle-overlay-host';
 let sent: RuntimeMessage[];

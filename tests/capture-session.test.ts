@@ -1,13 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Engine } from '../src/offscreen/engine';
 import type { VideoContextPack } from '../src/shared/captions/transcript';
-import { DEFAULT_SETTINGS } from '../src/shared/types';
-import type {
-  AvaDubSettings,
-  ExtensionStateSnapshot,
-  RuntimeMessage,
-  VideoSyncPayload,
-} from '../src/shared/types';
+import type { RuntimeMessage, VideoSyncPayload } from '../src/shared/messages';
+import { type AvaDubSettings, DEFAULT_SETTINGS } from '../src/shared/settings';
+import type { ExtensionStateSnapshot } from '../src/shared/types';
 import type { WorkerRequest, WorkerResponse } from '../src/workers/ai-worker';
 
 const ai = vi.hoisted(() => ({

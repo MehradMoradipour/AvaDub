@@ -1,5 +1,6 @@
 import type { Translations } from './i18n';
-import type { ExtensionStateSnapshot, UiLanguage } from './types';
+import type { UiLanguage } from './settings';
+import type { ExtensionStateSnapshot } from './types';
 
 /** Detail texts the engine sends with its status. The popup turns them into plain sentences. */
 export const STATUS_DETAIL = {

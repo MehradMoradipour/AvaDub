@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RuntimeMessage } from '../src/shared/messages';
 import {
   type AvaDubSettings,
   DEFAULT_SETTINGS,
-  type RuntimeMessage,
   SETTINGS_STORAGE_KEY,
-} from '../src/shared/types';
+} from '../src/shared/settings';
 
 type StorageListener = (changes: Record<string, { newValue?: unknown }>, area: string) => void;
 

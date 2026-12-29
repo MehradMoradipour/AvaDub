@@ -1,5 +1,10 @@
 import { pcmToWavBuffer } from '../../audio/wav';
 import {
+  isPersianLanguage,
+  type LanguageCode,
+  type TargetLanguageCode,
+} from '../../shared/languages';
+import {
   AZURE_SPEECH_REGIONS,
   AZURE_TTS_VOICES,
   ELEVENLABS_VOICES,
@@ -11,11 +16,6 @@ import {
   buildTtsTranslationSystemPrompt,
   type TranslationPromptContext,
 } from '../../shared/prompts';
-import {
-  isPersianLanguage,
-  type LanguageCode,
-  type TargetLanguageCode,
-} from '../../shared/types';
 import { APP_VERSION } from '../../shared/version';
 export {
   AZURE_SPEECH_REGIONS,

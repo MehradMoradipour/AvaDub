@@ -1,10 +1,10 @@
 import { formatBytes } from '../../shared/format';
+import { findModelOption, getDownloadableModels } from '../../shared/models/find-model';
 import {
   DOWNLOADED_PAIRS,
   FIREFOX_MODEL_CACHE,
   getFirefoxModelId,
 } from '../../shared/models/firefox-models';
-import { findModelOption, getDownloadableModels } from '../../shared/models/tiers';
 import type { CachedModelInfo, StorageInventory } from '../../shared/types';
 export { formatBytes };
 

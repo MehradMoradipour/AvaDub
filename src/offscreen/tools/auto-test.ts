@@ -1,14 +1,8 @@
+import { isPersianLanguage } from '../../shared/languages';
+import type { RuntimeMessage } from '../../shared/messages';
 import { isModelInstalled } from '../../shared/models/model-needs';
-import type {
-  AutoPhase,
-  AutoResult,
-  AutoState,
-  AvaDubSettings,
-  DeviceMemory,
-  RuntimeMessage,
-  Setup,
-} from '../../shared/types';
-import { isPersianLanguage } from '../../shared/types';
+import type { AvaDubSettings, Setup } from '../../shared/settings';
+import type { AutoPhase, AutoResult, AutoState, DeviceMemory } from '../../shared/types';
 import type { Engine } from '../engine';
 import { type AutoSteps, chooseSetup } from './auto-setup';
 import { measureGraphicsSpeed } from './graphics-speed';

@@ -1,3 +1,4 @@
+import { isPersianLanguage } from '../../shared/languages';
 import {
   AZURE_TTS_VOICES,
   ELEVENLABS_VOICES,
@@ -5,27 +6,24 @@ import {
   OPENAI_TTS_VOICES,
 } from '../../shared/models/cloud-catalog';
 import {
+  findModelOption,
+  getFilesId,
+  getModelOptions,
+  getRunningModelId,
+} from '../../shared/models/find-model';
+import {
   getDownloadMB,
   getStageModelIds,
   isModelInstalled,
   lacksGraphicsCard,
 } from '../../shared/models/model-needs';
+import type { SelectableModelOption } from '../../shared/models/model-option';
 import {
-  findModelOption,
   GEMINI_TEXT_MODEL_OPTIONS,
   GEMINI_TTS_MODEL_OPTIONS,
-  getFilesId,
-  getModelOptions,
-  getRunningModelId,
-  type SelectableModelOption,
-} from '../../shared/models/tiers';
-import {
-  type AvaDubSettings,
-  isPersianLanguage,
-  type ModelProgress,
-  type PipelineStage,
-  type StageProvider,
-} from '../../shared/types';
+} from '../../shared/models/online-models';
+import type { AvaDubSettings, StageProvider } from '../../shared/settings';
+import type { ModelProgress, PipelineStage } from '../../shared/types';
 import { confirmDelete, getLabel, run, showNote, text } from '../common/page';
 import { redraw, store } from '../common/store';
 import {

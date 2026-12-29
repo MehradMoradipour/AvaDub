@@ -3,13 +3,10 @@ import {
   deleteSingleCachedModel,
   inspectModelCache,
 } from '../../engines/files/model-cache';
-import { FIREFOX_MODEL_ID, getFilesId } from '../../shared/models/tiers';
-import type {
-  AvaDubSettings,
-  DeviceMemory,
-  HardwareCapabilities,
-  StorageInventory,
-} from '../../shared/types';
+import { getFilesId } from '../../shared/models/find-model';
+import { FIREFOX_MODEL_ID } from '../../shared/models/model-ids';
+import type { AvaDubSettings } from '../../shared/settings';
+import type { DeviceMemory, HardwareCapabilities, StorageInventory } from '../../shared/types';
 import type { Engine } from '../engine';
 import { hasRoomForModel } from '../tools/auto-setup';
 

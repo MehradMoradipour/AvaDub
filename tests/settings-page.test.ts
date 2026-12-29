@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { completePatch } from '../src/pages/common/store';
 import { formatSize, getText } from '../src/pages/common/ui';
 import { getTranslations, type Translations } from '../src/shared/i18n';
+import { NLLB_MODEL_ID } from '../src/shared/models/model-ids';
 import { ALL_LOCAL, findPreset, isAllLocal, PRESETS, recommendLevel } from '../src/shared/models/presets';
-import { NLLB_MODEL_ID } from '../src/shared/models/tiers';
-import { DEFAULT_SETTINGS, type AvaDubSettings } from '../src/shared/types';
+import { type AvaDubSettings, DEFAULT_SETTINGS } from '../src/shared/settings';
 
 const PAGES = ['popup/quick.html', 'settings/settings.html'].map((name) =>
   fs.readFileSync(`src/pages/${name}`, 'utf8')

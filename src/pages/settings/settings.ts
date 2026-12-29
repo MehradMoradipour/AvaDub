@@ -1,13 +1,11 @@
 import { parseCustomGlossary } from '../../shared/glossary';
 import { getTranslations } from '../../shared/i18n';
+import { SOURCE_LANGUAGE_LIST, TARGET_LANGUAGE_LIST } from '../../shared/languages';
+import type { RuntimeMessage } from '../../shared/messages';
 import { AZURE_SPEECH_REGIONS } from '../../shared/models/cloud-catalog';
-import {
-  findModelOption,
-  SOURCE_LANGUAGE_LIST,
-  TARGET_LANGUAGE_LIST,
-  TTS_MODEL_OPTIONS,
-} from '../../shared/models/tiers';
-import type { RuntimeMessage, StageProvider } from '../../shared/types';
+import { findModelOption } from '../../shared/models/find-model';
+import { TTS_MODEL_OPTIONS } from '../../shared/models/voice-models';
+import type { StageProvider } from '../../shared/settings';
 import { GITHUB_RELEASE_TAG_BASE } from '../../shared/update-checker';
 import { getAppVersion } from '../../shared/version';
 import {

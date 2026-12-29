@@ -1,4 +1,4 @@
-import type { AvaDubSettings, UiFontFamily } from '../../shared/types';
+import type { AvaDubSettings, UiFontFamily } from '../../shared/settings';
 
 const UI_FONT_STACKS: Record<UiFontFamily, string> = {
   system: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Vazirmatn, Tahoma, sans-serif",

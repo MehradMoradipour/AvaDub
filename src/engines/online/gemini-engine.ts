@@ -8,14 +8,14 @@ import {
 } from '../../shared/prompts';
 import {
   ENGLISH_LANG_LABELS,
-  GEMINI_TEXT_MODEL_OPTIONS,
-  GEMINI_TTS_MODEL_OPTIONS,
-} from '../../shared/models/tiers';
-import {
   isPersianLanguage,
   type LanguageCode,
   type TargetLanguageCode,
-} from '../../shared/types';
+} from '../../shared/languages';
+import {
+  GEMINI_TEXT_MODEL_OPTIONS,
+  GEMINI_TTS_MODEL_OPTIONS,
+} from '../../shared/models/online-models';
 export { GEMINI_TTS_VOICES, wrapPcm16ToWav };
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';

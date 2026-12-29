@@ -1,10 +1,10 @@
+import type { LanguageCode } from '../../shared/languages';
 import {
   FIREFOX_MODEL_CACHE,
   getModelFiles,
   getTranslationRoute,
   type ModelPair,
 } from '../../shared/models/firefox-models';
-import type { LanguageCode } from '../../shared/types';
 
 /** Interface of public/wasm/translator.wasm, see native/translator/src/lib.rs. */
 interface TranslatorExports {

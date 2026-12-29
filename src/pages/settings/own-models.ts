@@ -1,8 +1,13 @@
 /** The part of the Models pane where people add a model with a link from Hugging Face. */
 import type { ModelLinkResult } from '../../engines/files/model-link';
+import {
+  findCustomModel,
+  findModelOption,
+  getVoiceForLanguage,
+} from '../../shared/models/find-model';
 import { MODEL_GUIDE } from '../../shared/models/model-guide';
-import { findCustomModel, findModelOption, getVoiceForLanguage } from '../../shared/models/tiers';
-import { DEFAULT_SETTINGS, type AvaDubSettings, type CustomModel } from '../../shared/types';
+import type { CustomModel } from '../../shared/models/model-option';
+import { type AvaDubSettings, DEFAULT_SETTINGS } from '../../shared/settings';
 import {
   confirmDelete,
   createButton,

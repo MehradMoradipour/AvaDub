@@ -1,13 +1,12 @@
 import { env, pipeline } from '@huggingface/transformers';
+import { type LanguageCode, WHISPER_LANG_NAMES } from '../../shared/languages';
 import {
   findModelOption,
   getRunningModelId,
   resolveEffectiveDevice,
-  WHISPER_LANG_NAMES,
-} from '../../shared/models/tiers';
+} from '../../shared/models/find-model';
 import { cleanAsrTranscript } from '../../shared/persian/persian';
 import type { ASREngine, ASRResult, ProgressCallback } from '../../shared/providers';
-import type { LanguageCode } from '../../shared/types';
 
 type AsrPipelineFn = (
   audio: Float32Array,

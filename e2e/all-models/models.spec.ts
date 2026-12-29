@@ -2,11 +2,9 @@
  * Loads every model that runs without a graphics card and uses it once. This downloads about
  * 4 GB, so it runs only on request: npm run test:e2e:models
  */
-import {
-  ASR_MODEL_OPTIONS,
-  getRunningModelId,
-  TTS_MODEL_OPTIONS,
-} from '../../src/shared/models/tiers';
+import { getRunningModelId } from '../../src/shared/models/find-model';
+import { ASR_MODEL_OPTIONS } from '../../src/shared/models/listening-models';
+import { TTS_MODEL_OPTIONS } from '../../src/shared/models/voice-models';
 import { expect, test } from '../fixtures';
 
 test.describe.configure({ mode: 'parallel' });

@@ -1,6 +1,6 @@
 import * as ort from 'onnxruntime-web/wasm';
 import { computeSpeakerFeatures, MEL_BINS } from '../../audio/speaker-features';
-import { SPEAKER_MODEL_OPTION } from '../../shared/models/tiers';
+import { SPEAKER_MODEL_OPTION } from '../../shared/models/voice-models';
 import { SPEAKER_OPFS_DIR } from '../files/model-cache';
 import { loadModelFile } from '../files/opfs';
 

@@ -1,5 +1,6 @@
+import type { RuntimeMessage } from '../shared/messages';
 import { isOwnPage } from '../shared/own-page';
-import type { AutoResult, RuntimeMessage } from '../shared/types';
+import type { AutoResult } from '../shared/types';
 import { stopDubbing } from './dub-session';
 import { syncStateFromOffscreen } from './engine-page';
 import { AUTO_RESULT_KEY, handleMessage, PAGE_MESSAGES } from './messages';

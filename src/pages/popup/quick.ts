@@ -1,7 +1,7 @@
 import { isYouTubeUrl } from '../../shared/captions/transcript';
 import { getTranslations, type Translations } from '../../shared/i18n';
+import { SOURCE_LANGUAGE_LIST, TARGET_LANGUAGE_LIST } from '../../shared/languages';
 import { getMissingModels } from '../../shared/models/model-needs';
-import { SOURCE_LANGUAGE_LIST, TARGET_LANGUAGE_LIST } from '../../shared/models/tiers';
 import { describeStatus, getDownloadPercent } from '../../shared/status-text';
 import { bindBanners, isSetupShown, loadBanners, renderBanners } from '../common/banners';
 import { bindLive, renderLive, renderSoundLevel } from '../common/live';

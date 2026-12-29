@@ -9,16 +9,13 @@ import type {
 } from '../../shared/providers';
 import {
   ENGLISH_LANG_LABELS,
-  findCustomModel,
-  findModelOption,
-  FIREFOX_MODEL_ID,
-  NLLB_LANG_CODES,
-} from '../../shared/models/tiers';
-import {
   isPersianLanguage,
   type LanguageCode,
+  NLLB_LANG_CODES,
   type TargetLanguageCode,
-} from '../../shared/types';
+} from '../../shared/languages';
+import { findCustomModel, findModelOption } from '../../shared/models/find-model';
+import { FIREFOX_MODEL_ID } from '../../shared/models/model-ids';
 import { FirefoxTranslator } from './firefox-translator';
 import {
   configureTransformersEnv,

@@ -1,12 +1,12 @@
 import { formatBytes } from '../shared/format';
 import { RingLogger } from '../shared/logs/logger';
+import type { RuntimeMessage } from '../shared/messages';
 import { isModelInstalled } from '../shared/models/model-needs';
 import type {
   ExtensionStateSnapshot,
   LiveTelemetry,
   ModelProgress,
   PipelineStage,
-  RuntimeMessage,
   SessionStatus,
 } from '../shared/types';
 import type { Engine } from './engine';

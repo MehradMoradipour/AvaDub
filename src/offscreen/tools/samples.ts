@@ -1,8 +1,12 @@
 import { inspectModelCache } from '../../engines/files/model-cache';
+import {
+  isPersianLanguage,
+  type LanguageCode,
+  type TargetLanguageCode,
+} from '../../shared/languages';
 import { preparePersianForTts } from '../../shared/persian/persian';
 import { stripPersianDiacritics } from '../../shared/persian/persian-g2p';
-import type { AvaDubSettings, LanguageCode, TargetLanguageCode } from '../../shared/types';
-import { isPersianLanguage } from '../../shared/types';
+import type { AvaDubSettings } from '../../shared/settings';
 import type { Engine } from '../engine';
 
 /** The voice sample and the example of the settings page. */

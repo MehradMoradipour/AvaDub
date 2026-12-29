@@ -1,6 +1,5 @@
-import { setCustomModels } from '../shared/models/tiers';
-import type { AvaDubSettings } from '../shared/types';
-import { DEFAULT_SETTINGS } from '../shared/types';
+import { setCustomModels } from '../shared/models/find-model';
+import { type AvaDubSettings, DEFAULT_SETTINGS } from '../shared/settings';
 import { TabSound } from './capture/tab-sound';
 import { LiveDub } from './dub/live-dub';
 import { LinePlayer } from './dub/play-lines';

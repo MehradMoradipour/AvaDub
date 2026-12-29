@@ -1,16 +1,13 @@
+import { findModelOption } from '../../shared/models/find-model';
 import { findPreset, getGraphicsCardModel } from '../../shared/models/presets';
-import { findModelOption } from '../../shared/models/tiers';
+import { type AvaDubSettings, pickSetup, type Setup, type UiLanguage } from '../../shared/settings';
 import type {
   AutoChoice,
   AutoPhase,
   AutoResult,
-  AvaDubSettings,
   DeviceMemory,
   HardwareCapabilities,
-  Setup,
-  UiLanguage,
 } from '../../shared/types';
-import { pickSetup } from '../../shared/types';
 
 /**
  * Seconds of work per second of speech that Auto accepts. At 1 the dub just keeps up while

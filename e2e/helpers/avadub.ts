@@ -1,5 +1,7 @@
 import { expect, type Page } from '@playwright/test';
-import type { AvaDubSettings, ExtensionStateSnapshot, RuntimeMessage } from '../../src/shared/types';
+import type { RuntimeMessage } from '../../src/shared/messages';
+import type { AvaDubSettings } from '../../src/shared/settings';
+import type { ExtensionStateSnapshot } from '../../src/shared/types';
 import { EXTENSION_ID, openBrowser, type Browser } from './browser';
 import { Target } from './target';
 import { YOUTUBE } from './video-page';

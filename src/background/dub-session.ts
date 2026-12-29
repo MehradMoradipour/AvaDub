@@ -1,6 +1,7 @@
 import { readDeviceMemory } from '../shared/device-memory';
+import type { RuntimeMessage } from '../shared/messages';
 import { pickPageSettings } from '../shared/page-settings';
-import type { AvaDubSettings, RuntimeMessage } from '../shared/types';
+import type { AvaDubSettings } from '../shared/settings';
 import { ensureOffscreenDocument, hasOffscreenDocument } from './engine-page';
 import { storeSubtitles } from './save-logs';
 import { currentSettings, loadSettings, saveSettings } from './settings';

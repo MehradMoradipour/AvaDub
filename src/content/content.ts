@@ -1,4 +1,4 @@
-import type { RuntimeMessage } from '../shared/types';
+import type { RuntimeMessage } from '../shared/messages';
 import { SubtitleOverlay } from './subtitle-box';
 import {
   bindPrimaryVideoSync,

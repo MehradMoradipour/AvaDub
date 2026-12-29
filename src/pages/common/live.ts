@@ -1,15 +1,11 @@
 /** What the dub does right now. The popup and the Activity pane show the same parts. */
 import { exportSubtitlesToSrt, exportSubtitlesToVtt } from '../../shared/captions/subtitles-export';
 import { getTranslations, type Translations } from '../../shared/i18n';
-import { findModelOption } from '../../shared/models/tiers';
+import type { LanguageCode } from '../../shared/languages';
+import { findModelOption } from '../../shared/models/find-model';
 import { isRtlLanguage } from '../../shared/persian/persian';
-import type {
-  LanguageCode,
-  LiveStep,
-  PipelineStage,
-  Setup,
-  SubtitlePayload,
-} from '../../shared/types';
+import type { Setup } from '../../shared/settings';
+import type { LiveStep, PipelineStage, SubtitlePayload } from '../../shared/types';
 import { element, getLabel, hasChanged, showNote } from './page';
 import { send, store } from './store';
 import { byId, formatMemory } from './ui';

@@ -1,16 +1,13 @@
 import { readDeviceMemory } from '../../shared/device-memory';
+import type { RuntimeMessage } from '../../shared/messages';
+import { type AvaDubSettings, DEFAULT_SETTINGS, SETTINGS_STORAGE_KEY } from '../../shared/settings';
+import { type DeviceMemory, type ExtensionStateSnapshot, mergeAuto } from '../../shared/types';
 import {
-  DEFAULT_SETTINGS,
   isPersianLanguage,
-  mergeAuto,
-  SETTINGS_STORAGE_KEY,
-  type AvaDubSettings,
-  type DeviceMemory,
-  type ExtensionStateSnapshot,
-  type RuntimeMessage,
+  TARGET_LANGUAGE_LIST,
   type TargetLanguageCode,
-} from '../../shared/types';
-import { getVoiceForLanguage, setCustomModels, TARGET_LANGUAGE_LIST } from '../../shared/models/tiers';
+} from '../../shared/languages';
+import { getVoiceForLanguage, setCustomModels } from '../../shared/models/find-model';
 
 const FALLBACK_SYNC_MS = 1500;
 const RECENT_LINES = 8;

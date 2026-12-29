@@ -2,23 +2,18 @@ import * as ort from 'onnxruntime-web/wasm';
 import { pcmToWavBuffer } from '../../audio/wav';
 import { preparePersianForTts } from '../../shared/persian/persian';
 import { toMimicSounds } from './mimic-voice';
-export { pcmToWavBuffer };
 import type {
   ProgressCallback,
   TTSAudioOutput,
   TTSEngine,
 } from '../../shared/providers';
-import {
-  isPersianLanguage,
-  type TargetLanguageCode,
-} from '../../shared/types';
+import { isPersianLanguage, type TargetLanguageCode } from '../../shared/languages';
+import { findCustomModel, isAvaVoice } from '../../shared/models/find-model';
 import {
   DEFAULT_ENGLISH_VOICE,
   DEFAULT_PERSIAN_VOICE,
-  findCustomModel,
-  isAvaVoice,
   OLD_MANA_VOICE,
-} from '../../shared/models/tiers';
+} from '../../shared/models/model-ids';
 import { AvaVoice } from './ava-voice';
 import { PIPER_OPFS_DIR } from '../files/model-cache';
 import { loadModelFile } from '../files/opfs';

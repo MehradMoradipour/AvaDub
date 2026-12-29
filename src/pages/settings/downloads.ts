@@ -1,6 +1,6 @@
 import { getTranslations } from '../../shared/i18n';
+import { findModelOption } from '../../shared/models/find-model';
 import { getMissingModels } from '../../shared/models/model-needs';
-import { findModelOption } from '../../shared/models/tiers';
 import { describeStatus, getDownloadPercent } from '../../shared/status-text';
 import {
   confirmDelete,

@@ -5,7 +5,7 @@ import { SpeakerTracker } from '../src/audio/speaker-tracker';
 import { getWavDurationMs, pcmToWavBuffer } from '../src/audio/wav';
 import { VoiceDirector } from '../src/offscreen/voices/voice-director';
 import { getVoicePool, pickSubstitute, pickVoice } from '../src/shared/models/speaker-voices';
-import { DEFAULT_SETTINGS } from '../src/shared/types';
+import { DEFAULT_SETTINGS } from '../src/shared/settings';
 
 /** Voice prints of three clearly different people. */
 const [ANNA, BEN, CARL] = [0, 1, 2].map((axis) =>

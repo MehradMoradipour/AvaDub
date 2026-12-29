@@ -1,6 +1,6 @@
 import * as ort from 'onnxruntime-web/wasm';
 import { pcmToWavBuffer } from '../../audio/wav';
-import { AVA_MODEL_ID } from '../../shared/models/tiers';
+import { AVA_MODEL_ID } from '../../shared/models/model-ids';
 import { correctPersianSounds } from '../../shared/persian/spoken-persian';
 import { PIPER_OPFS_DIR } from '../files/model-cache';
 import { loadModelFile } from '../files/opfs';

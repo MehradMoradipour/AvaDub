@@ -3,7 +3,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { isModelInstalled } from '../src/shared/models/model-needs';
-import { SPEAKER_MODEL_OPTION } from '../src/shared/models/tiers';
+import { SPEAKER_MODEL_OPTION } from '../src/shared/models/voice-models';
 import { AvaDub } from './helpers/avadub';
 import { MODELS_PROFILE } from './helpers/browser';
 

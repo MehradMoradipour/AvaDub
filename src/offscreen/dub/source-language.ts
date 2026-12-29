@@ -1,4 +1,4 @@
-import type { LanguageCode } from '../../shared/types';
+import type { LanguageCode } from '../../shared/languages';
 
 /** The language of a caption track. YouTube also names regions, such as en-GB. */
 export function resolveCaptionLang(rawLang?: string): Exclude<LanguageCode, 'auto'> {

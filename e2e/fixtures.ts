@@ -1,5 +1,5 @@
 import { expect, test as base } from '@playwright/test';
-import type { AvaDubSettings } from '../src/shared/types';
+import type { AvaDubSettings } from '../src/shared/settings';
 import { AvaDub } from './helpers/avadub';
 
 interface Options {
