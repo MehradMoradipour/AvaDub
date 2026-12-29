@@ -15,9 +15,7 @@ type TokenizerLike = {
     input_ids: { data: BigInt64Array | Int32Array | number[] };
     attention_mask: { data: BigInt64Array | Int32Array | number[] };
   };
-  model: {
-    convert_ids_to_tokens(ids: number[]): string[];
-  };
+  tokenize(text: string, options: { add_special_tokens: boolean }): string[];
 };
 
 /**
@@ -111,9 +109,7 @@ export class LocalPersianEzafe {
       const logits = out.logits?.data as Float32Array | undefined;
       if (!logits) return input;
 
-      const pieces = this.tokenizer.model.convert_ids_to_tokens(
-        Array.from(ids).map(Number)
-      );
+      const pieces = this.tokenizer.tokenize(bareText, { add_special_tokens: true });
 
       // Collapse SentencePiece subwords back into ordered words with final-subword Ezafe prediction
       const predictedWords: Array<{ word: string; needsEzafe: boolean }> = [];

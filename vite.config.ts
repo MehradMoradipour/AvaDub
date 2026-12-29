@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vite';
@@ -7,6 +8,11 @@ import { defineConfig } from 'vite';
 const pkgVersion = JSON.parse(
   readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')
 ).version as string;
+
+// The runtime files must come from the version of onnxruntime-web that Transformers.js uses
+const fromTransformers = createRequire(
+  createRequire(import.meta.url).resolve('@huggingface/transformers')
+);
 
 function copyLocalWasmRuntimesPlugin(): Plugin {
   return {
@@ -21,12 +27,12 @@ function copyLocalWasmRuntimesPlugin(): Plugin {
       const assetCopies: Array<{ from: string; to: string }> = [
         // Transformers.js ONNX WebGPU/WASM runtime (isolated folder)
         {
-          from: 'node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.mjs',
-          to: 'transformers/ort-wasm-simd-threaded.jsep.mjs',
+          from: fromTransformers.resolve('onnxruntime-web/ort-wasm-simd-threaded.asyncify.mjs'),
+          to: 'transformers/ort-wasm-simd-threaded.asyncify.mjs',
         },
         {
-          from: 'node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.wasm',
-          to: 'transformers/ort-wasm-simd-threaded.jsep.wasm',
+          from: fromTransformers.resolve('onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm'),
+          to: 'transformers/ort-wasm-simd-threaded.asyncify.wasm',
         },
         // onnxruntime-web WASM runtime for Piper TTS (isolated folder)
         {

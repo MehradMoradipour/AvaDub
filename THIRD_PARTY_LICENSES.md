@@ -13,7 +13,7 @@ This document lists the licenses and copyright attributions for:
 
 | Component | Author / Copyright | License | Source / Notes |
 | :--- | :--- | :--- | :--- |
-| **`@huggingface/transformers`** (`^3.4.0`) | Hugging Face, Inc. | **Apache-2.0** | https://github.com/huggingface/transformers.js — includes ONNX Runtime Web JSEP WASM (`wasm/transformers/`). |
+| **`@huggingface/transformers`** (`^4.4.0`) | Hugging Face, Inc. | **Apache-2.0** | https://github.com/huggingface/transformers.js — uses the ONNX Runtime Web WebGPU build (`wasm/transformers/`). |
 | **`@mlc-ai/web-llm`** (`^0.2.89`) | MLC AI / WebLLM Contributors | **Apache-2.0** | https://github.com/mlc-ai/web-llm — sharded WebGPU LLM runtime. |
 | **`onnxruntime-web`** (`^1.21.0`) | Microsoft Corporation | **MIT** | https://github.com/microsoft/onnxruntime — WASM runtime (`wasm/ort/`) used for Piper TTS, Silero VAD, and Neural Ezafe. |
 | **`@diffusionstudio/piper-wasm`** (`^1.0.0`) | Konstantin Paulus / Rhasspy Piper Contributors | **MIT** (wrapper) | https://github.com/diffusion-studio/piper-wasm & https://github.com/rhasspy/piper |

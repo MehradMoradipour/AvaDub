@@ -20,9 +20,34 @@ export function setTransformersWasmBaseUrl(baseUrl: string): void {
   customWasmBaseUrl = baseUrl;
 }
 
+/** The library keeps the fetch from before the worker made it patient. */
+const impatientFetch = env.fetch;
+const REFRESH_LIMIT_MS = 3000;
+
+/**
+ * Downloads are patient. The library also asks for a newer copy of a file that an older version of
+ * it has kept, and uses the kept one without an answer. That must not delay the start when the
+ * model host is busy or blocked.
+ */
+async function fetchForLibrary(input: string | URL, init?: RequestInit): Promise<Response> {
+  const kept = await caches
+    .open(env.cacheKey)
+    .then((cache) => cache.match(input))
+    .catch(() => undefined); // The library also goes on without a cache
+  if (!kept) return fetch(input, init);
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(), REFRESH_LIMIT_MS);
+  try {
+    return await impatientFetch(input, { ...init, signal: limit.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function configureTransformersEnv(): void {
   env.allowLocalModels = false;
   env.useBrowserCache = true;
+  env.fetch = fetchForLibrary;
   if (env.backends?.onnx?.wasm) {
     // Single-threaded WASM avoids SharedArrayBuffer hangs in extension workers without COOP/COEP
     env.backends.onnx.wasm.numThreads = 1;
@@ -52,6 +77,8 @@ export function createAggregateProgressTracker(
     total?: number;
     progress?: number;
   }) => {
+    // The sum over all files, which are counted one by one below
+    if (info.status === 'progress_total') return;
     const key = info.file || 'model';
     if (typeof info.total === 'number' && info.total > 0) {
       files.set(key, {
