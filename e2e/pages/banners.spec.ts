@@ -17,6 +17,25 @@ async function answerWithRelease(page: Page, version: string): Promise<void> {
   );
 }
 
+test('update notifications can be turned off in Help without losing manual updates', async ({ app }) => {
+  await app.openSettings('help');
+  const toggle = app.settings.locator('#notify-updates');
+  // The E2E manifest pre-grants optional permissions. Opt-in is still required.
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeEnabled();
+  await app.openSettings('help');
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).not.toBeChecked();
+  await app.openSettings('help');
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).not.toBeChecked();
+  await expect(app.settings.locator('#check-updates')).toBeEnabled();
+});
+
 test('the first setup offers the download until it is closed', async ({ app }) => {
   const banner = app.settings.locator('#setup-banner');
   await expect(banner).toContainText('First Setup');

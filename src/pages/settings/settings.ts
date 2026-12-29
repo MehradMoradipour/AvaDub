@@ -6,7 +6,7 @@ import { AZURE_SPEECH_REGIONS } from '../../shared/models/cloud-catalog';
 import { findModelOption } from '../../shared/models/find-model';
 import { TTS_MODEL_OPTIONS } from '../../shared/models/voice-models';
 import type { StageProvider } from '../../shared/settings';
-import { GITHUB_RELEASE_TAG_BASE } from '../../shared/update-checker';
+import { GITHUB_RELEASE_TAG_BASE, UPDATE_ALERTS_KEY, updateAlertsEnabled } from '../../shared/update-checker';
 import { getAppVersion } from '../../shared/version';
 import {
   bindBanners,
@@ -25,6 +25,7 @@ import {
   onClick,
   reportProblem,
   run,
+  showNote,
   text,
 } from '../common/page';
 import { connect, send, store, swapLanguages, sync } from '../common/store';
@@ -167,6 +168,33 @@ async function play(id: string, message: RuntimeMessage): Promise<void> {
   render();
 }
 
+function bindUpdateAlerts(): void {
+  const toggle = byId<HTMLInputElement>('notify-updates');
+  const refresh = async () => {
+    toggle.checked = await updateAlertsEnabled().catch(() => false);
+    toggle.disabled = false;
+  };
+  void refresh();
+  toggle.addEventListener('change', async () => {
+    toggle.disabled = true;
+    try {
+      const enable = toggle.checked;
+      if (enable && !(await chrome.permissions.request({ permissions: ['notifications'] }))) {
+        showNote(text().alertsUnavailable);
+        return;
+      }
+      await chrome.storage.local.set({ [UPDATE_ALERTS_KEY]: enable });
+      if (!enable && chrome.runtime.getManifest().optional_permissions?.includes('notifications')) {
+        await chrome.permissions.remove({ permissions: ['notifications'] });
+      }
+    } catch {
+      showNote(text().alertsUnavailable);
+    } finally {
+      await refresh();
+    }
+  });
+}
+
 async function checkUpdates(): Promise<void> {
   if (getRelease()?.updateAvailable) {
     await installUpdate();
@@ -204,6 +232,7 @@ function bindEvents(): void {
     play('play-example', { type: 'AVADUB_RUN_DEMO', settings: store.settings })
   );
   onClick('check-updates', checkUpdates);
+  bindUpdateAlerts();
   onClick('open-extensions', () => chrome.tabs.create({ url: 'chrome://extensions' }));
   for (const button of document.querySelectorAll('.report')) {
     button.addEventListener('click', reportProblem);

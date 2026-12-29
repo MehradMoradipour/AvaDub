@@ -32,7 +32,8 @@
     "system.memory"
   ],
   "optional_permissions": [
-    "downloads"
+    "downloads",
+    "notifications"
   ],
   "host_permissions": [
     "https://huggingface.co/*",

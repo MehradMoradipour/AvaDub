@@ -7,6 +7,9 @@ import { AUTO_RESULT_KEY, handleMessage, PAGE_MESSAGES } from './messages';
 import { restoreSubtitles, sessionSubtitles } from './save-logs';
 import { loadSettings } from './settings';
 import { startingTabId, state, updateState } from './state';
+import { registerUpdateNotifications } from './update-notifications';
+
+registerUpdateNotifications();
 
 let restorePromise: Promise<void> | null = null;
 

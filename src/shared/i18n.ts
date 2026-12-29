@@ -310,6 +310,10 @@ const EN = {
 
     version: 'Version {version}',
     checkUpdates: 'Check for Updates',
+    startupAlerts: 'Notify me about updates when the browser starts',
+    startupAlertsHint: 'Check GitHub at startup and show one notification per new release.',
+    alertsUnavailable: 'Could not change notifications. Check browser permissions.',
+    openUpdate: 'Open settings to review version {version}.',
     checking: 'Checking…',
     upToDate: 'Up to Date',
     updateFailed: 'Could Not Check',
@@ -644,6 +648,10 @@ const FA: Translations = {
 
     version: 'نسخه {version}',
     checkUpdates: 'بررسی به‌روزرسانی',
+    startupAlerts: 'هنگام باز شدن مرورگر، نسخهٔ جدید را به من اطلاع بده',
+    startupAlertsHint: 'با شروع مرورگر، GitHub بررسی می‌شود و برای هر نسخهٔ جدید یک اعلان می‌بینید.',
+    alertsUnavailable: 'تنظیم اعلان تغییر نکرد. دسترسی‌های مرورگر را بررسی کنید.',
+    openUpdate: 'برای بررسی نسخهٔ {version} تنظیمات را باز کنید.',
     checking: 'در حال بررسی…',
     upToDate: 'به‌روز است',
     updateFailed: 'بررسی نشد',

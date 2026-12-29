@@ -1,13 +1,27 @@
 export const GITHUB_RELEASES_API_URL =
   'https://api.github.com/repos/MehradMoradipour/AvaDub/releases/latest';
-export const GITHUB_RELEASES_PAGE_URL =
-  'https://github.com/MehradMoradipour/AvaDub/releases/latest';
-export const GITHUB_RELEASE_TAG_BASE =
-  'https://github.com/MehradMoradipour/AvaDub/releases/tag/v';
+const RELEASES = 'https://github.com/MehradMoradipour/AvaDub/releases';
+export const GITHUB_RELEASES_PAGE_URL = RELEASES + '/latest';
+export const GITHUB_RELEASE_TAG_BASE = RELEASES + '/tag/v';
 
 const UPDATE_CACHE_KEY = 'avadub_release_check_v1';
+export const UPDATE_ALERTS_KEY = 'avadub_update_alerts_v1';
+export const LAST_ALERT_KEY = 'avadub_last_update_alert_v1';
+const RELEASE_TIMEOUT_MS = 10_000;
+const STABLE_TAG = /^v?\d{1,5}\.\d{1,5}\.\d{1,5}$/;
 const LAST_SEEN_VERSION_KEY = 'avadub_last_seen_version_v1';
-const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes (fast detection, well below GitHub 60 req/hr cap)
+const CACHE_TTL_MS = 30 * 60 * 1000;
+
+export async function updateAlertsEnabled(): Promise<boolean> {
+  const stored = await chrome.storage.local.get(UPDATE_ALERTS_KEY);
+  return stored[UPDATE_ALERTS_KEY] === true &&
+    chrome.permissions.contains({ permissions: ['notifications'] });
+}
+
+function archiveUrl(tag: string): string {
+  const filename = `avadub-chrome-v${tag.replace(/^v/, '')}.zip`;
+  return `${RELEASES}/download/${tag}/${filename}`;
+}
 
 export interface ReleaseUpdateInfo {
   currentVersion: string;
@@ -67,13 +81,15 @@ export function extractReleaseDownloadUrl(payload: GitHubReleaseResponse): {
   releaseUrl: string;
   downloadUrl: string;
 } {
-  const releaseUrl = payload.html_url || GITHUB_RELEASES_PAGE_URL;
-  const zipAsset = (payload.assets ?? []).find(
-    (a) =>
-      typeof a.name === 'string' &&
-      a.name.endsWith('.zip') &&
-      typeof a.browser_download_url === 'string' &&
-      a.browser_download_url.startsWith('https://')
+  // Only open this repository's release page or its matching extension archive.
+  const tag = payload.tag_name ?? payload.html_url?.split('/').pop();
+  if (!tag || !STABLE_TAG.test(tag)) {
+    return { releaseUrl: GITHUB_RELEASES_PAGE_URL, downloadUrl: GITHUB_RELEASES_PAGE_URL };
+  }
+  const releaseUrl = `${RELEASES}/tag/${tag}`;
+  const url = archiveUrl(tag);
+  const zipAsset = payload.assets?.find(
+    (a) => a.name === url.split('/').pop() && a.browser_download_url === url
   );
   return {
     releaseUrl,
@@ -97,7 +113,14 @@ export async function checkLatestGitHubRelease(
       if (
         cached &&
         cached.currentVersion === currentVersion &&
-        Date.now() - cached.checkedAt < CACHE_TTL_MS
+        typeof cached.latestVersion === 'string' &&
+        STABLE_TAG.test(cached.latestVersion) &&
+        cached.updateAvailable === (compareSemver(cached.latestVersion, currentVersion) > 0) &&
+        Number.isFinite(cached.checkedAt) &&
+        cached.checkedAt <= Date.now() &&
+        Date.now() - cached.checkedAt < CACHE_TTL_MS &&
+        (cached.downloadUrl === GITHUB_RELEASE_TAG_BASE + cached.latestVersion ||
+          cached.downloadUrl === archiveUrl('v' + cached.latestVersion))
       ) {
         return cached;
       }
@@ -109,11 +132,15 @@ export async function checkLatestGitHubRelease(
   try {
     const res = await fetch(GITHUB_RELEASES_API_URL, {
       headers: { Accept: 'application/vnd.github+json' },
+      signal: AbortSignal.timeout(RELEASE_TIMEOUT_MS),
+      credentials: 'omit',
+      cache: 'no-store',
     });
     if (!res.ok) return null;
 
     const data = (await res.json()) as GitHubReleaseResponse;
-    if (!data.tag_name || data.draft) return null;
+    if (typeof data.tag_name !== 'string' || !STABLE_TAG.test(data.tag_name) ||
+        data.draft || data.prerelease) return null;
 
     const latestVersion = data.tag_name.replace(/^v/i, '');
     const updateAvailable = compareSemver(latestVersion, currentVersion) > 0;

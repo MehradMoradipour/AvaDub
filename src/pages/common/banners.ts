@@ -6,6 +6,7 @@ import {
   checkJustUpdated,
   checkLatestGitHubRelease,
   GITHUB_RELEASE_TAG_BASE,
+  LAST_ALERT_KEY,
   type ReleaseUpdateInfo,
   triggerExtensionUpdate,
 } from '../../shared/update-checker';
@@ -87,7 +88,10 @@ export function bindBanners(): void {
   onClick('update-now', installUpdate);
   onClick('update-extensions', () => chrome.tabs.create({ url: 'chrome://extensions' }));
   onClick('update-close', () => {
-    if (release?.updateAvailable) localStorage.setItem(UPDATE_CLOSED_KEY, release.latestVersion);
+    if (release?.updateAvailable) {
+      localStorage.setItem(UPDATE_CLOSED_KEY, release.latestVersion);
+      void chrome.storage.local.set({ [LAST_ALERT_KEY]: release.latestVersion }).catch(() => {});
+    }
     wasUpdated = false;
     redraw();
   });
