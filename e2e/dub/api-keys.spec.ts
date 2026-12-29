@@ -76,6 +76,17 @@ test('the page with the video never gets an API key', async ({ app }) => {
   }
   expect(holdsKey(await evaluate('chrome.storage.local.get(null)')), 'storage').toBe(false);
 
+  // The engine does not listen to the page at all
+  for (const message of [
+    { type: 'OFFSCREEN_GET_STATE' },
+    { type: 'OFFSCREEN_INSPECT_STORAGE' },
+    { type: 'OFFSCREEN_STOP_CAPTURE' },
+  ]) {
+    const answer = await evaluate(ask(message));
+    expect(answer, message.type).not.toEqual(expect.objectContaining({ ok: true }));
+  }
+  expect((await app.getState()).state.isRunning).toBe(true);
+
   // The keys are still there for the settings page and the engine
   expect((await app.getState()).settings).toMatchObject({ ...KEYS, subtitleFontSize: 24 });
 });

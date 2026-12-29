@@ -32,11 +32,6 @@ export const PAGE_MESSAGES = new Set<RuntimeMessage['type']>([
   'CONTENT_YT_CAPTION',
 ]);
 
-/** The settings page opens in a tab, as a website does. Only the origin tells them apart. */
-export function isOwnPage({ origin }: chrome.runtime.MessageSender): boolean {
-  return origin === `chrome-extension://${chrome.runtime.id}`;
-}
-
 export function handleMessage(
   message: RuntimeMessage,
   sender: chrome.runtime.MessageSender,

@@ -36,6 +36,9 @@ interface Request {
   [key: string]: unknown;
 }
 
+/** The address the engine sees on messages of the background script. */
+const BACKGROUND = 'chrome-extension://avadub/background.js';
+
 type Listener = (
   message: RuntimeMessage,
   sender: unknown,
@@ -190,14 +193,14 @@ class FakeAudioContext {
 }
 
 export function send(message: RuntimeMessage) {
-  listener(message, {}, () => {});
+  listener(message, { url: BACKGROUND }, () => {});
 }
 
 /** The answer, or `null` when the engine does not answer this message. */
-export function ask(message: RuntimeMessage): Promise<unknown> {
+export function ask(message: RuntimeMessage, url = BACKGROUND): Promise<unknown> {
   return new Promise((resolve) => {
     let isAnswered = false;
-    const waits = listener(message, {}, (answer) => {
+    const waits = listener(message, { url }, (answer) => {
       isAnswered = true;
       resolve(answer);
     });
@@ -303,6 +306,7 @@ export function useReplay(): void {
     replay = createReplay();
     vi.stubGlobal('chrome', {
       runtime: {
+        id: 'avadub',
         getURL: (path: string) => path,
         onMessage: { addListener: (fn: typeof listener) => (listener = fn) },
         sendMessage: async (message: RuntimeMessage) => {

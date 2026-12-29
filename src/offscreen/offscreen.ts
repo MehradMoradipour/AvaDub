@@ -1,3 +1,4 @@
+import { isOwnPage } from '../shared/own-page';
 import type { RuntimeMessage } from '../shared/types';
 import { Engine } from './engine';
 
@@ -6,7 +7,9 @@ const engine = new Engine();
 // The tests reach the engine through this name
 (globalThis as unknown as { __avadubEngine?: Engine }).__avadubEngine = engine;
 
-chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse) => {
+  // The video page has no business here, the background script passes on what it may ask
+  if (!isOwnPage(sender)) return false;
   switch (message.type) {
     case 'OFFSCREEN_GET_STATE': {
       sendResponse({ ok: true, state: engine.report.getStateSnapshot() });

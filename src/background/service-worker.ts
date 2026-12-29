@@ -1,7 +1,8 @@
+import { isOwnPage } from '../shared/own-page';
 import type { AutoResult, RuntimeMessage } from '../shared/types';
 import { stopDubbing } from './dub-session';
 import { syncStateFromOffscreen } from './engine-page';
-import { AUTO_RESULT_KEY, handleMessage, isOwnPage, PAGE_MESSAGES } from './messages';
+import { AUTO_RESULT_KEY, handleMessage, PAGE_MESSAGES } from './messages';
 import { restoreSubtitles, sessionSubtitles } from './save-logs';
 import { loadSettings } from './settings';
 import { startingTabId, state, updateState } from './state';

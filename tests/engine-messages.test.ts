@@ -77,6 +77,14 @@ describe('Every message to the engine', () => {
     expect(await answer).toMatchObject(expected);
   });
 
+  it.each(Object.entries(answered))('%s is refused from a website', async (type, [rest]) => {
+    const message = { type, ...rest } as RuntimeMessage;
+    expect(await ask(message, 'https://www.youtube.com/watch?v=fixture')).toBeNull();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(replay.sent).toEqual([]);
+    expect(replay.played).toEqual([]);
+  });
+
   it('ignores the messages that are not for the engine', async () => {
     expect(await ask({ type: 'AVADUB_GET_STATE' })).toBeNull();
     expect(await ask({ type: 'CONTENT_CLEAR_SUBTITLE' })).toBeNull();

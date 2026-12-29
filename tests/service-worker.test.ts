@@ -6,13 +6,13 @@ import type { RuntimeMessage } from '../src/shared/types';
 
 type Listener = (
   message: RuntimeMessage,
-  sender: { origin: string; tab?: { id: number } },
+  sender: { url: string; tab?: { id: number } },
   sendResponse: (response?: unknown) => void
 ) => boolean;
 
 const TAB = 7;
-const EXTENSION = 'chrome-extension://avadub';
-const WEBSITE = 'https://www.youtube.com';
+const EXTENSION = 'chrome-extension://avadub/popup.html';
+const WEBSITE = 'https://www.youtube.com/watch?v=fixture';
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function createStorageArea(data: Record<string, unknown>) {
@@ -78,10 +78,10 @@ async function wakeWorker(
   const dispatch = (
     message: RuntimeMessage,
     tabId?: number,
-    origin = tabId ? WEBSITE : EXTENSION
+    url = tabId ? WEBSITE : EXTENSION
   ) =>
     new Promise<unknown>((resolve) => {
-      const waits = listener!(message, { origin, ...(tabId && { tab: { id: tabId } }) }, resolve);
+      const waits = listener!(message, { url, ...(tabId && { tab: { id: tabId } }) }, resolve);
       if (!waits) resolve(undefined);
     });
   return { dispatch, sent, toTab };
