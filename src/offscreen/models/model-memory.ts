@@ -87,7 +87,7 @@ export class ModelMemory {
       getFilesId(this.engine.report.models.tts.modelId) === modelId
     ) {
       await this.engine.loader.mtWorker.call({ type: 'DISPOSE_STAGE', stage: 'tts' });
-      this.engine.forgetLoadedVoices();
+      this.engine.voices.forgetLoadedVoices();
       this.engine.report.models.tts = { stage: 'tts', modelId: '', status: 'idle', progress: 0 };
       this.engine.loader.modelsReadyForRun = false;
       this.engine.loader.loadedSignature = null;
@@ -108,7 +108,7 @@ export class ModelMemory {
     }
     if (this.engine.loader.mtWorker.isReady) {
       await this.engine.loader.mtWorker.call({ type: 'DISPOSE_STAGE', stage: 'all' });
-      this.engine.forgetLoadedVoices();
+      this.engine.voices.forgetLoadedVoices();
     }
     this.engine.loader.modelsReadyForRun = false;
     this.engine.loader.loadedSignature = null;
@@ -178,7 +178,7 @@ export class ModelMemory {
     this.engine.loader.loadedSignature = null;
     this.engine.loader.lastLoadedAsrId = '';
     this.engine.loader.lastLoadedMtId = '';
-    this.engine.forgetLoadedVoices();
+    this.engine.voices.forgetLoadedVoices();
     for (const stage of ['asr', 'mt', 'tts'] as const) {
       this.engine.report.models[stage] = { stage, modelId: '', status: 'idle', progress: 0 };
     }
@@ -190,7 +190,7 @@ export class ModelMemory {
     this.engine.loader.mtWorker.reset();
     this.engine.loader.loadedSignature = null;
     this.engine.loader.lastLoadedMtId = '';
-    this.engine.forgetLoadedVoices();
+    this.engine.voices.forgetLoadedVoices();
     this.engine.loader.modelsReadyForRun = false;
     const friendly = `Memory limit hit while running ${this.engine.settings.mtModelId} — worker reset. Choose the Light setup or reload.`;
     this.engine.report.lastError = friendly;

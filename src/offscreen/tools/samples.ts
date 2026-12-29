@@ -31,14 +31,14 @@ export class Samples {
     });
 
     if (this.engine.settings.ttsProvider !== 'local') {
-      const synth = await this.engine.runSynthesizeWav(
+      const synth = await this.engine.speech.runSynthesizeWav(
         rawSample,
         targetLang,
-        this.engine.getFixedVoice(),
+        this.engine.voices.getFixedVoice(),
         rate
       );
       if (synth.wavBuffer && synth.wavBuffer.byteLength > 44) {
-        this.engine.playbackQueue.enqueue({
+        this.engine.speech.playbackQueue.enqueue({
           id: `preview-${Date.now()}`,
           wavBuffer: synth.wavBuffer,
           rate: 1.0,
@@ -62,13 +62,13 @@ export class Samples {
       return;
     }
 
-    await this.engine.loadLocalVoice(voiceId, targetLang);
+    await this.engine.voices.loadLocalVoice(voiceId, targetLang);
     this.engine.modelMemory.storage = await inspectModelCache();
     this.engine.report.emitState({ storage: this.engine.modelMemory.storage });
 
-    const synth = await this.engine.runSynthesizeWav(rawSample, targetLang, voiceId, rate);
+    const synth = await this.engine.speech.runSynthesizeWav(rawSample, targetLang, voiceId, rate);
     if (synth.wavBuffer && synth.wavBuffer.byteLength > 44) {
-      this.engine.playbackQueue.enqueue({
+      this.engine.speech.playbackQueue.enqueue({
         id: `preview-${Date.now()}`,
         wavBuffer: synth.wavBuffer,
         rate: 1.0,
@@ -108,7 +108,7 @@ export class Samples {
         needTts: needLocalTts,
       });
       if (needLocalTts) {
-        this.engine.readyVoices.set(settings.ttsModelId, info.espeakVoice);
+        this.engine.voices.readyVoices.set(settings.ttsModelId, info.espeakVoice);
       }
       this.engine.modelMemory.storage = await inspectModelCache();
       this.engine.report.emitState({ storage: this.engine.modelMemory.storage });
@@ -116,7 +116,7 @@ export class Samples {
 
     const mtStart = performance.now();
     this.engine.report.updateTelemetry({ step: 'translating', heardText: sourceText });
-    const translatedText = await this.engine.runTranslate(
+    const translatedText = await this.engine.translator.runTranslate(
       sourceText,
       effectiveSource,
       settings.targetLang,
@@ -135,21 +135,21 @@ export class Samples {
 
     if (translatedText) {
       const ttsStart = performance.now();
-      const synth = await this.engine.runSynthesizeWav(
+      const synth = await this.engine.speech.runSynthesizeWav(
         translatedText,
         settings.targetLang,
-        this.engine.getFixedVoice(),
+        this.engine.voices.getFixedVoice(),
         settings.dubRate
       );
       if (synth.wavBuffer && synth.wavBuffer.byteLength > 44) {
         this.engine.report.updateTelemetry({ lastTtsMs: Math.round(performance.now() - ttsStart) });
-        this.engine.playbackQueue.enqueue({
+        this.engine.speech.playbackQueue.enqueue({
           id: `demo-${Date.now()}`,
           wavBuffer: synth.wavBuffer,
           rate: 1.0,
           volume: settings.dubVolume,
         });
-      } else if (this.engine.usesSystemVoice && typeof speechSynthesis !== 'undefined') {
+      } else if (this.engine.voices.usesSystemVoice && typeof speechSynthesis !== 'undefined') {
         const utt = new SpeechSynthesisUtterance(
           isFaTarget ? preparePersianForTts(translatedText, persianDialect) : translatedText
         );

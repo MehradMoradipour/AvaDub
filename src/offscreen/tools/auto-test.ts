@@ -102,13 +102,13 @@ export class AutoTest {
     const isPersian = isPersianLanguage(settings.targetLang);
     const [warmUp, ...lines] = isPersian ? TEST_LINES.en : TEST_LINES.fa;
     const process = async (line: string) => {
-      const text = await this.engine.runTranslate(
+      const text = await this.engine.translator.runTranslate(
         line,
         isPersian ? 'en' : 'fa',
         settings.targetLang
       );
       if (settings.enableDubbing) {
-        await this.engine.runSynthesizeWav(
+        await this.engine.speech.runSynthesizeWav(
           text,
           settings.targetLang,
           settings.ttsModelId,

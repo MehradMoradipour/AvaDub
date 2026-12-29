@@ -90,8 +90,8 @@ export class ModelLoader {
     // A running dub loads the other voices by itself
     if (
       this.engine.isRunning ||
-      !this.engine.matchesSpeakers ||
-      this.engine.voiceProvider !== 'local'
+      !this.engine.voices.matchesSpeakers ||
+      this.engine.voices.voiceProvider !== 'local'
     )
       return;
     const token = this.downloadToken;
@@ -102,9 +102,9 @@ export class ModelLoader {
     try {
       const { female, male } = getVoicePool(settings, 'local');
       for (const voiceId of [female[0], male[0]]) {
-        await this.engine.loadLocalVoice(voiceId, settings.targetLang);
+        await this.engine.voices.loadLocalVoice(voiceId, settings.targetLang);
       }
-      await this.engine.speakerWorker.ensure();
+      await this.engine.voices.speakerWorker.ensure();
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
     }
@@ -119,7 +119,7 @@ export class ModelLoader {
       });
       return;
     }
-    this.engine.speakerWorker.reset();
+    this.engine.voices.speakerWorker.reset();
     if (error) this.engine.report.log('error', 'models', error);
     this.engine.report.lastError = error;
     this.engine.modelMemory.storage = await inspectModelCache();
@@ -169,7 +169,7 @@ export class ModelLoader {
       this.modelsReadyForRun = false;
       this.mtWorker.reset();
       this.lastLoadedMtId = '';
-      this.engine.forgetLoadedVoices();
+      this.engine.voices.forgetLoadedVoices();
       this.engine.report.log(
         'info',
         'models',
@@ -243,7 +243,7 @@ export class ModelLoader {
           this.lastLoadedMtId = settings.mtModelId;
         }
         if (needLocalTts) {
-          this.engine.readyVoices.set(settings.ttsModelId, info.espeakVoice);
+          this.engine.voices.readyVoices.set(settings.ttsModelId, info.espeakVoice);
           if (info.neuralEzafeReady) {
             this.engine.report.log(
               'info',
@@ -328,7 +328,7 @@ export class ModelLoader {
   async cancelDownload(): Promise<void> {
     this.cancelCount += 1;
     this.stopLoading();
-    if (!this.engine.isRunning) this.engine.speakerWorker.reset();
+    if (!this.engine.isRunning) this.engine.voices.speakerWorker.reset();
     const token = this.downloadToken;
     const storage = await inspectModelCache();
     if (token !== this.downloadToken) return;
@@ -353,7 +353,7 @@ export class ModelLoader {
     this.loadedSignature = null;
     this.lastLoadedAsrId = '';
     this.lastLoadedMtId = '';
-    this.engine.forgetLoadedVoices();
+    this.engine.voices.forgetLoadedVoices();
 
     // Terminating active workers immediately aborts all in-flight HF / WebLLM / Piper HTTP fetches
     this.asrWorker.reset();

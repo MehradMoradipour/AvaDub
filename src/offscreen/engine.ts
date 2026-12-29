@@ -1,36 +1,13 @@
-import { DubPlaybackQueue } from '../audio/playback-queue';
 import { SILERO_FRAME_SAMPLES, SileroVadEngine } from '../audio/silero-vad';
-import {
-  computeAutoFitRate,
-  computeRms,
-  downsampleTo16k,
-  VadSpeechChunker,
-} from '../audio/vad-chunker';
-import { getWavDurationMs } from '../audio/wav';
-import {
-  azureSynthesizeSpeech,
-  elevenlabsSynthesizeSpeech,
-  openaiSynthesizeSpeech,
-  openaiTranscribeAudio,
-  openaiTranslateText,
-} from '../engines/cloud-providers';
-import {
-  geminiSynthesizeSpeech,
-  geminiTranscribeAudio,
-  geminiTranslateBatch,
-  geminiTranslateText,
-} from '../engines/gemini-engine';
-import { resolveVoiceId } from '../engines/local-tts';
-import {
-  applyGlossaryPronunciation,
-  mergeGlossaryTerms,
-  translateWithGlossary,
-} from '../shared/glossary';
-import { preparePersianForReading, preparePersianForTts } from '../shared/persian';
+import { computeRms, downsampleTo16k, VadSpeechChunker } from '../audio/vad-chunker';
+import { openaiTranscribeAudio } from '../engines/cloud-providers';
+import { geminiTranscribeAudio, geminiTranslateBatch } from '../engines/gemini-engine';
+import { mergeGlossaryTerms } from '../shared/glossary';
+import { preparePersianForTts } from '../shared/persian';
 import { stripPersianDiacritics } from '../shared/persian-g2p';
 import { getVoicePool, pickSubstitute } from '../shared/speaker-voices';
 import { STATUS_DETAIL } from '../shared/status-text';
-import { isAvaVoice, setCustomModels } from '../shared/tiers';
+import { setCustomModels } from '../shared/tiers';
 import type { TimedSentenceCue, VideoContextPack } from '../shared/transcript';
 import type {
   AvaDubSettings,
@@ -38,24 +15,24 @@ import type {
   LanguageCode,
   RuntimeMessage,
   SubtitlePayload,
-  TargetLanguageCode,
-  TtsProvider,
   VideoControlAction,
   VideoSyncPayload,
 } from '../shared/types';
 import { DEFAULT_SETTINGS, isPersianLanguage } from '../shared/types';
-import { phonemizeText } from './dub/phonemes';
+import { Speech } from './dub/speak';
+import { Translator } from './dub/translate';
 import { DubLogs } from './logs';
 import { type DubClip, LookAheadScheduler, type RenderedLookAheadCue } from './lookahead-scheduler';
 import { ModelLoader } from './models/load-models';
 import { isWasmCrash, ModelMemory } from './models/model-memory';
 import { OnlineLimits } from './models/online-limits';
-import { WorkerChannel, WorkerResetError } from './models/worker-channel';
+import { WorkerResetError } from './models/worker-channel';
 import { Report } from './report';
 import { AutoTest } from './tools/auto-test';
 import { ModelComparison } from './tools/compare-models';
 import { Samples } from './tools/samples';
-import { DECIDE_MS, type HeardLine, VoiceDirector } from './voice-director';
+import { VoiceChoice } from './voices/voice-choice';
+import { DECIDE_MS, type HeardLine } from './voices/voice-director';
 
 /** How long YouTube gets to deliver its captions before the listening model is loaded. */
 const CAPTION_WAIT_MS = 6000;
@@ -108,8 +85,6 @@ const NO_HOLD_MS = 15000;
 const DUCK_GAP_MS = 4000;
 /** An online voice may take this long before another prepared voice speaks the line. */
 const ONLINE_CLIP_WAIT_MS = 2500;
-const VOICE_RETRY_MS = 60000;
-const MAX_PHONEME_ENTRIES = 60;
 /** A waiting video starts when the lines of its next seconds have all likely voices. */
 const FIRST_CLIPS_MS = 6000;
 
@@ -151,6 +126,9 @@ function hasChanged(
 /** The dub engine. It runs in a hidden page, next to the workers with the AI models. */
 export class Engine {
   // <parts>
+  readonly voices = new VoiceChoice(this);
+  readonly translator = new Translator(this);
+  readonly speech = new Speech(this);
   readonly loader = new ModelLoader(this);
   readonly modelMemory = new ModelMemory(this);
   readonly autoTest = new AutoTest(this);
@@ -159,12 +137,6 @@ export class Engine {
   readonly limits = new OnlineLimits(this);
   readonly logs = new DubLogs(this);
   readonly report = new Report(this);
-  speakerWorker = new WorkerChannel(
-    'speaker-worker',
-    () => {},
-    (l, s, m) => this.report.log(l, s, m),
-    'speaker-worker.js'
-  );
 
   private chunker = new VadSpeechChunker();
   private sileroVad = new SileroVadEngine();
@@ -173,18 +145,11 @@ export class Engine {
   private vadFrameQueue: Float32Array[] = [];
   private isRunningVad = false;
   private vadMode: 'silero-v5' | 'energy-rms' = 'energy-rms';
-  /** Phonemes per second at normal speed, measured for each voice. */
-  private voicePace = new Map<string, number>();
-  private phonemes = new Map<string, number[]>();
-  playbackQueue = new DubPlaybackQueue({
-    maxQueueSize: 2,
-    onSpeakingChange: (speaking) => this.onSpeakingChange(speaking),
-  });
   scheduler = new LookAheadScheduler({ lookAheadMs: 45000, maxCachedClips: 60 });
   private currentVideoTimeMs = 0;
   /** Clock time at which the video was at `currentVideoTimeMs`. */
   private videoTimeSeenAt = 0;
-  private currentPlaybackRate = 1.0;
+  currentPlaybackRate = 1.0;
   private videoPausedByUser = false;
   private isLookAheadBusy = false;
   /** The video waits until the next lines are ready. */
@@ -208,7 +173,6 @@ export class Engine {
   private captureCtx: AudioContext | null = null;
   private passThroughGain: GainNode | null = null;
   private workletNode: AudioWorkletNode | null = null;
-  private isSpeakingDub = false;
   private pausedVideoForSync = false;
 
   private pendingAudioSegments: Array<{
@@ -216,7 +180,7 @@ export class Engine {
     durationMs: number;
     voice?: Promise<string | null>;
   }> = [];
-  private pendingTranslations: Array<{
+  pendingTranslations: Array<{
     text: string;
     sourceDurationMs: number;
     startedAt: number;
@@ -224,25 +188,13 @@ export class Engine {
     voice?: Promise<string | null>;
   }> = [];
   private isAsrBusy = false;
-  private isMtBusy = false;
+  isMtBusy = false;
   private lastYtCaptionAt = 0;
   activeSessionToken = 0;
   private recentSpoken: Array<{ text: string; ts: number }> = [];
   private batchTranslations = new Map<number, string>();
-  /** Usual translations of the user's own words, to find them in a line. */
-  private glossaryWords = new Map<string, Promise<string>>();
   /** Increases when lines that are being prepared no longer fit the settings. */
   preparedVersion = 0;
-
-  // A voice for each speaker
-  private director = new VoiceDirector({ makeVoicePrint: (pcm) => this.makeVoicePrint(pcm) });
-  private speakerModel: 'off' | 'loading' | 'ready' | 'failed' = 'off';
-  private speakerModelLoads = 0;
-  /** Local voices that can speak right away, with their eSpeak language. */
-  readyVoices = new Map<string, string>();
-  private voiceLoads = new Map<string, Promise<void>>();
-  /** When a voice could not be loaded, by its id. */
-  private failedVoices = new Map<string, number>();
   /** Lines wait for each other here while the app listens who speaks. */
   private lineTurn: Promise<void> = Promise.resolve();
   /** Increases when the lines that still wait must not be spoken any more. */
@@ -264,29 +216,11 @@ export class Engine {
     this.loader.mtWorker.setCustomModels(customModels);
   }
 
-  private onSpeakingChange(speaking: boolean): void {
-    this.isSpeakingDub = speaking;
-    this.applyDuckingVolume();
-    if (this.isRunning && this.loader.modelsReadyForRun) {
-      this.report.setStatus(speaking ? 'speaking' : 'listening');
-      this.report.updateTelemetry({ step: speaking ? 'speaking' : 'hearing' });
-      if (this.settings.smartSyncPause && this.shouldDub() && !this.scheduler.isActive) {
-        const heavilyBackedUp =
-          this.playbackQueue.pendingCount >= 2 || this.pendingTranslations.length >= 2;
-        if (speaking && heavilyBackedUp) {
-          this.controlVideo('pause');
-        } else if (!speaking && !this.isMtBusy && this.pendingTranslations.length === 0) {
-          this.controlVideo('play');
-        }
-      }
-    }
-  }
-
   shouldDub(): boolean {
     return this.settings.outputMode !== 'subtitles' && this.settings.enableDubbing;
   }
 
-  private controlVideo(action: VideoControlAction): void {
+  controlVideo(action: VideoControlAction): void {
     if (this.activeTabId === null) return;
     if (action === 'pause' && this.pausedVideoForSync) return;
     if (action !== 'pause' && !this.pausedVideoForSync) return;
@@ -297,183 +231,6 @@ export class Engine {
       tabId: this.activeTabId,
       action,
     } satisfies RuntimeMessage);
-  }
-
-  /** The provider that speaks now. The local voice takes over at the daily limit of Gemini. */
-  get voiceProvider(): TtsProvider {
-    return this.settings.ttsProvider === 'gemini' && this.limits.geminiTtsDailyBlocked
-      ? 'local'
-      : this.settings.ttsProvider;
-  }
-
-  get usesSystemVoice(): boolean {
-    return (
-      this.settings.ttsProvider === 'local' &&
-      this.settings.ttsModelId === 'browser-speech-synthesis'
-    );
-  }
-
-  get matchesSpeakers(): boolean {
-    return this.settings.autoGenderVoice && this.shouldDub() && !this.usesSystemVoice;
-  }
-
-  /** The voice for every line when the dub does not follow the speakers. */
-  getFixedVoice(): string {
-    const { settings } = this;
-    const isPersian = isPersianLanguage(settings.targetLang);
-    switch (this.voiceProvider) {
-      case 'azure':
-        return settings.azureVoiceName || (isPersian ? 'fa-IR-DilaraNeural' : 'en-US-JennyNeural');
-      case 'gemini':
-        return settings.geminiVoiceName || 'Aoede';
-      case 'openai':
-        return settings.openaiVoiceName || 'nova';
-      case 'elevenlabs':
-        return settings.elevenlabsVoiceId || '21m00Tcm4TlvDq8ikWAM';
-      default:
-        return settings.ttsProvider === 'local'
-          ? settings.ttsModelId
-          : resolveVoiceId('', settings.targetLang);
-    }
-  }
-
-  /** Voices to prepare for the next lines, the most likely one first. */
-  private getWantedVoices(): string[] {
-    if (!this.shouldDub()) return [];
-    if (!this.matchesSpeakers) return [this.getFixedVoice()];
-    const likely = this.director.getLikelyVoices();
-    // Every clip of an online voice costs money, so a line gets only one in advance
-    if (this.voiceProvider !== 'local') return likely.slice(0, 1);
-    for (const voiceId of likely) this.loadVoiceInBackground(voiceId);
-    const ready = likely.filter((voiceId) => this.readyVoices.has(voiceId));
-    return ready.length > 0 ? ready : [this.getFixedVoice()];
-  }
-
-  /** Gemini and ElevenLabs speak at their own speed. */
-  private getClipRate(): number {
-    return ['gemini', 'elevenlabs'].includes(this.voiceProvider)
-      ? 1
-      : this.settings.dubRate * this.currentPlaybackRate;
-  }
-
-  loadLocalVoice(voiceId: string, targetLang: TargetLanguageCode, quiet = false): Promise<void> {
-    if (this.readyVoices.has(voiceId)) return Promise.resolve();
-    let load = this.voiceLoads.get(voiceId);
-    if (!load) {
-      load = this.loader.mtWorker
-        .ensure()
-        .then(() =>
-          this.loader.mtWorker.call<{ espeakVoice: string }>({
-            type: 'INIT_TTS_ONLY',
-            ttsModelId: voiceId,
-            targetLang,
-            quiet,
-          })
-        )
-        .then((info) => {
-          this.readyVoices.set(voiceId, info.espeakVoice);
-        })
-        .finally(() => this.voiceLoads.delete(voiceId));
-      this.voiceLoads.set(voiceId, load);
-    }
-    return load;
-  }
-
-  /** Gets a further voice ready while the dub goes on with the voices it has. */
-  private loadVoiceInBackground(voiceId: string): void {
-    if (
-      this.readyVoices.has(voiceId) ||
-      this.voiceLoads.has(voiceId) ||
-      Date.now() - (this.failedVoices.get(voiceId) ?? 0) < VOICE_RETRY_MS
-    ) {
-      return;
-    }
-    this.report.log('info', 'voice', `Loading another voice: ${voiceId}`);
-    void this.loadLocalVoice(voiceId, this.settings.targetLang, true)
-      .then(() => {
-        this.report.log('info', 'voice', `Voice ready: ${voiceId}`);
-        void this.lookAheadLoop(this.activeSessionToken);
-      })
-      .catch((err: unknown) => {
-        this.failedVoices.set(voiceId, Date.now());
-        const reason = err instanceof Error ? err.message : String(err);
-        this.report.log('warn', 'voice', `Voice not available: ${voiceId} (${reason})`);
-      });
-  }
-
-  /** The local voices are gone together with the worker that held them. */
-  forgetLoadedVoices(): void {
-    this.readyVoices.clear();
-    this.voiceLoads.clear();
-  }
-
-  /** Follows the settings that decide which person gets which voice. */
-  private updateDirector(): void {
-    this.director.configure(
-      getVoicePool(this.settings, this.voiceProvider),
-      this.settings.speakerCount
-    );
-    if (this.isRunning && this.matchesSpeakers) this.loadSpeakerModel();
-    else this.unloadSpeakerModel();
-    this.emitSpeakers();
-  }
-
-  private loadSpeakerModel(): void {
-    if (this.speakerModel === 'loading' || this.speakerModel === 'ready') return;
-    this.speakerModel = 'loading';
-    const load = ++this.speakerModelLoads;
-    void this.speakerWorker
-      .ensure()
-      .then(() => {
-        if (load !== this.speakerModelLoads) return;
-        this.speakerModel = 'ready';
-        this.report.log('info', 'voice', 'Speaker recognition ready');
-      })
-      .catch((err: unknown) => {
-        if (load !== this.speakerModelLoads) return;
-        this.speakerModel = 'failed';
-        this.speakerWorker.reset();
-        const reason = err instanceof Error ? err.message : String(err);
-        this.report.log(
-          'warn',
-          'voice',
-          `Speaker recognition not available, using the pitch: ${reason}`
-        );
-      });
-  }
-
-  private unloadSpeakerModel(): void {
-    this.speakerModel = 'off';
-    this.speakerModelLoads += 1;
-    this.speakerWorker.reset();
-  }
-
-  private async makeVoicePrint(pcm16k: Float32Array): Promise<Float32Array | null> {
-    if (this.speakerModel !== 'ready') return null;
-    try {
-      return await this.speakerWorker.call<Float32Array>({ type: 'MAKE_VOICE_PRINT', pcm16k });
-    } catch {
-      return null;
-    }
-  }
-
-  private emitSpeakers(): void {
-    const speakers = this.matchesSpeakers ? this.director.getSpeakers() : [];
-    const detectedGender = this.director.currentGender ?? 'unknown';
-    if (
-      detectedGender === this.report.telemetry.detectedGender &&
-      JSON.stringify(speakers) === JSON.stringify(this.report.telemetry.speakers)
-    ) {
-      return;
-    }
-    this.report.updateTelemetry({ detectedGender, speakers });
-  }
-
-  mergeSpeakers([a, b]: [number, number]): void {
-    if (!this.director.merge(a, b)) return;
-    this.report.log('info', 'voice', `Speakers ${a} and ${b} are the same person`);
-    this.emitSpeakers();
-    void this.lookAheadLoop(this.activeSessionToken);
   }
 
   async startCapture(
@@ -511,8 +268,8 @@ export class Engine {
     this.videoPausedByUser = false;
     this.waitingForInitialBuffer = false;
     this.noHoldBeforeMs = 0;
-    this.director.reset();
-    this.updateDirector();
+    this.voices.director.reset();
+    this.voices.updateDirector();
     this.report.setStatus('starting', 'Connecting tab audio...');
     this.report.log('info', 'session', 'Starting tab capture', {
       tabId,
@@ -566,7 +323,7 @@ export class Engine {
         await this.captureCtx.resume();
         if (sessionToken !== this.activeSessionToken) return;
       }
-      this.playbackQueue.attachAudioContext(this.captureCtx);
+      this.speech.playbackQueue.attachAudioContext(this.captureCtx);
 
       const source = this.captureCtx.createMediaStreamSource(this.mediaStream);
       this.passThroughGain = this.captureCtx.createGain();
@@ -730,16 +487,16 @@ export class Engine {
 
     this.useSettings(settings);
     this.configureChunker();
-    this.playbackQueue.setVolume(settings.dubVolume);
+    this.speech.playbackQueue.setVolume(settings.dubVolume);
     if (wasDubbing && !this.shouldDub()) this.silence();
-    this.updateDirector();
+    this.voices.updateDirector();
     this.applyDuckingVolume();
     if (!this.isRunning) return;
 
     if (isChanged(TRANSLATION_SETTINGS)) {
       this.preparedVersion += 1;
       this.batchTranslations.clear();
-      this.glossaryWords.clear();
+      this.translator.glossaryWords.clear();
       // Lines in the wrong language are useless, all others are better than silence
       if (isChanged(['targetLang'])) this.scheduler.clearRendered();
       else this.scheduler.markOutdated();
@@ -784,7 +541,7 @@ export class Engine {
   private silence(): void {
     const wasHeld = this.holdTimer !== null;
     this.dropWaitingLines();
-    this.playbackQueue.clear();
+    this.speech.playbackQueue.clear();
     if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
     if (wasHeld) this.controlVideo('play');
   }
@@ -824,13 +581,13 @@ export class Engine {
     this.dropWaitingLines();
     this.waitingForInitialBuffer = false;
     this.videoPausedByUser = false;
-    this.director.reset();
-    this.unloadSpeakerModel();
+    this.voices.director.reset();
+    this.voices.unloadSpeakerModel();
     this.pcmScratchLen = 0;
     this.vadFrameQueue = [];
     this.sileroVad.resetState();
     this.chunker.reset();
-    this.playbackQueue.clear();
+    this.speech.playbackQueue.clear();
     if (typeof speechSynthesis !== 'undefined') {
       speechSynthesis.cancel();
     }
@@ -856,7 +613,7 @@ export class Engine {
     const ctx = this.captureCtx;
     this.captureCtx = null;
     this.activeTabId = null;
-    this.isSpeakingDub = false;
+    this.speech.isSpeakingDub = false;
     this.report.audioLevel = 0;
 
     try {
@@ -886,7 +643,7 @@ export class Engine {
     return () => isRunning && activeSessionToken !== this.activeSessionToken;
   }
 
-  private applyDuckingVolume(): void {
+  applyDuckingVolume(): void {
     if (!this.passThroughGain || !this.captureCtx) return;
     const gain = Math.max(0, Math.min(1, this.getOriginalVolume()));
     if (gain === this.lastPassThroughGain) return;
@@ -898,7 +655,7 @@ export class Engine {
   private getOriginalVolume(): number {
     if (!this.shouldDub()) return 1;
     const isTalking =
-      this.isSpeakingDub ||
+      this.speech.isSpeakingDub ||
       this.waitingCues.size > 0 ||
       this.scheduler.hasLineWithin(
         this.currentVideoTimeMs,
@@ -926,7 +683,7 @@ export class Engine {
   private handleIncomingPcm16k(pcm16k: Float32Array, sessionToken: number): void {
     // Captions already tell when somebody speaks, so skip neural VAD & chunking (>90% less CPU!)
     if (this.scheduler.isActive) {
-      if (this.matchesSpeakers) this.director.hear(pcm16k);
+      if (this.voices.matchesSpeakers) this.voices.director.hear(pcm16k);
       const now = Date.now();
       if (now - this.report.lastLevelEmit > 150) {
         this.report.emitAudioLevel(computeRms(pcm16k));
@@ -1015,7 +772,7 @@ export class Engine {
     // When Hybrid YouTube Look-Ahead is active, pre-rendered full sentences handle dubbing with 0s lag
     if (this.scheduler.isActive) return;
     // Tab capture never hears our offscreen dub playback; only gate mic mode to prevent echo
-    if (this.settings.audioSource === 'mic' && this.isSpeakingDub) return;
+    if (this.settings.audioSource === 'mic' && this.speech.isSpeakingDub) return;
     const ytActive = this.settings.useYoutubeCaptions && Date.now() - this.lastYtCaptionAt < 6500;
     const canListen =
       this.settings.asrProvider !== 'local' ||
@@ -1068,10 +825,10 @@ export class Engine {
 
     if (sync.event === 'navigate') {
       this.dropWaitingLines();
-      this.playbackQueue.clear();
+      this.speech.playbackQueue.clear();
       this.dropCaptions();
-      this.director.reset();
-      this.emitSpeakers();
+      this.voices.director.reset();
+      this.voices.emitSpeakers();
       this.waitingForInitialBuffer = false;
       this.pausedVideoForSync = false;
       this.noHoldBeforeMs = 0;
@@ -1091,8 +848,8 @@ export class Engine {
 
     if (sync.event === 'pause') {
       this.dropWaitingLines();
-      this.playbackQueue.clear();
-      this.director.forgetSound();
+      this.speech.playbackQueue.clear();
+      this.voices.director.forgetSound();
       if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
       this.report.setStatus('listening', STATUS_DETAIL.paused);
       return;
@@ -1108,7 +865,7 @@ export class Engine {
 
     if (sync.event === 'seeked' || Math.abs(sync.currentTimeMs - prevTime) > 2500) {
       this.silence();
-      this.director.forgetSound();
+      this.voices.director.forgetSound();
       this.scheduler.handleSeek(sync.currentTimeMs);
       this.noHoldBeforeMs = 0;
     }
@@ -1145,8 +902,10 @@ export class Engine {
     }
     // While the app listens who speaks, the last line may finish
     const freeMs =
-      this.matchesSpeakers && this.director.mustListenFirst(this.toHeardLine(cue)) ? DECIDE_MS : 0;
-    const behindMs = this.playbackQueue.remainingMs - freeMs;
+      this.voices.matchesSpeakers && this.voices.director.mustListenFirst(this.toHeardLine(cue))
+        ? DECIDE_MS
+        : 0;
+    const behindMs = this.speech.playbackQueue.remainingMs - freeMs;
     if (behindMs <= MAX_OVERLAP_MS) return false;
     this.controlVideo('pause');
     this.holdTimer = setTimeout(() => {
@@ -1189,13 +948,13 @@ export class Engine {
         ? !this.scheduler.hasInitialBufferReady(now, this.linesToWaitFor)
         : cue.startMs < now + SAFE_BUFFER_MS);
     const clip =
-      isUrgent || this.voiceProvider !== 'local'
+      isUrgent || this.voices.voiceProvider !== 'local'
         ? null
         : this.scheduler.pickNextClip(
             now,
             CLIP_WINDOW_MS,
-            this.getWantedVoices(),
-            this.getClipRate()
+            this.voices.getWantedVoices(),
+            this.voices.getClipRate()
           );
     return clip ?? (cue ? { cue } : null);
   }
@@ -1204,10 +963,10 @@ export class Engine {
     { spokenText, cue }: Pick<RenderedLookAheadCue, 'spokenText' | 'cue'>,
     voiceId: string
   ): Promise<DubClip> {
-    const baseRate = this.getClipRate();
+    const baseRate = this.voices.getClipRate();
     // With smart pause the video waits, so long lines don't have to be spoken so fast
     const maxRate = this.settings.smartSyncPause ? baseRate * 1.35 : 1.4;
-    const { wavBuffer, effectiveRate } = await this.runSynthesizeWav(
+    const { wavBuffer, effectiveRate } = await this.speech.runSynthesizeWav(
       spokenText,
       this.settings.targetLang,
       voiceId,
@@ -1221,7 +980,7 @@ export class Engine {
 
   /** Adds a clip to a prepared line. A voice that fails leaves the line as it is. */
   private async addClip(item: RenderedLookAheadCue, voiceId: string): Promise<void> {
-    const baseRate = this.getClipRate();
+    const baseRate = this.voices.getClipRate();
     const previous = item.clips.get(voiceId);
     try {
       item.clips.set(voiceId, await this.makeClip(item, voiceId));
@@ -1242,12 +1001,12 @@ export class Engine {
     const now = this.currentVideoTimeMs;
     const isReady =
       this.scheduler.hasInitialBufferReady(now, this.linesToWaitFor) &&
-      (this.voiceProvider !== 'local' ||
+      (this.voices.voiceProvider !== 'local' ||
         !this.scheduler.pickNextClip(
           now,
           FIRST_CLIPS_MS,
-          this.getWantedVoices(),
-          this.getClipRate()
+          this.voices.getWantedVoices(),
+          this.voices.getClipRate()
         ));
     if (!isReady) {
       this.report.setStatus('processing', `Preparing Persian dub (+${bufferedSec}s)...`);
@@ -1374,7 +1133,7 @@ export class Engine {
               this.finishInitialBuffer(bufSec);
             } else if (!this.videoPausedByUser) {
               this.playDueCue();
-              if (!this.isSpeakingDub && !this.waitingForInitialBuffer) {
+              if (!this.speech.isSpeakingDub && !this.waitingForInitialBuffer) {
                 this.report.setStatus('listening', bufSec > 0 ? `Buffered +${bufSec}s` : '');
               }
             }
@@ -1425,233 +1184,6 @@ export class Engine {
     );
   }
 
-  async runTranslate(
-    text: string,
-    sourceLang: Exclude<LanguageCode, 'auto'>,
-    targetLang: TargetLanguageCode,
-    videoContext?: { title?: string; glossary?: string[] }
-  ): Promise<string> {
-    const hasEnded = this.watchSession();
-    const mergedGlossary = mergeGlossaryTerms(
-      this.settings.customGlossaryText,
-      videoContext?.glossary
-    );
-    const enrichedContext =
-      videoContext?.title || mergedGlossary.length > 0
-        ? { title: videoContext?.title, glossary: mergedGlossary }
-        : undefined;
-
-    if (this.settings.mtProvider === 'gemini') {
-      if (Date.now() < this.limits.geminiTextCooldownUntil) {
-        return '';
-      }
-      try {
-        const model = this.settings.geminiModelId || 'gemini-2.5-flash-lite';
-        this.limits.recordApiCall('gemini', model);
-        return await geminiTranslateText(
-          this.settings.geminiApiKey,
-          text,
-          sourceLang,
-          targetLang,
-          enrichedContext,
-          model
-        );
-      } catch (err) {
-        if (hasEnded()) throw err;
-        const msg = err instanceof Error ? err.message : String(err);
-        if (this.limits.handleGeminiFailure('mt', msg)) return '';
-        throw err;
-      }
-    }
-    if (this.settings.mtProvider === 'openai') {
-      this.limits.recordApiCall('openai', 'gpt-4o-mini');
-      return openaiTranslateText(
-        this.settings.openaiApiKey,
-        text,
-        sourceLang,
-        targetLang,
-        enrichedContext
-      );
-    }
-    await this.loader.mtWorker.ensure();
-    const translate = async (line: string) => {
-      if (hasEnded()) throw new WorkerResetError('The dub has ended');
-      return this.loader.mtWorker.call<string>({
-        type: 'TRANSLATE',
-        text: line,
-        sourceLang,
-        targetLang,
-        videoContext: enrichedContext,
-      });
-    };
-    return translateWithGlossary(text, this.settings.customGlossaryText, translate, (word) => {
-      let translation = this.glossaryWords.get(word);
-      if (!translation) {
-        translation = translate(word);
-        this.glossaryWords.set(word, translation);
-        // A failed attempt is not kept
-        translation.catch(() => this.glossaryWords.delete(word));
-      }
-      return translation;
-    });
-  }
-
-  async runSynthesizeWav(
-    translatedText: string,
-    targetLang: TargetLanguageCode,
-    voiceId: string,
-    baseRate: number,
-    sourceDurationMs = 0,
-    queueDepth = 0,
-    maxRate = 1.35
-  ): Promise<{ wavBuffer: ArrayBuffer | null; effectiveRate: number }> {
-    const hasEnded = this.watchSession();
-    const cancelled = { wavBuffer: null, effectiveRate: baseRate };
-    const isPersian = isPersianLanguage(targetLang);
-    const textWithGlossary = applyGlossaryPronunciation(
-      translatedText,
-      this.settings.customGlossaryText
-    );
-    const cleanForCloud = isPersian ? stripPersianDiacritics(textWithGlossary) : textWithGlossary;
-
-    if (this.settings.ttsProvider === 'gemini' && !this.limits.geminiTtsDailyBlocked) {
-      const ttsModel = this.settings.geminiTtsModelId;
-      try {
-        this.limits.recordApiCall('gemini', ttsModel);
-        const wav = await geminiSynthesizeSpeech(
-          this.settings.geminiApiKey,
-          cleanForCloud,
-          targetLang,
-          voiceId,
-          ttsModel
-        );
-        return { wavBuffer: wav, effectiveRate: 1.0 };
-      } catch (err) {
-        if (hasEnded()) return cancelled;
-        const msg = err instanceof Error ? err.message : String(err);
-        if (this.limits.handleGeminiFailure('tts', msg)) {
-          // Daily limit hit -> fall through immediately to the local voice below!
-          if (!this.limits.geminiTtsDailyBlocked) {
-            return { wavBuffer: null, effectiveRate: baseRate };
-          }
-        } else {
-          throw err;
-        }
-      }
-    }
-    if (this.settings.ttsProvider === 'azure') {
-      this.limits.recordApiCall('azure', voiceId);
-      const mp3 = await azureSynthesizeSpeech(
-        this.settings.azureSpeechKey,
-        this.settings.azureSpeechRegion,
-        cleanForCloud,
-        voiceId,
-        baseRate
-      );
-      return { wavBuffer: mp3, effectiveRate: 1.0 };
-    }
-    if (this.settings.ttsProvider === 'openai') {
-      this.limits.recordApiCall('openai', 'tts-1');
-      const wav = await openaiSynthesizeSpeech(
-        this.settings.openaiApiKey,
-        cleanForCloud,
-        voiceId,
-        baseRate
-      );
-      return { wavBuffer: wav, effectiveRate: 1.0 };
-    }
-    if (this.settings.ttsProvider === 'elevenlabs') {
-      this.limits.recordApiCall('elevenlabs', 'eleven_multilingual_v2');
-      const mp3 = await elevenlabsSynthesizeSpeech(
-        this.settings.elevenlabsApiKey,
-        cleanForCloud,
-        voiceId,
-        this.settings.elevenlabsCustomVoiceId
-      );
-      return { wavBuffer: mp3, effectiveRate: 1.0 };
-    }
-
-    if (voiceId === 'browser-speech-synthesis') {
-      return { wavBuffer: null, effectiveRate: baseRate };
-    }
-
-    // The daily limit of Gemini can also be reached with this line
-    const localVoice = resolveVoiceId(voiceId, targetLang);
-    await this.loadLocalVoice(localVoice, targetLang);
-    if (hasEnded()) return cancelled;
-    const phonemeIds = await this.getPhonemes(textWithGlossary, targetLang, localVoice);
-    if (phonemeIds.length === 0 || hasEnded()) return { wavBuffer: null, effectiveRate: baseRate };
-
-    const effectiveRate =
-      sourceDurationMs > 0
-        ? computeAutoFitRate({
-            baseRate,
-            sourceDurationMs,
-            phonemeCount: phonemeIds.length,
-            avgPhonemesPerSec: this.voicePace.get(localVoice),
-            queueDepth,
-            maxRate,
-          })
-        : baseRate;
-
-    const wavBuffer = await this.loader.mtWorker.call<ArrayBuffer>({
-      type: 'SYNTHESIZE_PHONEMES',
-      ttsModelId: localVoice,
-      targetLang,
-      phonemeIds,
-      rate: effectiveRate,
-    });
-
-    const wavSec = getWavDurationMs(wavBuffer) / 1000;
-    if (wavSec > 0.2) {
-      const observedPace = phonemeIds.length / (wavSec * effectiveRate);
-      if (observedPace > 5 && observedPace < 30) {
-        const pace = this.voicePace.get(localVoice) ?? observedPace;
-        this.voicePace.set(localVoice, pace * 0.75 + observedPace * 0.25);
-      }
-    }
-
-    return { wavBuffer, effectiveRate };
-  }
-
-  /** The sounds of a line, kept because another voice may speak the same line. */
-  private async getPhonemes(
-    text: string,
-    targetLang: TargetLanguageCode,
-    voiceId: string
-  ): Promise<number[]> {
-    const readsItself = isAvaVoice(voiceId);
-    const key = `${targetLang}|${readsItself}|${text}`;
-    const known = this.phonemes.get(key);
-    if (known) return known;
-
-    const dialect = targetLang === 'prs' ? 'prs' : 'fa';
-    let prepared = text;
-    if (readsItself) {
-      prepared = preparePersianForReading(text, dialect);
-    } else if (isPersianLanguage(targetLang)) {
-      // Layer 1: Real neural Persian Ezafe ONNX (abreza/persian-ezafe-albert, ~75 ms)
-      const withNeuralEzafe = await this.loader.mtWorker.call<string>({
-        type: 'ADD_NEURAL_EZAFE',
-        text,
-      });
-      // Layer 2: Dialect-aware Iranian/Dari phonology, colloquialization & spoken numbers
-      prepared = preparePersianForTts(withNeuralEzafe, dialect);
-    }
-    if (!prepared) return [];
-    const phonemeIds = readsItself
-      ? await this.loader.mtWorker.call<number[]>({ type: 'READ_TEXT', text: prepared })
-      : await phonemizeText(
-          prepared,
-          this.readyVoices.get(voiceId) ?? (isPersianLanguage(targetLang) ? 'fa' : 'en-us')
-        );
-    this.phonemes.set(key, phonemeIds);
-    if (this.phonemes.size > MAX_PHONEME_ENTRIES) {
-      this.phonemes.delete(this.phonemes.keys().next().value!);
-    }
-    return phonemeIds;
-  }
-
   private async renderLookAheadCue(
     cue: TimedSentenceCue,
     sessionToken: number
@@ -1672,7 +1204,7 @@ export class Engine {
       batchShareMs = this.batchShareMs;
       this.batchTranslations.delete(cue.index);
     } else {
-      translatedText = await this.runTranslate(
+      translatedText = await this.translator.runTranslate(
         cue.text,
         effectiveSource,
         this.settings.targetLang,
@@ -1688,7 +1220,7 @@ export class Engine {
     let effectiveRate = this.settings.dubRate;
     let ttsMs = 0;
 
-    const [voiceId] = this.getWantedVoices();
+    const [voiceId] = this.voices.getWantedVoices();
     if (voiceId) {
       const ttsStart = performance.now();
       const clip = await this.makeClip({ spokenText: translatedText, cue }, voiceId);
@@ -1761,18 +1293,18 @@ export class Engine {
       .then(async () => {
         if (isDropped()) return;
         let voiceId: string | null = null;
-        if (this.matchesSpeakers) {
-          voiceId = this.director.mustListenFirst(line)
-            ? await this.director.chooseVoice(line)
-            : this.director.currentVoiceId;
+        if (this.voices.matchesSpeakers) {
+          voiceId = this.voices.director.mustListenFirst(line)
+            ? await this.voices.director.chooseVoice(line)
+            : this.voices.director.currentVoiceId;
           if (isDropped()) return;
         }
-        await this.playLine(item, voiceId ?? this.getFixedVoice(), isDropped);
+        await this.playLine(item, voiceId ?? this.voices.getFixedVoice(), isDropped);
         if (isDropped()) return;
         this.waitingCues.delete(item.cue.index);
-        if (this.matchesSpeakers) {
-          await this.director.learn(line);
-          if (!isDropped()) this.emitSpeakers();
+        if (this.voices.matchesSpeakers) {
+          await this.voices.director.learn(line);
+          if (!isDropped()) this.voices.emitSpeakers();
         }
       })
       .catch((err: unknown) => {
@@ -1786,19 +1318,19 @@ export class Engine {
     voiceId: string,
     isDropped: () => boolean
   ): Promise<void> {
-    if (this.usesSystemVoice) {
-      this.speakWithSystemVoice(item.translatedText);
+    if (this.voices.usesSystemVoice) {
+      this.speech.speakWithSystemVoice(item.translatedText);
       return;
     }
     const isSpoken = (id: string) => (item.clips.get(id)?.wavBuffer?.byteLength ?? 0) > 44;
-    if (!isSpoken(voiceId) && this.voiceProvider !== 'local') {
+    if (!isSpoken(voiceId) && this.voices.voiceProvider !== 'local') {
       await Promise.race([
         this.addClip(item, voiceId),
         new Promise((resolve) => setTimeout(resolve, ONLINE_CLIP_WAIT_MS)),
       ]);
       if (isDropped()) return;
     }
-    const pool = getVoicePool(this.settings, this.voiceProvider);
+    const pool = getVoicePool(this.settings, this.voices.voiceProvider);
     const spoken = isSpoken(voiceId)
       ? voiceId
       : pickSubstitute(pool, voiceId, [...item.clips.keys()].filter(isSpoken));
@@ -1808,42 +1340,12 @@ export class Engine {
     const wavBuffer = spoken && item.clips.get(spoken)?.wavBuffer;
     if (!wavBuffer) return;
     // PlaybackQueue copies safely via slice(0) so cached ArrayBuffer stays reusable on rewind
-    this.playbackQueue.enqueue({
+    this.speech.playbackQueue.enqueue({
       id: `la-${item.cue.index}`,
       wavBuffer,
       rate: 1.0,
       volume: this.settings.dubVolume,
     });
-  }
-
-  private speakWithSystemVoice(text: string): void {
-    if (typeof speechSynthesis === 'undefined') return;
-    const { targetLang, dubRate, dubVolume } = this.settings;
-    const utterance = new SpeechSynthesisUtterance(
-      isPersianLanguage(targetLang)
-        ? preparePersianForTts(text, targetLang === 'prs' ? 'prs' : 'fa')
-        : text
-    );
-    utterance.lang = { fa: 'fa-IR', prs: 'fa-AF', en: 'en-US' }[targetLang];
-    utterance.rate = dubRate * this.currentPlaybackRate;
-    utterance.volume = Math.min(1, dubVolume);
-    speechSynthesis.speak(utterance);
-  }
-
-  /** Finds the voice for a finished piece of speech, when there are no captions. */
-  private async identifyVoice(pcm16k: Float32Array): Promise<string | null> {
-    const voiceId = await this.director.identify(pcm16k);
-    this.emitSpeakers();
-    return voiceId;
-  }
-
-  /** The wanted voice, or the closest one that can speak right now. */
-  private getAvailableVoice(voiceId: string | null): string {
-    if (!voiceId || !this.matchesSpeakers) return this.getFixedVoice();
-    if (this.voiceProvider !== 'local' || this.readyVoices.has(voiceId)) return voiceId;
-    this.loadVoiceInBackground(voiceId);
-    const pool = getVoicePool(this.settings, 'local');
-    return pickSubstitute(pool, voiceId, [...this.readyVoices.keys()]) ?? this.getFixedVoice();
   }
 
   private enqueueSegment(segment: Float32Array): void {
@@ -1855,7 +1357,7 @@ export class Engine {
     this.pendingAudioSegments.push({
       pcm16k: segment,
       durationMs,
-      voice: this.matchesSpeakers ? this.identifyVoice(segment) : undefined,
+      voice: this.voices.matchesSpeakers ? this.voices.identifyVoice(segment) : undefined,
     });
     if (!this.isAsrBusy) {
       void this.asrLoop();
@@ -1897,7 +1399,7 @@ export class Engine {
   ): Promise<void> {
     const sessionToken = this.activeSessionToken;
     const startedAt = performance.now();
-    if (!this.isSpeakingDub) {
+    if (!this.speech.isSpeakingDub) {
       this.report.setStatus('processing');
       this.report.updateTelemetry({ step: 'transcribing' });
     }
@@ -1987,7 +1489,7 @@ export class Engine {
       this.settings.smartSyncPause &&
       this.shouldDub() &&
       !this.scheduler.isActive &&
-      this.isSpeakingDub &&
+      this.speech.isSpeakingDub &&
       this.pendingTranslations.length >= 2
     ) {
       this.controlVideo('pause');
@@ -2036,7 +1538,7 @@ export class Engine {
       this.loader.modelsReadyForRun &&
       !this.isAsrBusy &&
       !this.isMtBusy &&
-      !this.isSpeakingDub &&
+      !this.speech.isSpeakingDub &&
       this.pendingAudioSegments.length === 0 &&
       this.pendingTranslations.length === 0
     ) {
@@ -2061,7 +1563,7 @@ export class Engine {
     voice?: Promise<string | null>
   ): Promise<{ translatedText: string; audioBytes: number; effectiveRate: number } | null> {
     const sessionToken = this.activeSessionToken;
-    if (!this.isSpeakingDub) {
+    if (!this.speech.isSpeakingDub) {
       this.report.setStatus('processing');
     }
 
@@ -2078,7 +1580,7 @@ export class Engine {
       const pack = this.scheduler.getPack();
       const mtStart = performance.now();
       this.report.updateTelemetry({ step: 'translating', heardText: sourceText });
-      const translatedText = await this.runTranslate(
+      const translatedText = await this.translator.runTranslate(
         sourceText,
         effectiveSource,
         this.settings.targetLang,
@@ -2124,15 +1626,15 @@ export class Engine {
         const ttsStart = performance.now();
         const speakerVoice = (await voice) ?? null;
         if (sessionToken !== this.activeSessionToken) return null;
-        const synth = await this.runSynthesizeWav(
+        const synth = await this.speech.runSynthesizeWav(
           translatedText,
           this.settings.targetLang,
-          this.getAvailableVoice(speakerVoice),
+          this.voices.getAvailableVoice(speakerVoice),
           this.settings.dubRate,
           sourceDurationMs,
-          this.playbackQueue.pendingCount +
+          this.speech.playbackQueue.pendingCount +
             this.pendingTranslations.length +
-            (this.isSpeakingDub ? 1 : 0)
+            (this.speech.isSpeakingDub ? 1 : 0)
         );
         if (sessionToken !== this.activeSessionToken) return null;
         effectiveRate = synth.effectiveRate;
@@ -2141,14 +1643,14 @@ export class Engine {
           audioBytes = synth.wavBuffer.byteLength;
           ttsMs = Math.round(performance.now() - ttsStart);
           if (this.isRunning) {
-            this.playbackQueue.enqueue({
+            this.speech.playbackQueue.enqueue({
               id: subtitle.id,
               wavBuffer: synth.wavBuffer,
               rate: 1.0,
               volume: this.settings.dubVolume,
             });
           }
-        } else if (this.usesSystemVoice && typeof speechSynthesis !== 'undefined') {
+        } else if (this.voices.usesSystemVoice && typeof speechSynthesis !== 'undefined') {
           const isFa = isPersianLanguage(this.settings.targetLang);
           const ttsText = isFa
             ? preparePersianForTts(

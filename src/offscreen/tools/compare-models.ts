@@ -47,7 +47,7 @@ export class ModelComparison {
         for (const { atSec, source } of lines) {
           if (cancelCount !== this.engine.loader.cancelCount) throw new Error('Cancelled');
           const start = performance.now();
-          const text = await this.engine.runTranslate(
+          const text = await this.engine.translator.runTranslate(
             source,
             sourceLang as Exclude<LanguageCode, 'auto'>,
             log.targetLang as TargetLanguageCode,

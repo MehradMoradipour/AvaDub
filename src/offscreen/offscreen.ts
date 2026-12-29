@@ -136,7 +136,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
       return true;
     }
     case 'OFFSCREEN_MERGE_SPEAKERS': {
-      engine.mergeSpeakers(message.speakers);
+      engine.voices.mergeSpeakers(message.speakers);
       sendResponse({ ok: true });
       return false;
     }
