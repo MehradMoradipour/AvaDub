@@ -46,7 +46,7 @@ export class LiveDub {
     }
   }
 
-  private enqueueSegment(segment: Float32Array): void {
+  enqueueSegment(segment: Float32Array): void {
     // Bounded queue (max 2) keeps latency low while allowing ASR + MT/TTS to overlap
     while (this.pendingAudioSegments.length >= 2) {
       this.pendingAudioSegments.shift();

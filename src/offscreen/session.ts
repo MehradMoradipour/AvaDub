@@ -1,4 +1,3 @@
-import { downsampleTo16k } from '../audio/vad-chunker';
 import { STATUS_DETAIL } from '../shared/status-text';
 import type { AvaDubSettings, DeviceMemory } from '../shared/types';
 import { resolveCaptionLang } from './dub/source-language';
@@ -11,6 +10,7 @@ const GEMINI_SETTINGS: Array<keyof AvaDubSettings> = [
   'geminiModelId',
   'geminiTtsModelId',
 ];
+
 /** Lines have to be translated again when one of these changes. */
 const TRANSLATION_SETTINGS: Array<keyof AvaDubSettings> = [
   'sourceLang',
@@ -20,6 +20,7 @@ const TRANSLATION_SETTINGS: Array<keyof AvaDubSettings> = [
   'geminiModelId',
   'customGlossaryText',
 ];
+
 /** Other models may have to be loaded when one of these changes. */
 const MODEL_SETTINGS: Array<keyof AvaDubSettings> = [
   'targetLang',
@@ -32,6 +33,7 @@ const MODEL_SETTINGS: Array<keyof AvaDubSettings> = [
   'ttsProvider',
   'ttsModelId',
 ];
+
 function hasChanged(
   before: AvaDubSettings,
   after: AvaDubSettings,
@@ -100,78 +102,11 @@ export class DubSession {
       this.engine.video.controlVideo('pause');
     }
 
-    this.engine.tabSound.configureChunker();
-    this.engine.tabSound.pcmScratchLen = 0;
-    this.engine.tabSound.vadFrameQueue = [];
-
-    // Warm up lightweight 639 KB Silero neural VAD in background (energy RMS runs seamlessly until ready)
-    void this.engine.tabSound.sileroVad
-      .init(chrome.runtime.getURL('wasm/'))
-      .then((ok) => {
-        if (ok && sessionToken === this.engine.activeSessionToken) {
-          this.engine.tabSound.sileroVad.resetState();
-          this.engine.tabSound.vadMode = 'silero-v5';
-          this.engine.report.log(
-            'info',
-            'vad',
-            'Silero neural VAD v5 active (filters music & noise)'
-          );
-        }
-      })
-      .catch(() => {
-        if (sessionToken === this.engine.activeSessionToken)
-          this.engine.tabSound.vadMode = 'energy-rms';
-      });
+    this.engine.tabSound.startSpeechDetection(sessionToken);
 
     try {
-      const constraints: MediaStreamConstraints = {
-        audio: {
-          mandatory: {
-            chromeMediaSource: 'tab',
-            chromeMediaSourceId: streamId,
-          },
-        } as unknown as MediaTrackConstraints,
-        video: false,
-      };
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
-      if (sessionToken !== this.engine.activeSessionToken) {
-        for (const track of stream.getTracks()) track.stop();
-        return;
-      }
-      this.engine.tabSound.mediaStream = stream;
-
-      this.engine.tabSound.captureCtx = new AudioContext();
-      if (this.engine.tabSound.captureCtx.state === 'suspended') {
-        await this.engine.tabSound.captureCtx.resume();
-        if (sessionToken !== this.engine.activeSessionToken) return;
-      }
-      this.engine.speech.playbackQueue.attachAudioContext(this.engine.tabSound.captureCtx);
-
-      const source = this.engine.tabSound.captureCtx.createMediaStreamSource(
-        this.engine.tabSound.mediaStream
-      );
-      this.engine.tabSound.passThroughGain = this.engine.tabSound.captureCtx.createGain();
-      this.engine.tabSound.passThroughGain.gain.value = 1.0;
-      this.engine.tabSound.lastPassThroughGain = 1;
-      source.connect(this.engine.tabSound.passThroughGain);
-      this.engine.tabSound.passThroughGain.connect(this.engine.tabSound.captureCtx.destination);
-
-      const processorUrl = chrome.runtime.getURL('audio-processor.js');
-      await this.engine.tabSound.captureCtx.audioWorklet.addModule(processorUrl);
+      await this.engine.tabSound.open(streamId, sessionToken);
       if (sessionToken !== this.engine.activeSessionToken) return;
-      this.engine.tabSound.workletNode = new AudioWorkletNode(
-        this.engine.tabSound.captureCtx,
-        'avadub-audio-processor'
-      );
-
-      const inputSampleRate = this.engine.tabSound.captureCtx.sampleRate;
-      this.engine.tabSound.workletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
-        if (!this.engine.isRunning || sessionToken !== this.engine.activeSessionToken) return;
-        const pcm16k = downsampleTo16k(event.data, inputSampleRate);
-        this.engine.tabSound.handleIncomingPcm16k(pcm16k, sessionToken);
-      };
-
-      source.connect(this.engine.tabSound.workletNode);
     } catch (err) {
       if (sessionToken !== this.engine.activeSessionToken) return;
       const msg = err instanceof Error ? err.message : String(err);
@@ -307,44 +242,18 @@ export class DubSession {
     this.engine.video.videoPausedByUser = false;
     this.engine.voices.director.reset();
     this.engine.voices.unloadSpeakerModel();
-    this.engine.tabSound.pcmScratchLen = 0;
-    this.engine.tabSound.vadFrameQueue = [];
-    this.engine.tabSound.sileroVad.resetState();
-    this.engine.tabSound.chunker.reset();
+    this.engine.tabSound.resetSpeechDetection();
     this.engine.speech.playbackQueue.clear();
     if (typeof speechSynthesis !== 'undefined') {
       speechSynthesis.cancel();
     }
 
-    if (this.engine.tabSound.workletNode) {
-      this.engine.tabSound.workletNode.port.onmessage = null;
-      this.engine.tabSound.workletNode.disconnect();
-      this.engine.tabSound.workletNode = null;
-    }
-
-    if (this.engine.tabSound.passThroughGain) {
-      this.engine.tabSound.passThroughGain.disconnect();
-      this.engine.tabSound.passThroughGain = null;
-    }
-
-    if (this.engine.tabSound.mediaStream) {
-      for (const track of this.engine.tabSound.mediaStream.getTracks()) {
-        track.stop();
-      }
-      this.engine.tabSound.mediaStream = null;
-    }
-
-    const ctx = this.engine.tabSound.captureCtx;
-    this.engine.tabSound.captureCtx = null;
+    const closing = this.engine.tabSound.close();
     this.engine.activeTabId = null;
     this.engine.speech.isSpeakingDub = false;
     this.engine.report.audioLevel = 0;
 
-    try {
-      await ctx?.close();
-    } catch {
-      // Ignore close errors
-    }
+    await closing;
     return sessionToken;
   }
 
@@ -388,17 +297,7 @@ export class DubSession {
   useSettings(settings: AvaDubSettings): void {
     const isChanged = hasChanged(this.engine.settings, settings, GEMINI_SETTINGS);
     this.engine.settings = settings;
-    if (!isChanged) return;
-    this.engine.limits.geminiTextCooldownUntil = 0;
-    this.engine.limits.geminiTtsDailyBlocked = false;
-    this.engine.limits.apiUsage = {
-      ...this.engine.limits.apiUsage,
-      dailyLimitHit: false,
-      cooldownUntilMs: 0,
-      rateLimitMessage: '',
-      autoFallbackActive: false,
-    };
-    this.engine.report.emitState({ apiUsage: { ...this.engine.limits.apiUsage } });
+    if (isChanged) this.engine.limits.reset();
   }
 
   /** The captions in use are not in the language that the person chose for the video. */

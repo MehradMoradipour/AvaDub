@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { WorkerRequest, WorkerResponse } from '../src/offscreen/ai-worker';
+import type { Engine } from '../src/offscreen/engine';
 import type { VideoContextPack } from '../src/shared/transcript';
 import { DEFAULT_SETTINGS } from '../src/shared/types';
 import type {
@@ -38,7 +39,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-// Exercise the real offscreen controller and its queues. Inject already-segmented PCM.
+// Exercise the real dub engine and its queues. Inject already-segmented PCM.
 let controller: {
   startCapture(
     stream: string,
@@ -56,16 +57,6 @@ let controller: {
   handleVideoTranscript(pack: VideoContextPack): void;
   handleVideoSync(sync: VideoSyncPayload): void;
 };
-/** Finds a function in any part of the engine, so the tests do not depend on the file it is in. */
-const joinParts = (engine: object) =>
-  new Proxy(engine, {
-    get(_, name) {
-      const owner = [engine, ...Object.values(engine)].find(
-        (part) => typeof part === 'object' && typeof part?.[name] === 'function'
-      );
-      return owner[name].bind(owner);
-    },
-  });
 const stream = () => {
   const stop = vi.fn();
   return { stop, getTracks: () => [{ stop }] };
@@ -118,8 +109,20 @@ beforeEach(async () => {
     close = closeContext;
   });
   await import('../src/offscreen/offscreen');
-  const { __avadubController: engine } = globalThis as unknown as { __avadubController: object };
-  controller = joinParts(engine) as typeof controller;
+  const { session, loader, liveDub, player, report } = (
+    globalThis as unknown as { __avadubEngine: Engine }
+  ).__avadubEngine;
+  controller = {
+    startCapture: (...args) => session.startCapture(...args),
+    stopCapture: () => session.stopCapture(),
+    updateSettings: (settings) => session.updateSettings(settings),
+    cancelDownload: () => loader.cancelDownload(),
+    preloadModels: (settings) => loader.preloadModels(settings),
+    enqueueSegment: (pcm) => liveDub.enqueueSegment(pcm),
+    handleVideoTranscript: (pack) => player.handleVideoTranscript(pack),
+    handleVideoSync: (sync) => player.handleVideoSync(sync),
+    getStateSnapshot: () => report.getStateSnapshot(),
+  };
 });
 
 afterEach(async () => {

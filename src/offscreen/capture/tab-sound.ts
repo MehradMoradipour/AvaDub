@@ -1,5 +1,5 @@
 import { SILERO_FRAME_SAMPLES, SileroVadEngine } from '../../audio/silero-vad';
-import { computeRms, VadSpeechChunker } from '../../audio/vad-chunker';
+import { computeRms, downsampleTo16k, VadSpeechChunker } from '../../audio/vad-chunker';
 import type { Engine } from '../engine';
 
 /** The original sound stays low between lines that follow each other this closely. */
@@ -7,21 +7,128 @@ const DUCK_GAP_MS = 4000;
 
 /** Records the sound of the tab, finds the speech in it, and lowers the original sound during the dub. */
 export class TabSound {
-  mediaStream: MediaStream | null = null;
-  captureCtx: AudioContext | null = null;
-  passThroughGain: GainNode | null = null;
-  workletNode: AudioWorkletNode | null = null;
-  lastPassThroughGain = -1;
+  private mediaStream: MediaStream | null = null;
+  private captureCtx: AudioContext | null = null;
+  private passThroughGain: GainNode | null = null;
+  private workletNode: AudioWorkletNode | null = null;
+  private lastPassThroughGain = -1;
 
   chunker = new VadSpeechChunker();
-  sileroVad = new SileroVadEngine();
+  private sileroVad = new SileroVadEngine();
   vadMode: 'silero-v5' | 'energy-rms' = 'energy-rms';
   private pcmScratch = new Float32Array(8192);
-  pcmScratchLen = 0;
-  vadFrameQueue: Float32Array[] = [];
+  private pcmScratchLen = 0;
+  private vadFrameQueue: Float32Array[] = [];
   private isRunningVad = false;
 
   constructor(private readonly engine: Engine) {}
+
+  /** Finds speech with the simple rule at first, and with the small speech model once it is loaded. */
+  startSpeechDetection(sessionToken: number): void {
+    this.configureChunker();
+    this.pcmScratchLen = 0;
+    this.vadFrameQueue = [];
+
+    // Warm up lightweight 639 KB Silero neural VAD in background (energy RMS runs seamlessly until ready)
+    void this.sileroVad
+      .init(chrome.runtime.getURL('wasm/'))
+      .then((ok) => {
+        if (ok && sessionToken === this.engine.activeSessionToken) {
+          this.sileroVad.resetState();
+          this.vadMode = 'silero-v5';
+          this.engine.report.log(
+            'info',
+            'vad',
+            'Silero neural VAD v5 active (filters music & noise)'
+          );
+        }
+      })
+      .catch(() => {
+        if (sessionToken === this.engine.activeSessionToken) this.vadMode = 'energy-rms';
+      });
+  }
+
+  resetSpeechDetection(): void {
+    this.pcmScratchLen = 0;
+    this.vadFrameQueue = [];
+    this.sileroVad.resetState();
+    this.chunker.reset();
+  }
+
+  /** Records the tab and plays its sound on. Ends early when the session is over meanwhile. */
+  async open(streamId: string, sessionToken: number): Promise<void> {
+    const constraints: MediaStreamConstraints = {
+      audio: {
+        mandatory: {
+          chromeMediaSource: 'tab',
+          chromeMediaSourceId: streamId,
+        },
+      } as unknown as MediaTrackConstraints,
+      video: false,
+    };
+    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    if (sessionToken !== this.engine.activeSessionToken) {
+      for (const track of stream.getTracks()) track.stop();
+      return;
+    }
+    this.mediaStream = stream;
+
+    this.captureCtx = new AudioContext();
+    if (this.captureCtx.state === 'suspended') {
+      await this.captureCtx.resume();
+      if (sessionToken !== this.engine.activeSessionToken) return;
+    }
+    this.engine.speech.playbackQueue.attachAudioContext(this.captureCtx);
+
+    const source = this.captureCtx.createMediaStreamSource(this.mediaStream);
+    this.passThroughGain = this.captureCtx.createGain();
+    this.passThroughGain.gain.value = 1.0;
+    this.lastPassThroughGain = 1;
+    source.connect(this.passThroughGain);
+    this.passThroughGain.connect(this.captureCtx.destination);
+
+    const processorUrl = chrome.runtime.getURL('audio-processor.js');
+    await this.captureCtx.audioWorklet.addModule(processorUrl);
+    if (sessionToken !== this.engine.activeSessionToken) return;
+    this.workletNode = new AudioWorkletNode(this.captureCtx, 'avadub-audio-processor');
+
+    const inputSampleRate = this.captureCtx.sampleRate;
+    this.workletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
+      if (!this.engine.isRunning || sessionToken !== this.engine.activeSessionToken) return;
+      const pcm16k = downsampleTo16k(event.data, inputSampleRate);
+      this.handleIncomingPcm16k(pcm16k, sessionToken);
+    };
+
+    source.connect(this.workletNode);
+  }
+
+  async close(): Promise<void> {
+    if (this.workletNode) {
+      this.workletNode.port.onmessage = null;
+      this.workletNode.disconnect();
+      this.workletNode = null;
+    }
+
+    if (this.passThroughGain) {
+      this.passThroughGain.disconnect();
+      this.passThroughGain = null;
+    }
+
+    if (this.mediaStream) {
+      for (const track of this.mediaStream.getTracks()) {
+        track.stop();
+      }
+      this.mediaStream = null;
+    }
+
+    const ctx = this.captureCtx;
+    this.captureCtx = null;
+    try {
+      await ctx?.close();
+    } catch {
+      // Ignore close errors
+    }
+  }
 
   configureChunker(): void {
     const { vadThreshold, minSilenceMs, maxChunkSeconds } = this.engine.settings;
@@ -32,7 +139,7 @@ export class TabSound {
     });
   }
 
-  handleIncomingPcm16k(pcm16k: Float32Array, sessionToken: number): void {
+  private handleIncomingPcm16k(pcm16k: Float32Array, sessionToken: number): void {
     // Captions already tell when somebody speaks, so skip neural VAD & chunking (>90% less CPU!)
     if (this.engine.preparer.scheduler.isActive) {
       if (this.engine.voices.matchesSpeakers) this.engine.voices.director.hear(pcm16k);

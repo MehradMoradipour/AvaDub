@@ -20,6 +20,20 @@ export class OnlineLimits {
 
   constructor(private readonly engine: Engine) {}
 
+  /** A new key or another model starts without the limits of the old one. */
+  reset(): void {
+    this.geminiTextCooldownUntil = 0;
+    this.geminiTtsDailyBlocked = false;
+    this.apiUsage = {
+      ...this.apiUsage,
+      dailyLimitHit: false,
+      cooldownUntilMs: 0,
+      rateLimitMessage: '',
+      autoFallbackActive: false,
+    };
+    this.engine.report.emitState({ apiUsage: { ...this.apiUsage } });
+  }
+
   recordApiCall(provider: string, model: string): void {
     const now = Date.now();
     this.apiCallTimestamps.push(now);

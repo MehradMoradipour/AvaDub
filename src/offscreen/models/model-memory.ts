@@ -15,6 +15,7 @@ import { hasRoomForModel } from '../tools/auto-setup';
 
 /** Unused models leave the memory after this time. */
 const RELEASE_AFTER_MS = 5 * 60000;
+
 export function isWasmCrash(message: string): boolean {
   return ['Aborted', 'failed to allocate', 'out of memory', 'memory access out of bounds'].some(
     (part) => message.includes(part)

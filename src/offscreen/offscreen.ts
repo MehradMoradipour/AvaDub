@@ -4,7 +4,7 @@ import { Engine } from './engine';
 const engine = new Engine();
 
 // The tests reach the engine through this name
-(globalThis as unknown as { __avadubController?: Engine }).__avadubController = engine;
+(globalThis as unknown as { __avadubEngine?: Engine }).__avadubEngine = engine;
 
 chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResponse) => {
   switch (message.type) {

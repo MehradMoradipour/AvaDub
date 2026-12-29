@@ -19,9 +19,12 @@ import { ModelComparison } from './tools/compare-models';
 import { Samples } from './tools/samples';
 import { VoiceChoice } from './voices/voice-choice';
 
-/** The dub engine. It runs in a hidden page, next to the workers with the AI models. */
+/**
+ * The dub engine. It runs in a hidden page, next to the workers with the AI models. Every part has
+ * one job and keeps its own values. The parts reach each other through the engine, which holds only
+ * what all of them need.
+ */
 export class Engine {
-  // <parts>
   readonly session = new DubSession(this);
   readonly tabSound = new TabSound(this);
   readonly video = new WatchedVideo(this);
