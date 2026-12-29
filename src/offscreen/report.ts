@@ -72,7 +72,7 @@ export class Report {
       models: { ...this.models },
       logs: this.logger.getAll(),
       telemetry: { ...this.telemetry },
-      apiUsage: { ...this.engine.apiUsage },
+      apiUsage: { ...this.engine.limits.apiUsage },
       audioLevel: this.audioLevel,
       ...(this.engine.auto && { auto: this.engine.auto }),
       comparison: this.engine.comparison,
@@ -88,7 +88,7 @@ export class Report {
   ): void {
     this.logger.push(level, scope, message, data);
     if (level === 'error') {
-      this.engine.recorder?.addError(`${scope}: ${message}`);
+      this.engine.logs.recorder?.addError(`${scope}: ${message}`);
       if (this.logsEmitTimer !== null) {
         clearTimeout(this.logsEmitTimer);
         this.logsEmitTimer = null;

@@ -19,7 +19,6 @@ import {
   geminiTranscribeAudio,
   geminiTranslateBatch,
   geminiTranslateText,
-  parseGeminiRateLimit,
 } from '../engines/gemini-engine';
 import { resolveVoiceId } from '../engines/local-tts';
 import {
@@ -35,7 +34,6 @@ import {
 import { isModelInstalled } from '../shared/model-needs';
 import { preparePersianForReading, preparePersianForTts } from '../shared/persian';
 import { stripPersianDiacritics } from '../shared/persian-g2p';
-import { describeBrowser, SessionRecorder } from '../shared/session-log';
 import { getVoicePool, pickSubstitute } from '../shared/speaker-voices';
 import { STATUS_DETAIL } from '../shared/status-text';
 import { FIREFOX_MODEL_ID, getFilesId, isAvaVoice, setCustomModels } from '../shared/tiers';
@@ -48,7 +46,6 @@ import {
   type TranslationLog,
 } from '../shared/translation-log';
 import type {
-  ApiUsageStats,
   AutoPhase,
   AutoResult,
   AutoState,
@@ -66,11 +63,12 @@ import type {
   VideoSyncPayload,
 } from '../shared/types';
 import { DEFAULT_SETTINGS, isPersianLanguage } from '../shared/types';
-import { getAppVersion } from '../shared/version';
 import { type AutoSteps, chooseSetup, hasRoomForModel } from './auto-setup';
 import { phonemizeText } from './dub/phonemes';
 import { measureGraphicsSpeed } from './graphics-speed';
+import { DubLogs } from './logs';
 import { type DubClip, LookAheadScheduler, type RenderedLookAheadCue } from './lookahead-scheduler';
+import { OnlineLimits } from './models/online-limits';
 import { WorkerChannel, WorkerResetError } from './models/worker-channel';
 import { Report } from './report';
 import { DECIDE_MS, type HeardLine, VoiceDirector } from './voice-director';
@@ -98,8 +96,6 @@ const TEST_LINES = {
     'مهم‌ترین نکته این است که هیچ وقت یادگیری را متوقف نکنید.',
   ],
 };
-/** Saves the running session now and then, so a crash does not lose its numbers. */
-const SESSION_CHECKPOINT_MS = 60000;
 
 function resolveCaptionLang(rawLang?: string): Exclude<LanguageCode, 'auto'> {
   const norm = (rawLang || '').toLowerCase();
@@ -198,6 +194,8 @@ function isWasmCrash(message: string): boolean {
 /** The dub engine. It runs in a hidden page, next to the workers with the AI models. */
 export class Engine {
   // <parts>
+  readonly limits = new OnlineLimits(this);
+  readonly logs = new DubLogs(this);
   readonly report = new Report(this);
   // </parts>
 
@@ -216,7 +214,7 @@ export class Engine {
   private voicePace = new Map<string, number>();
   private phonemes = new Map<string, number[]>();
   private playbackQueue: DubPlaybackQueue;
-  private scheduler = new LookAheadScheduler({ lookAheadMs: 45000, maxCachedClips: 60 });
+  scheduler = new LookAheadScheduler({ lookAheadMs: 45000, maxCachedClips: 60 });
   private currentVideoTimeMs = 0;
   /** Clock time at which the video was at `currentVideoTimeMs`. */
   private videoTimeSeenAt = 0;
@@ -234,14 +232,11 @@ export class Engine {
   /** False on pages that never deliver captions. */
   private captionsPossible = false;
   private sourceToken = 0;
-  recorder: SessionRecorder | null = null;
-  private checkpointTimer: ReturnType<typeof setInterval> | null = null;
   private batchShareMs = 0;
   private memory: DeviceMemory | null = null;
   isMemoryLow = false;
   auto: AutoState | null = null;
   comparison: ComparisonState = NO_COMPARISON;
-  private translationLog: TranslationLog | null = null;
   private releaseTimer: ReturnType<typeof setTimeout> | null = null;
 
   private currentSettings: AvaDubSettings = { ...DEFAULT_SETTINGS };
@@ -276,21 +271,6 @@ export class Engine {
   private lastYtCaptionAt = 0;
   private activeSessionToken = 0;
   private recentSpoken: Array<{ text: string; ts: number }> = [];
-
-  // Live API Usage, Rate-Limit Circuit Breaker & Batch Cache
-  private apiCallTimestamps: number[] = [];
-  apiUsage: ApiUsageStats = {
-    provider: 'local',
-    model: '',
-    requestsSession: 0,
-    requestsLastMin: 0,
-    dailyLimitHit: false,
-    cooldownUntilMs: 0,
-    rateLimitMessage: '',
-    autoFallbackActive: false,
-  };
-  private geminiTextCooldownUntil = 0;
-  private geminiTtsDailyBlocked = false;
   private batchTranslations = new Map<number, string>();
   /** Usual translations of the user's own words, to find them in a line. */
   private glossaryWords = new Map<string, Promise<string>>();
@@ -313,11 +293,11 @@ export class Engine {
   private waitingCues = new Set<number>();
   private lastPassThroughGain = -1;
 
-  private get settings(): AvaDubSettings {
+  get settings(): AvaDubSettings {
     return this.currentSettings;
   }
 
-  private set settings(settings: AvaDubSettings) {
+  set settings(settings: AvaDubSettings) {
     const { customModels } = settings;
     const changed = JSON.stringify(customModels) !== JSON.stringify(this.settings.customModels);
     this.currentSettings = settings;
@@ -366,7 +346,7 @@ export class Engine {
     });
   }
 
-  private shouldDub(): boolean {
+  shouldDub(): boolean {
     return this.settings.outputMode !== 'subtitles' && this.settings.enableDubbing;
   }
 
@@ -383,60 +363,9 @@ export class Engine {
     } satisfies RuntimeMessage);
   }
 
-  private recordApiCall(provider: string, model: string): void {
-    const now = Date.now();
-    this.apiCallTimestamps.push(now);
-    const cutoff = now - 60_000;
-    while (this.apiCallTimestamps.length > 0 && this.apiCallTimestamps[0] < cutoff) {
-      this.apiCallTimestamps.shift();
-    }
-    this.apiUsage = {
-      ...this.apiUsage,
-      provider,
-      model,
-      requestsSession: this.apiUsage.requestsSession + 1,
-      requestsLastMin: this.apiCallTimestamps.length,
-    };
-    this.report.emitState({ apiUsage: { ...this.apiUsage } });
-  }
-
-  private handleGeminiFailure(stage: 'asr' | 'mt' | 'tts', rawMessage: string): boolean {
-    const parsed = parseGeminiRateLimit(rawMessage);
-    if (!parsed.isRateLimit) return false;
-
-    if (stage === 'tts' && parsed.isDailyLimit) {
-      this.geminiTtsDailyBlocked = true;
-      this.apiUsage = {
-        ...this.apiUsage,
-        dailyLimitHit: true,
-        autoFallbackActive: true,
-        rateLimitMessage: `${parsed.shortReason} — switched to the local voice`,
-      };
-      this.report.log('warn', 'api', this.apiUsage.rateLimitMessage);
-      this.report.emitState({ apiUsage: { ...this.apiUsage } });
-      return true;
-    }
-
-    const waitSec = Math.min(90, Math.max(5, parsed.retryAfterSec));
-    this.geminiTextCooldownUntil = Date.now() + waitSec * 1000;
-    this.apiUsage = {
-      ...this.apiUsage,
-      dailyLimitHit: parsed.isDailyLimit,
-      cooldownUntilMs: this.geminiTextCooldownUntil,
-      rateLimitMessage: parsed.shortReason,
-    };
-    this.report.log(
-      'warn',
-      'api',
-      `Circuit breaker paused Gemini for ${waitSec}s: ${parsed.shortReason}`
-    );
-    this.report.emitState({ apiUsage: { ...this.apiUsage } });
-    return true;
-  }
-
   /** The provider that speaks now. The local voice takes over at the daily limit of Gemini. */
   private get voiceProvider(): TtsProvider {
-    return this.settings.ttsProvider === 'gemini' && this.geminiTtsDailyBlocked
+    return this.settings.ttsProvider === 'gemini' && this.limits.geminiTtsDailyBlocked
       ? 'local'
       : this.settings.ttsProvider;
   }
@@ -995,7 +924,7 @@ export class Engine {
         modelsMemoryState: 'warm-ram',
         step: this.isRunning ? 'hearing' : 'idle',
       });
-      this.recorder?.addModelLoad(performance.now() - t0);
+      this.logs.recorder?.addModelLoad(performance.now() - t0);
       this.report.log('info', 'models', 'All local models ready', {
         loadMs: Math.round(performance.now() - t0),
         cachedMB: Math.round(this.storage.totalCachedBytes / (1024 * 1024)),
@@ -1071,7 +1000,7 @@ export class Engine {
       autoPause: settings.autoPauseVideo,
       smartSync: settings.smartSyncPause,
     });
-    this.beginSessionRecord();
+    this.logs.beginSessionRecord();
 
     if (settings.autoPauseVideo) {
       this.controlVideo('pause');
@@ -1214,7 +1143,7 @@ export class Engine {
       return;
     }
 
-    this.recorder?.setSource('live-audio');
+    this.logs.recorder?.setSource('live-audio');
     this.report.log('info', 'session', 'Live audio active (speech detection and recognition)');
     this.report.setStatus('listening', '');
     if (this.settings.autoPauseVideo) {
@@ -1224,7 +1153,7 @@ export class Engine {
 
   /** Renders the next captions, and holds the video until the first lines are ready. */
   private startLookAhead(): void {
-    this.recorder?.setSource('captions');
+    this.logs.recorder?.setSource('captions');
     if (this.settings.autoPauseVideo) this.waitForLines(3);
     void this.lookAheadLoop(this.activeSessionToken);
   }
@@ -1247,67 +1176,21 @@ export class Engine {
     });
   }
 
-  private beginSessionRecord(): void {
-    const { settings } = this;
-    const hw = this.hardware;
-    this.recorder = new SessionRecorder({
-      appVersion: getAppVersion(),
-      preset: settings.autoMode ? 'auto' : 'manual',
-      sourceLang: settings.sourceLang,
-      targetLang: settings.targetLang,
-      models: {
-        hearing: settings.asrProvider === 'local' ? settings.asrModelId : settings.asrProvider,
-        translation: settings.mtProvider === 'local' ? settings.mtModelId : settings.mtProvider,
-        voice: !this.shouldDub()
-          ? 'off'
-          : settings.ttsProvider === 'local'
-            ? settings.ttsModelId
-            : settings.ttsProvider,
-      },
-      device: {
-        browser: describeBrowser(navigator.userAgent, 'brave' in navigator),
-        cores: navigator.hardwareConcurrency || 0,
-        memoryGB: hw?.deviceMemoryGB ?? 0,
-        webgpu: Boolean(hw?.hasWebGPU),
-        shaderF16: Boolean(hw?.hasShaderF16),
-      },
-    });
-    this.checkpointTimer = setInterval(() => this.sendSessionRecord(false), SESSION_CHECKPOINT_MS);
-  }
-
-  private finishSessionRecord(): void {
-    if (this.checkpointTimer !== null) {
-      clearInterval(this.checkpointTimer);
-      this.checkpointTimer = null;
-    }
-    this.sendSessionRecord(true);
-    this.recorder = null;
-  }
-
-  private sendSessionRecord(finished: boolean): void {
-    if (!this.recorder) return;
-    this.recorder.addLate(this.scheduler.takeMissedCount());
-    void chrome.runtime.sendMessage({
-      type: 'OFFSCREEN_SESSION_RECORD',
-      record: this.recorder.toRecord(finished),
-    } satisfies RuntimeMessage);
-  }
-
   /** Takes over the settings. A new key or model starts without the limits of the old one. */
   private useSettings(settings: AvaDubSettings): void {
     const isChanged = hasChanged(this.settings, settings, GEMINI_SETTINGS);
     this.settings = settings;
     if (!isChanged) return;
-    this.geminiTextCooldownUntil = 0;
-    this.geminiTtsDailyBlocked = false;
-    this.apiUsage = {
-      ...this.apiUsage,
+    this.limits.geminiTextCooldownUntil = 0;
+    this.limits.geminiTtsDailyBlocked = false;
+    this.limits.apiUsage = {
+      ...this.limits.apiUsage,
       dailyLimitHit: false,
       cooldownUntilMs: 0,
       rateLimitMessage: '',
       autoFallbackActive: false,
     };
-    this.report.emitState({ apiUsage: { ...this.apiUsage } });
+    this.report.emitState({ apiUsage: { ...this.limits.apiUsage } });
   }
 
   private configureChunker(): void {
@@ -1422,8 +1305,8 @@ export class Engine {
     if (this.pausedVideoForSync) {
       this.controlVideo('resume');
     }
-    this.finishSessionRecord();
-    this.finishTranslationLog();
+    this.logs.finishSessionRecord();
+    this.logs.finishTranslationLog();
 
     this.isRunning = false;
     this.asrWorker.finishLineFirst();
@@ -1555,60 +1438,6 @@ export class Engine {
     this.report.emitState({ models: { ...this.report.models } });
   }
 
-  /** Developer mode writes one log for each video. */
-  private beginTranslationLog(pack: VideoContextPack | null): void {
-    this.finishTranslationLog();
-    if (!this.settings.developerMode) return;
-    const { settings, hardware } = this;
-    const nameEngine = (provider: string, modelId: string) =>
-      provider === 'local' ? modelId : provider;
-    this.translationLog = {
-      kind: 'avadub-translation-log',
-      appVersion: getAppVersion(),
-      createdAt: new Date().toISOString(),
-      video: {
-        id: pack?.videoId ?? '',
-        title: pack?.title ?? '',
-        glossary: pack?.glossary ?? [],
-      },
-      sourceLang: settings.sourceLang,
-      targetLang: settings.targetLang,
-      models: {
-        asr: pack ? 'captions' : nameEngine(settings.asrProvider, settings.asrModelId),
-        mt: nameEngine(settings.mtProvider, settings.mtModelId),
-        tts: nameEngine(settings.ttsProvider, settings.ttsModelId),
-      },
-      device: {
-        cores: hardware?.hardwareConcurrency ?? 0,
-        memoryGB: hardware?.deviceMemoryGB ?? 0,
-        webgpu: Boolean(hardware?.hasWebGPU),
-      },
-      lines: [],
-    };
-  }
-
-  private logTranslation(atMs: number, source: string, text: string, ms: number): void {
-    if (!this.translationLog) return;
-    // The model in use can differ from the chosen one, for example after a graphics card error
-    const modelId =
-      this.settings.mtProvider === 'local'
-        ? this.report.models.mt.modelId
-        : this.settings.mtProvider;
-    addTranslation(this.translationLog, { atMs, source }, modelId, { text, ms });
-  }
-
-  private finishTranslationLog(): void {
-    if (this.translationLog?.lines.length) this.sendTranslationLog(this.translationLog);
-    this.translationLog = null;
-  }
-
-  private sendTranslationLog(log: TranslationLog): void {
-    void chrome.runtime.sendMessage({
-      type: 'OFFSCREEN_TRANSLATION_LOG',
-      log,
-    } satisfies RuntimeMessage);
-  }
-
   private setComparison(patch: Partial<ComparisonState>): void {
     this.comparison = { ...this.comparison, ...patch };
     this.report.emitState({ comparison: this.comparison });
@@ -1656,7 +1485,7 @@ export class Engine {
           this.setComparison({ done: this.comparison.done + 1 });
         }
       }
-      this.sendTranslationLog(log);
+      this.logs.sendTranslationLog(log);
       this.setComparison({ phase: 'done' });
     } catch (err) {
       const isCancelled = cancelCount !== this.cancelCount;
@@ -1933,8 +1762,8 @@ export class Engine {
       return;
     }
 
-    this.recorder?.addLate(this.scheduler.takeMissedCount());
-    this.beginTranslationLog(pack);
+    this.logs.recorder?.addLate(this.scheduler.takeMissedCount());
+    this.logs.beginTranslationLog(pack);
     this.scheduler.setPack(pack);
     this.dropLinesInWork();
     this.scheduler.handleSeek(this.currentVideoTimeMs);
@@ -2029,7 +1858,7 @@ export class Engine {
       !this.settings.smartSyncPause ||
       !this.shouldDub() ||
       this.currentVideoTimeMs < this.noHoldBeforeMs ||
-      Date.now() < this.geminiTextCooldownUntil
+      Date.now() < this.limits.geminiTextCooldownUntil
     ) {
       return false;
     }
@@ -2182,8 +2011,11 @@ export class Engine {
         const version = this.preparedVersion;
 
         // If Gemini is on 429 cooldown, sleep quietly instead of spamming errors
-        if (this.settings.mtProvider === 'gemini' && Date.now() < this.geminiTextCooldownUntil) {
-          const waitMs = Math.min(3000, this.geminiTextCooldownUntil - Date.now());
+        if (
+          this.settings.mtProvider === 'gemini' &&
+          Date.now() < this.limits.geminiTextCooldownUntil
+        ) {
+          const waitMs = Math.min(3000, this.limits.geminiTextCooldownUntil - Date.now());
           await new Promise((r) => setTimeout(r, Math.max(400, waitMs)));
           continue;
         }
@@ -2206,7 +2038,7 @@ export class Engine {
                   ? resolveCaptionLang(pack.lang)
                   : this.settings.sourceLang;
               try {
-                this.recordApiCall(
+                this.limits.recordApiCall(
                   'gemini',
                   this.settings.geminiModelId || 'gemini-2.5-flash-lite'
                 );
@@ -2233,7 +2065,7 @@ export class Engine {
               } catch (batchErr) {
                 if (!isCurrent()) return;
                 const bMsg = batchErr instanceof Error ? batchErr.message : String(batchErr);
-                if (this.handleGeminiFailure('mt', bMsg)) {
+                if (this.limits.handleGeminiFailure('mt', bMsg)) {
                   continue;
                 }
                 // Non-rate-limit format mismatch: fall back gracefully to single-line translate
@@ -2255,7 +2087,7 @@ export class Engine {
           if (rendered) {
             this.scheduler.storeRendered(rendered);
             const bufSec = this.getBufferedSec();
-            this.recorder?.addBufferSample(bufSec);
+            this.logs.recorder?.addBufferSample(bufSec);
             if (this.waitingForInitialBuffer) {
               this.finishInitialBuffer(bufSec);
             } else if (!this.videoPausedByUser) {
@@ -2264,7 +2096,7 @@ export class Engine {
                 this.report.setStatus('listening', bufSec > 0 ? `Buffered +${bufSec}s` : '');
               }
             }
-          } else if (Date.now() < this.geminiTextCooldownUntil) {
+          } else if (Date.now() < this.limits.geminiTextCooldownUntil) {
             // Waiting for a rate limit: this line is not at fault
             this.scheduler.unmarkInFlight(nextCue.index);
           } else {
@@ -2315,7 +2147,7 @@ export class Engine {
 
   private noteFailedCue(index: number, reason: string): void {
     const skipped = this.scheduler.markFailed(index);
-    if (skipped) this.recorder?.addSkipped();
+    if (skipped) this.logs.recorder?.addSkipped();
     this.report.log(
       'warn',
       'lookahead',
@@ -2340,12 +2172,12 @@ export class Engine {
         : undefined;
 
     if (this.settings.mtProvider === 'gemini') {
-      if (Date.now() < this.geminiTextCooldownUntil) {
+      if (Date.now() < this.limits.geminiTextCooldownUntil) {
         return '';
       }
       try {
         const model = this.settings.geminiModelId || 'gemini-2.5-flash-lite';
-        this.recordApiCall('gemini', model);
+        this.limits.recordApiCall('gemini', model);
         return await geminiTranslateText(
           this.settings.geminiApiKey,
           text,
@@ -2357,12 +2189,12 @@ export class Engine {
       } catch (err) {
         if (hasEnded()) throw err;
         const msg = err instanceof Error ? err.message : String(err);
-        if (this.handleGeminiFailure('mt', msg)) return '';
+        if (this.limits.handleGeminiFailure('mt', msg)) return '';
         throw err;
       }
     }
     if (this.settings.mtProvider === 'openai') {
-      this.recordApiCall('openai', 'gpt-4o-mini');
+      this.limits.recordApiCall('openai', 'gpt-4o-mini');
       return openaiTranslateText(
         this.settings.openaiApiKey,
         text,
@@ -2412,10 +2244,10 @@ export class Engine {
     );
     const cleanForCloud = isPersian ? stripPersianDiacritics(textWithGlossary) : textWithGlossary;
 
-    if (this.settings.ttsProvider === 'gemini' && !this.geminiTtsDailyBlocked) {
+    if (this.settings.ttsProvider === 'gemini' && !this.limits.geminiTtsDailyBlocked) {
       const ttsModel = this.settings.geminiTtsModelId;
       try {
-        this.recordApiCall('gemini', ttsModel);
+        this.limits.recordApiCall('gemini', ttsModel);
         const wav = await geminiSynthesizeSpeech(
           this.settings.geminiApiKey,
           cleanForCloud,
@@ -2427,9 +2259,9 @@ export class Engine {
       } catch (err) {
         if (hasEnded()) return cancelled;
         const msg = err instanceof Error ? err.message : String(err);
-        if (this.handleGeminiFailure('tts', msg)) {
+        if (this.limits.handleGeminiFailure('tts', msg)) {
           // Daily limit hit -> fall through immediately to the local voice below!
-          if (!this.geminiTtsDailyBlocked) {
+          if (!this.limits.geminiTtsDailyBlocked) {
             return { wavBuffer: null, effectiveRate: baseRate };
           }
         } else {
@@ -2438,7 +2270,7 @@ export class Engine {
       }
     }
     if (this.settings.ttsProvider === 'azure') {
-      this.recordApiCall('azure', voiceId);
+      this.limits.recordApiCall('azure', voiceId);
       const mp3 = await azureSynthesizeSpeech(
         this.settings.azureSpeechKey,
         this.settings.azureSpeechRegion,
@@ -2449,7 +2281,7 @@ export class Engine {
       return { wavBuffer: mp3, effectiveRate: 1.0 };
     }
     if (this.settings.ttsProvider === 'openai') {
-      this.recordApiCall('openai', 'tts-1');
+      this.limits.recordApiCall('openai', 'tts-1');
       const wav = await openaiSynthesizeSpeech(
         this.settings.openaiApiKey,
         cleanForCloud,
@@ -2459,7 +2291,7 @@ export class Engine {
       return { wavBuffer: wav, effectiveRate: 1.0 };
     }
     if (this.settings.ttsProvider === 'elevenlabs') {
-      this.recordApiCall('elevenlabs', 'eleven_multilingual_v2');
+      this.limits.recordApiCall('elevenlabs', 'eleven_multilingual_v2');
       const mp3 = await elevenlabsSynthesizeSpeech(
         this.settings.elevenlabsApiKey,
         cleanForCloud,
@@ -2576,7 +2408,7 @@ export class Engine {
     }
     const mtMs = Math.round(performance.now() - mtStart + batchShareMs);
     if (sessionToken !== this.activeSessionToken || pack !== this.scheduler.getPack()) return null;
-    this.logTranslation(cue.startMs, cue.text, translatedText, mtMs);
+    this.logs.logTranslation(cue.startMs, cue.text, translatedText, mtMs);
     if (!translatedText) return null;
 
     const clips: RenderedLookAheadCue['clips'] = new Map();
@@ -2594,7 +2426,7 @@ export class Engine {
 
     if (sessionToken !== this.activeSessionToken || pack !== this.scheduler.getPack()) return null;
     this.report.updateTelemetry({ lastMtMs: mtMs, lastTtsMs: ttsMs });
-    this.recorder?.addLine({
+    this.logs.recorder?.addLine({
       translationMs: mtMs,
       voiceMs: ttsMs,
       speechMs: cue.endMs - cue.startMs,
@@ -2613,7 +2445,7 @@ export class Engine {
   }
 
   private playRenderedLookAheadCue(item: RenderedLookAheadCue): void {
-    this.recorder?.addSpoken();
+    this.logs.recorder?.addSpoken();
     const pack = this.scheduler.getPack();
     const subtitle: SubtitlePayload = {
       id: `la-${item.cue.index}-${Date.now()}`,
@@ -2801,11 +2633,11 @@ export class Engine {
       const asrStart = performance.now();
       let heard = '';
       if (this.settings.asrProvider === 'gemini') {
-        if (Date.now() < this.geminiTextCooldownUntil) {
+        if (Date.now() < this.limits.geminiTextCooldownUntil) {
           return;
         }
         const model = this.settings.geminiModelId || 'gemini-2.5-flash-lite';
-        this.recordApiCall('gemini', model);
+        this.limits.recordApiCall('gemini', model);
         try {
           heard = await geminiTranscribeAudio(
             this.settings.geminiApiKey,
@@ -2816,11 +2648,11 @@ export class Engine {
         } catch (asrErr) {
           if (sessionToken !== this.activeSessionToken) return;
           const asrMsg = asrErr instanceof Error ? asrErr.message : String(asrErr);
-          if (this.handleGeminiFailure('asr', asrMsg)) return;
+          if (this.limits.handleGeminiFailure('asr', asrMsg)) return;
           throw asrErr;
         }
       } else if (this.settings.asrProvider === 'openai') {
-        this.recordApiCall('openai', 'whisper-1');
+        this.limits.recordApiCall('openai', 'whisper-1');
         heard = await openaiTranscribeAudio(
           this.settings.openaiApiKey,
           pcm16k,
@@ -3071,14 +2903,14 @@ export class Engine {
 
       if (sessionToken !== this.activeSessionToken) return null;
       this.report.updateTelemetry({ lastTtsMs: ttsMs });
-      this.recorder?.addLine({
+      this.logs.recorder?.addLine({
         hearingMs: asrMs,
         translationMs: mtMs,
         voiceMs: ttsMs,
         speechMs: sourceDurationMs,
         speedUp: effectiveRate,
       });
-      this.recorder?.addSpoken();
+      this.logs.recorder?.addSpoken();
       this.report.log('info', 'pipeline', 'Utterance completed', {
         vad: this.vadMode,
         asrMs,
