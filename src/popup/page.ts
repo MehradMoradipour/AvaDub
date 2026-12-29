@@ -30,6 +30,10 @@ export function createButton(label: string, className: string, onClick: () => vo
   return button;
 }
 
+export function onClick(id: string, action: () => unknown): void {
+  byId(id).addEventListener('click', () => void action());
+}
+
 /** A name with a smaller line below it. */
 export function createText(name: string, detail: string): HTMLElement {
   const el = element('span', 'text');

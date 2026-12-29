@@ -20,6 +20,7 @@ flowchart LR
 | :--- | :--- |
 | `src/popup/quick.*` | Toolbar popup on one screen: languages, output mode, Start/Stop, dub and original volume, number of speakers, one plain status line (`src/shared/status-text.ts`) |
 | `src/popup/popup.*` | Settings page in its own tab, with a sidebar of 7 panes: General, Sound & Voice, Models, API Keys, Word List, Activity, Help & About. It draws the setup list from `src/shared/presets.ts` |
+| `src/popup/panes.ts`, `model-choice.ts`, `preset-list.ts`, `downloads.ts`, `activity.ts` | Parts of the settings page: which pane is open, the model or service for each step, the ready setups, missing and stored models, and the current work with usage and log |
 | `src/popup/auto-card.ts`, `own-models.ts`, `developer.ts`, `page.ts` | Parts of the settings page: the Auto test and its result, models added with a link, the translation log with the model comparison, and the helpers that all panes share |
 | `src/popup/live.ts`, `banners.ts` | On both pages: the last lines and what the app does now, and the messages about the first download and new versions |
 | `src/popup/ui.*`, `store.ts`, `typography.ts` | Shared by both pages: colors for light and dark mode, controls, and the settings and state they show. In the HTML, `data-t` names the text of an element and `data-setting` the setting of a control |
