@@ -1,4 +1,4 @@
-import type { TimedSentenceCue, VideoContextPack } from '../shared/transcript';
+import type { TimedSentenceCue, VideoContextPack } from '../../shared/transcript';
 
 export interface DubClip {
   /** Empty when the voice of the system speaks the line. */

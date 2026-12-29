@@ -141,11 +141,11 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
       return false;
     }
     case 'OFFSCREEN_VIDEO_TRANSCRIPT': {
-      engine.handleVideoTranscript(message.pack);
+      engine.player.handleVideoTranscript(message.pack);
       return false;
     }
     case 'OFFSCREEN_VIDEO_SYNC': {
-      engine.handleVideoSync(message.sync, message.memory);
+      engine.player.handleVideoSync(message.sync, message.memory);
       return false;
     }
     case 'OFFSCREEN_YT_CAPTION': {

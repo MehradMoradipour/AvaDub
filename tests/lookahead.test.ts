@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type DubClip, LookAheadScheduler } from '../src/offscreen/lookahead-scheduler';
+import { type DubClip, LookAheadScheduler } from '../src/offscreen/dub/lookahead-scheduler';
 import {
   extractVideoGlossary,
   mergeIntoFullSentences,

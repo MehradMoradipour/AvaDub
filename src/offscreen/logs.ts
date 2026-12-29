@@ -55,7 +55,7 @@ export class DubLogs {
 
   private sendSessionRecord(finished: boolean): void {
     if (!this.recorder) return;
-    this.recorder.addLate(this.engine.scheduler.takeMissedCount());
+    this.recorder.addLate(this.engine.preparer.scheduler.takeMissedCount());
     void chrome.runtime.sendMessage({
       type: 'OFFSCREEN_SESSION_RECORD',
       record: this.recorder.toRecord(finished),

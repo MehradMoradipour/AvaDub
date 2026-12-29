@@ -92,7 +92,7 @@ export class VoiceChoice {
   getClipRate(): number {
     return ['gemini', 'elevenlabs'].includes(this.voiceProvider)
       ? 1
-      : this.engine.settings.dubRate * this.engine.currentPlaybackRate;
+      : this.engine.settings.dubRate * this.engine.video.currentPlaybackRate;
   }
 
   loadLocalVoice(voiceId: string, targetLang: TargetLanguageCode, quiet = false): Promise<void> {
@@ -131,7 +131,7 @@ export class VoiceChoice {
     void this.loadLocalVoice(voiceId, this.engine.settings.targetLang, true)
       .then(() => {
         this.engine.report.log('info', 'voice', `Voice ready: ${voiceId}`);
-        void this.engine.lookAheadLoop(this.engine.activeSessionToken);
+        void this.engine.preparer.lookAheadLoop(this.engine.activeSessionToken);
       })
       .catch((err: unknown) => {
         this.failedVoices.set(voiceId, Date.now());
@@ -219,6 +219,6 @@ export class VoiceChoice {
     if (!this.director.merge(a, b)) return;
     this.engine.report.log('info', 'voice', `Speakers ${a} and ${b} are the same person`);
     this.emitSpeakers();
-    void this.engine.lookAheadLoop(this.engine.activeSessionToken);
+    void this.engine.preparer.lookAheadLoop(this.engine.activeSessionToken);
   }
 }

@@ -41,19 +41,19 @@ export class Speech {
       if (
         this.engine.settings.smartSyncPause &&
         this.engine.shouldDub() &&
-        !this.engine.scheduler.isActive
+        !this.engine.preparer.scheduler.isActive
       ) {
         const heavilyBackedUp =
           this.playbackQueue.pendingCount >= 2 ||
           this.engine.liveDub.pendingTranslations.length >= 2;
         if (speaking && heavilyBackedUp) {
-          this.engine.controlVideo('pause');
+          this.engine.video.controlVideo('pause');
         } else if (
           !speaking &&
           !this.engine.liveDub.isMtBusy &&
           this.engine.liveDub.pendingTranslations.length === 0
         ) {
-          this.engine.controlVideo('play');
+          this.engine.video.controlVideo('play');
         }
       }
     }
@@ -228,7 +228,7 @@ export class Speech {
         : text
     );
     utterance.lang = { fa: 'fa-IR', prs: 'fa-AF', en: 'en-US' }[targetLang];
-    utterance.rate = dubRate * this.engine.currentPlaybackRate;
+    utterance.rate = dubRate * this.engine.video.currentPlaybackRate;
     utterance.volume = Math.min(1, dubVolume);
     speechSynthesis.speak(utterance);
   }

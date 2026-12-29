@@ -1,0 +1,378 @@
+import { geminiTranslateBatch } from '../../engines/gemini-engine';
+import { mergeGlossaryTerms } from '../../shared/glossary';
+import { stripPersianDiacritics } from '../../shared/persian-g2p';
+import type { TimedSentenceCue } from '../../shared/transcript';
+import type { LanguageCode } from '../../shared/types';
+import { isPersianLanguage } from '../../shared/types';
+import type { Engine } from '../engine';
+import { isWasmCrash } from '../models/model-memory';
+import { WorkerResetError } from '../models/worker-channel';
+import { type DubClip, LookAheadScheduler, type RenderedLookAheadCue } from './lookahead-scheduler';
+import { resolveCaptionLang } from './source-language';
+
+/** Extra clips and clips at a new speed are made for lines that start this soon. */
+const CLIP_WINDOW_MS = 20000;
+/** Untranslated lines that start sooner than this go before extra clips. */
+const SAFE_BUFFER_MS = 12000;
+/** A waiting video starts when the lines of its next seconds have all likely voices. */
+const FIRST_CLIPS_MS = 6000;
+
+/** The dub of a video with captions, first half: translates and speaks the next lines in advance. */
+export class LinePreparer {
+  scheduler = new LookAheadScheduler({ lookAheadMs: 45000, maxCachedClips: 60 });
+  private isLookAheadBusy = false;
+  /** The video waits until the next lines are ready. */
+  waitingForInitialBuffer = false;
+  linesToWaitFor = 3;
+  batchTranslations = new Map<number, string>();
+  private batchShareMs = 0;
+  /** Increases when lines that are being prepared no longer fit the settings. */
+  preparedVersion = 0;
+
+  constructor(private readonly engine: Engine) {}
+
+  /** Renders the next captions, and holds the video until the first lines are ready. */
+  startLookAhead(): void {
+    this.engine.logs.recorder?.setSource('captions');
+    if (this.engine.settings.autoPauseVideo) this.engine.player.waitForLines(3);
+    void this.lookAheadLoop(this.engine.activeSessionToken);
+  }
+
+  async lookAheadLoop(sessionToken: number): Promise<void> {
+    const activePack = this.scheduler.getPack();
+    const isCurrent = () =>
+      sessionToken === this.engine.activeSessionToken && activePack === this.scheduler.getPack();
+    if (!activePack || !isCurrent() || this.isLookAheadBusy) return;
+    this.isLookAheadBusy = true;
+
+    try {
+      while (
+        this.engine.isRunning &&
+        isCurrent() &&
+        this.engine.loader.modelsReadyForRun &&
+        this.scheduler.isActive
+      ) {
+        const job = this.pickRenderJob();
+        if (!job) break;
+        if ('item' in job) {
+          try {
+            await this.addClip(job.item, job.voiceId);
+            if (!isCurrent()) return;
+          } catch (err) {
+            if (!isCurrent()) return;
+            this.engine.modelMemory.handleWasmCrash(
+              err instanceof Error ? err.message : String(err)
+            );
+            break;
+          }
+          if (this.waitingForInitialBuffer) this.finishInitialBuffer(this.getBufferedSec());
+          continue;
+        }
+        const nextCue = job.cue;
+        const version = this.preparedVersion;
+
+        // If Gemini is on 429 cooldown, sleep quietly instead of spamming errors
+        if (
+          this.engine.settings.mtProvider === 'gemini' &&
+          Date.now() < this.engine.limits.geminiTextCooldownUntil
+        ) {
+          const waitMs = Math.min(3000, this.engine.limits.geminiTextCooldownUntil - Date.now());
+          await new Promise((r) => setTimeout(r, Math.max(400, waitMs)));
+          continue;
+        }
+
+        // Batch-translate up to 5 upcoming cues in 1 single Gemini call (5x less API usage!)
+        if (
+          this.engine.settings.mtProvider === 'gemini' &&
+          !this.batchTranslations.has(nextCue.index)
+        ) {
+          const pack = this.scheduler.getPack();
+          if (pack) {
+            const batchCues = pack.cues
+              .filter(
+                (c) =>
+                  c.index >= nextCue.index &&
+                  c.index < nextCue.index + 5 &&
+                  !this.batchTranslations.has(c.index)
+              )
+              .slice(0, 5);
+            if (batchCues.length > 1) {
+              const effSrc: Exclude<LanguageCode, 'auto'> =
+                this.engine.settings.sourceLang === 'auto'
+                  ? resolveCaptionLang(pack.lang)
+                  : this.engine.settings.sourceLang;
+              try {
+                this.engine.limits.recordApiCall(
+                  'gemini',
+                  this.engine.settings.geminiModelId || 'gemini-2.5-flash-lite'
+                );
+                const batchStart = performance.now();
+                const translatedLines = await geminiTranslateBatch(
+                  this.engine.settings.geminiApiKey,
+                  batchCues.map((c) => c.text),
+                  effSrc,
+                  this.engine.settings.targetLang,
+                  {
+                    title: pack.title,
+                    glossary: mergeGlossaryTerms(
+                      this.engine.settings.customGlossaryText,
+                      pack.glossary
+                    ),
+                  },
+                  this.engine.settings.geminiModelId
+                );
+                if (!isCurrent()) return;
+                if (version !== this.preparedVersion) continue;
+                this.batchShareMs = (performance.now() - batchStart) / batchCues.length;
+                batchCues.forEach((c, idx) => {
+                  if (translatedLines[idx]) {
+                    this.batchTranslations.set(c.index, translatedLines[idx]);
+                  }
+                });
+              } catch (batchErr) {
+                if (!isCurrent()) return;
+                const bMsg = batchErr instanceof Error ? batchErr.message : String(batchErr);
+                if (this.engine.limits.handleGeminiFailure('mt', bMsg)) {
+                  continue;
+                }
+                // Non-rate-limit format mismatch: fall back gracefully to single-line translate
+              }
+            }
+          }
+        }
+
+        this.scheduler.markInFlight(nextCue.index);
+
+        try {
+          const rendered = await this.renderLookAheadCue(nextCue, sessionToken);
+          // Another dub or video started meanwhile: this line belongs to the old one
+          if (!isCurrent()) return;
+          if (version !== this.preparedVersion) {
+            this.scheduler.unmarkInFlight(nextCue.index);
+            continue;
+          }
+          if (rendered) {
+            this.scheduler.storeRendered(rendered);
+            const bufSec = this.getBufferedSec();
+            this.engine.logs.recorder?.addBufferSample(bufSec);
+            if (this.waitingForInitialBuffer) {
+              this.finishInitialBuffer(bufSec);
+            } else if (!this.engine.video.videoPausedByUser) {
+              this.engine.player.playDueCue();
+              if (!this.engine.speech.isSpeakingDub && !this.waitingForInitialBuffer) {
+                this.engine.report.setStatus('listening', bufSec > 0 ? `Buffered +${bufSec}s` : '');
+              }
+            }
+          } else if (Date.now() < this.engine.limits.geminiTextCooldownUntil) {
+            // Waiting for a rate limit: this line is not at fault
+            this.scheduler.unmarkInFlight(nextCue.index);
+          } else {
+            this.noteFailedCue(nextCue.index, 'empty translation');
+          }
+        } catch (err) {
+          if (!isCurrent()) return;
+          if (version !== this.preparedVersion || err instanceof WorkerResetError) {
+            this.scheduler.unmarkInFlight(nextCue.index);
+            continue;
+          }
+          const msg = err instanceof Error ? err.message : String(err);
+          if (isWasmCrash(msg)) {
+            this.scheduler.unmarkInFlight(nextCue.index);
+            this.engine.modelMemory.handleWasmCrash(msg);
+            break;
+          }
+          this.noteFailedCue(nextCue.index, msg);
+          break;
+        }
+      }
+    } finally {
+      if (isCurrent()) {
+        this.isLookAheadBusy = false;
+        if (this.waitingForInitialBuffer) {
+          this.waitingForInitialBuffer = false;
+          this.engine.video.controlVideo('play');
+        }
+      }
+    }
+  }
+
+  /** The next thing to prepare: a new line, or another clip of a line that starts soon. */
+  private pickRenderJob():
+    { cue: TimedSentenceCue } | { item: RenderedLookAheadCue; voiceId: string } | null {
+    const now = this.engine.video.currentVideoTimeMs;
+    const cue = this.scheduler.pickNextCueToRender(now);
+    const isUrgent =
+      cue &&
+      (this.waitingForInitialBuffer
+        ? !this.scheduler.hasInitialBufferReady(now, this.linesToWaitFor)
+        : cue.startMs < now + SAFE_BUFFER_MS);
+    const clip =
+      isUrgent || this.engine.voices.voiceProvider !== 'local'
+        ? null
+        : this.scheduler.pickNextClip(
+            now,
+            CLIP_WINDOW_MS,
+            this.engine.voices.getWantedVoices(),
+            this.engine.voices.getClipRate()
+          );
+    return clip ?? (cue ? { cue } : null);
+  }
+
+  private async renderLookAheadCue(
+    cue: TimedSentenceCue,
+    sessionToken: number
+  ): Promise<RenderedLookAheadCue | null> {
+    const startedAt = performance.now();
+    const pack = this.scheduler.getPack();
+    const effectiveSource: Exclude<LanguageCode, 'auto'> =
+      this.engine.settings.sourceLang === 'auto'
+        ? resolveCaptionLang(pack?.lang)
+        : this.engine.settings.sourceLang;
+
+    const mtStart = performance.now();
+    const cachedBatch = this.batchTranslations.get(cue.index);
+    let batchShareMs = 0;
+    let translatedText: string;
+    if (cachedBatch) {
+      translatedText = cachedBatch;
+      batchShareMs = this.batchShareMs;
+      this.batchTranslations.delete(cue.index);
+    } else {
+      translatedText = await this.engine.translator.runTranslate(
+        cue.text,
+        effectiveSource,
+        this.engine.settings.targetLang,
+        pack ? { title: pack.title, glossary: pack.glossary } : undefined
+      );
+    }
+    const mtMs = Math.round(performance.now() - mtStart + batchShareMs);
+    if (sessionToken !== this.engine.activeSessionToken || pack !== this.scheduler.getPack())
+      return null;
+    this.engine.logs.logTranslation(cue.startMs, cue.text, translatedText, mtMs);
+    if (!translatedText) return null;
+
+    const clips: RenderedLookAheadCue['clips'] = new Map();
+    let effectiveRate = this.engine.settings.dubRate;
+    let ttsMs = 0;
+
+    const [voiceId] = this.engine.voices.getWantedVoices();
+    if (voiceId) {
+      const ttsStart = performance.now();
+      const clip = await this.makeClip({ spokenText: translatedText, cue }, voiceId);
+      clips.set(voiceId, clip);
+      effectiveRate = clip.effectiveRate;
+      ttsMs = Math.round(performance.now() - ttsStart);
+    }
+
+    if (sessionToken !== this.engine.activeSessionToken || pack !== this.scheduler.getPack())
+      return null;
+    this.engine.report.updateTelemetry({ lastMtMs: mtMs, lastTtsMs: ttsMs });
+    this.engine.logs.recorder?.addLine({
+      translationMs: mtMs,
+      voiceMs: ttsMs,
+      speechMs: cue.endMs - cue.startMs,
+      speedUp: effectiveRate,
+    });
+    const displayText = isPersianLanguage(this.engine.settings.targetLang)
+      ? stripPersianDiacritics(translatedText)
+      : translatedText;
+    return {
+      cue,
+      spokenText: translatedText,
+      translatedText: displayText,
+      clips,
+      latencyMs: Math.round(performance.now() - startedAt),
+    };
+  }
+
+  private async makeClip(
+    { spokenText, cue }: Pick<RenderedLookAheadCue, 'spokenText' | 'cue'>,
+    voiceId: string
+  ): Promise<DubClip> {
+    const baseRate = this.engine.voices.getClipRate();
+    // With smart pause the video waits, so long lines don't have to be spoken so fast
+    const maxRate = this.engine.settings.smartSyncPause ? baseRate * 1.35 : 1.4;
+    const { wavBuffer, effectiveRate } = await this.engine.speech.runSynthesizeWav(
+      spokenText,
+      this.engine.settings.targetLang,
+      voiceId,
+      baseRate,
+      Math.round((cue.endMs - cue.startMs) / this.engine.video.currentPlaybackRate),
+      0,
+      maxRate
+    );
+    return { wavBuffer, effectiveRate, baseRate };
+  }
+
+  /** Adds a clip to a prepared line. A voice that fails leaves the line as it is. */
+  async addClip(item: RenderedLookAheadCue, voiceId: string): Promise<void> {
+    const baseRate = this.engine.voices.getClipRate();
+    const previous = item.clips.get(voiceId);
+    try {
+      item.clips.set(voiceId, await this.makeClip(item, voiceId));
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      if (isWasmCrash(reason)) throw err;
+      item.clips.set(voiceId, { wavBuffer: null, effectiveRate: 1, ...previous, baseRate });
+      this.engine.report.log(
+        'warn',
+        'voice',
+        `Line #${item.cue.index} has no clip in ${voiceId}: ${reason}`
+      );
+    }
+  }
+
+  /** Starts a waiting video once the next lines and their voices are ready. */
+  private finishInitialBuffer(bufferedSec: number): void {
+    const now = this.engine.video.currentVideoTimeMs;
+    const isReady =
+      this.scheduler.hasInitialBufferReady(now, this.linesToWaitFor) &&
+      (this.engine.voices.voiceProvider !== 'local' ||
+        !this.scheduler.pickNextClip(
+          now,
+          FIRST_CLIPS_MS,
+          this.engine.voices.getWantedVoices(),
+          this.engine.voices.getClipRate()
+        ));
+    if (!isReady) {
+      this.engine.report.setStatus('processing', `Preparing Persian dub (+${bufferedSec}s)...`);
+      return;
+    }
+    this.waitingForInitialBuffer = false;
+    this.engine.report.setStatus('listening', `Buffered +${bufferedSec}s ahead`);
+    this.engine.report.log('info', 'lookahead', 'Dub buffer ready — resuming video', {
+      bufferedSec,
+    });
+    this.engine.video.videoTimeSeenAt = performance.now();
+    this.engine.video.controlVideo('play');
+    this.engine.player.playDueCue();
+  }
+
+  private getBufferedSec(): number {
+    return Math.round(
+      this.scheduler.getBufferedAheadMs(this.engine.video.currentVideoTimeMs) / 1000
+    );
+  }
+
+  private noteFailedCue(index: number, reason: string): void {
+    const skipped = this.scheduler.markFailed(index);
+    if (skipped) this.engine.logs.recorder?.addSkipped();
+    this.engine.report.log(
+      'warn',
+      'lookahead',
+      `Line #${index} ${skipped ? 'skipped' : 'failed, trying once more'}: ${reason}`
+    );
+  }
+
+  /** Forgets the captions, also the line of them that is being prepared. */
+  dropCaptions(): void {
+    this.scheduler.clear();
+    this.dropLinesInWork();
+  }
+
+  dropLinesInWork(): void {
+    this.batchTranslations.clear();
+    this.isLookAheadBusy = false;
+    this.engine.loader.mtWorker.finishLineFirst();
+  }
+}

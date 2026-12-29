@@ -32,7 +32,7 @@ export class LiveDub {
   maybeEnqueueSegment(segment: Float32Array | null): void {
     if (!segment || !this.engine.loader.modelsReadyForRun || this.engine.captionsPending) return;
     // When Hybrid YouTube Look-Ahead is active, pre-rendered full sentences handle dubbing with 0s lag
-    if (this.engine.scheduler.isActive) return;
+    if (this.engine.preparer.scheduler.isActive) return;
     // Tab capture never hears our offscreen dub playback; only gate mic mode to prevent echo
     if (this.engine.settings.audioSource === 'mic' && this.engine.speech.isSpeakingDub) return;
     const ytActive =
@@ -202,11 +202,11 @@ export class LiveDub {
     if (
       this.engine.settings.smartSyncPause &&
       this.engine.shouldDub() &&
-      !this.engine.scheduler.isActive &&
+      !this.engine.preparer.scheduler.isActive &&
       this.engine.speech.isSpeakingDub &&
       this.pendingTranslations.length >= 2
     ) {
-      this.engine.controlVideo('pause');
+      this.engine.video.controlVideo('pause');
     }
     if (!this.isMtBusy) {
       void this.mtLoop();
@@ -271,7 +271,7 @@ export class LiveDub {
           ? guessScriptLang(sourceText)
           : this.engine.settings.sourceLang;
 
-      const pack = this.engine.scheduler.getPack();
+      const pack = this.engine.preparer.scheduler.getPack();
       const mtStart = performance.now();
       this.engine.report.updateTelemetry({ step: 'translating', heardText: sourceText });
       const translatedText = await this.engine.translator.runTranslate(
@@ -414,8 +414,8 @@ export class LiveDub {
     ) {
       this.engine.report.setStatus('listening');
       this.engine.report.updateTelemetry({ step: 'hearing' });
-      if (this.engine.settings.smartSyncPause && this.engine.pausedVideoForSync) {
-        this.engine.controlVideo('play');
+      if (this.engine.settings.smartSyncPause && this.engine.video.pausedVideoForSync) {
+        this.engine.video.controlVideo('play');
       }
     }
   }

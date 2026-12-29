@@ -57,7 +57,7 @@ export class ModelLoader {
       !withListening ||
       (this.engine.isRunning &&
         settings.translationSourceMode !== 'live-audio' &&
-        (this.engine.scheduler.isActive || this.engine.captionsPending));
+        (this.engine.preparer.scheduler.isActive || this.engine.captionsPending));
     const sig = this.getModelSignature(settings, skipLocalAsr);
 
     // Instant return if these exact models are already warm in ai-worker RAM!
@@ -165,7 +165,7 @@ export class ModelLoader {
     }
 
     if (needLocalMt && this.lastLoadedMtId && this.lastLoadedMtId !== settings.mtModelId) {
-      this.engine.preparedVersion += 1;
+      this.engine.preparer.preparedVersion += 1;
       this.modelsReadyForRun = false;
       this.mtWorker.reset();
       this.lastLoadedMtId = '';
@@ -322,7 +322,7 @@ export class ModelLoader {
     }
     if (!this.engine.isRunning || sessionToken !== this.engine.activeSessionToken) return;
     this.engine.report.setStatus('listening');
-    void this.engine.lookAheadLoop(sessionToken);
+    void this.engine.preparer.lookAheadLoop(sessionToken);
   }
 
   async cancelDownload(): Promise<void> {
