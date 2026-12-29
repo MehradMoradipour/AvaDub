@@ -174,9 +174,22 @@ export class Engine {
   readonly report = new Report(this);
   // </parts>
 
-  private asrWorker: WorkerChannel;
-  mtWorker: WorkerChannel;
-  private speakerWorker: WorkerChannel;
+  private asrWorker = new WorkerChannel(
+    'asr-worker',
+    (p) => this.report.handleModelProgress(p),
+    (l, s, m) => this.report.log(l, s, m)
+  );
+  mtWorker = new WorkerChannel(
+    'mt-worker',
+    (p) => this.report.handleModelProgress(p),
+    (l, s, m) => this.report.log(l, s, m)
+  );
+  private speakerWorker = new WorkerChannel(
+    'speaker-worker',
+    () => {},
+    (l, s, m) => this.report.log(l, s, m),
+    'speaker-worker.js'
+  );
 
   private chunker = new VadSpeechChunker();
   private sileroVad = new SileroVadEngine();
@@ -188,7 +201,10 @@ export class Engine {
   /** Phonemes per second at normal speed, measured for each voice. */
   private voicePace = new Map<string, number>();
   private phonemes = new Map<string, number[]>();
-  playbackQueue: DubPlaybackQueue;
+  playbackQueue = new DubPlaybackQueue({
+    maxQueueSize: 2,
+    onSpeakingChange: (speaking) => this.onSpeakingChange(speaking),
+  });
   scheduler = new LookAheadScheduler({ lookAheadMs: 45000, maxCachedClips: 60 });
   private currentVideoTimeMs = 0;
   /** Clock time at which the video was at `currentVideoTimeMs`. */
@@ -280,43 +296,22 @@ export class Engine {
     this.mtWorker.setCustomModels(customModels);
   }
 
-  constructor() {
-    this.asrWorker = new WorkerChannel(
-      'asr-worker',
-      (p) => this.report.handleModelProgress(p),
-      (l, s, m) => this.report.log(l, s, m)
-    );
-    this.mtWorker = new WorkerChannel(
-      'mt-worker',
-      (p) => this.report.handleModelProgress(p),
-      (l, s, m) => this.report.log(l, s, m)
-    );
-    this.speakerWorker = new WorkerChannel(
-      'speaker-worker',
-      () => {},
-      (l, s, m) => this.report.log(l, s, m),
-      'speaker-worker.js'
-    );
-    this.playbackQueue = new DubPlaybackQueue({
-      maxQueueSize: 2,
-      onSpeakingChange: (speaking) => {
-        this.isSpeakingDub = speaking;
-        this.applyDuckingVolume();
-        if (this.isRunning && this.modelsReadyForRun) {
-          this.report.setStatus(speaking ? 'speaking' : 'listening');
-          this.report.updateTelemetry({ step: speaking ? 'speaking' : 'hearing' });
-          if (this.settings.smartSyncPause && this.shouldDub() && !this.scheduler.isActive) {
-            const heavilyBackedUp =
-              this.playbackQueue.pendingCount >= 2 || this.pendingTranslations.length >= 2;
-            if (speaking && heavilyBackedUp) {
-              this.controlVideo('pause');
-            } else if (!speaking && !this.isMtBusy && this.pendingTranslations.length === 0) {
-              this.controlVideo('play');
-            }
-          }
+  private onSpeakingChange(speaking: boolean): void {
+    this.isSpeakingDub = speaking;
+    this.applyDuckingVolume();
+    if (this.isRunning && this.modelsReadyForRun) {
+      this.report.setStatus(speaking ? 'speaking' : 'listening');
+      this.report.updateTelemetry({ step: speaking ? 'speaking' : 'hearing' });
+      if (this.settings.smartSyncPause && this.shouldDub() && !this.scheduler.isActive) {
+        const heavilyBackedUp =
+          this.playbackQueue.pendingCount >= 2 || this.pendingTranslations.length >= 2;
+        if (speaking && heavilyBackedUp) {
+          this.controlVideo('pause');
+        } else if (!speaking && !this.isMtBusy && this.pendingTranslations.length === 0) {
+          this.controlVideo('play');
         }
-      },
-    });
+      }
+    }
   }
 
   shouldDub(): boolean {
