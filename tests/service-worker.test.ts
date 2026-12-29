@@ -5,11 +5,13 @@ import type { RuntimeMessage } from '../src/shared/types';
 
 type Listener = (
   message: RuntimeMessage,
-  sender: { tab?: { id: number } },
+  sender: { origin: string; tab?: { id: number } },
   sendResponse: (response?: unknown) => void
 ) => boolean;
 
 const TAB = 7;
+const EXTENSION = 'chrome-extension://avadub';
+const WEBSITE = 'https://www.youtube.com';
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function createStorageArea(data: Record<string, unknown>) {
@@ -17,6 +19,7 @@ function createStorageArea(data: Record<string, unknown>) {
     data,
     get: vi.fn(async (key: string) => ({ [key]: data[key] })),
     set: vi.fn(async (values: Record<string, unknown>) => void Object.assign(data, values)),
+    setAccessLevel: vi.fn(async (_options: { accessLevel: string }) => {}),
   };
 }
 
@@ -35,6 +38,7 @@ async function wakeWorker(
       session: createStorageArea(stores.session as Record<string, unknown>),
     },
     runtime: {
+      id: 'avadub',
       ContextType: { OFFSCREEN_DOCUMENT: 'OFFSCREEN_DOCUMENT' },
       getURL: (path: string) => path,
       getContexts: async () => (running ? [{}] : []),
@@ -60,9 +64,14 @@ async function wakeWorker(
   });
   vi.resetModules();
   await import('../src/background/service-worker');
-  const dispatch = (message: RuntimeMessage, tabId?: number) =>
+  /** Without a tab the message comes from a page of the extension, otherwise from a website. */
+  const dispatch = (
+    message: RuntimeMessage,
+    tabId?: number,
+    origin = tabId ? WEBSITE : EXTENSION
+  ) =>
     new Promise<unknown>((resolve) => {
-      const waits = listener!(message, tabId ? { tab: { id: tabId } } : {}, resolve);
+      const waits = listener!(message, { origin, ...(tabId && { tab: { id: tabId } }) }, resolve);
       if (!waits) resolve(undefined);
     });
   return { dispatch, sent, toTab };
@@ -271,6 +280,73 @@ describe('Background worker after the browser stopped it', () => {
         !('translationSourceMode' in settings && settings.translationSourceMode === 'live-audio')
       );
     }
+  });
+
+  it('never gives an API key to the video page', async () => {
+    const keys = {
+      geminiApiKey: 'secret-1',
+      openaiApiKey: 'secret-2',
+      elevenlabsApiKey: 'secret-3',
+      azureSpeechKey: 'secret-4',
+    };
+    stores.local.avadub_settings_v1 = keys;
+    const { dispatch, sent, toTab } = await wakeWorker(stores);
+    expect(chrome.storage.local.setAccessLevel).toHaveBeenCalledWith({
+      accessLevel: 'TRUSTED_CONTEXTS',
+    });
+    await dispatch({ type: 'AVADUB_START_TAB', tabId: TAB, settings: { ...DEFAULT_SETTINGS, ...keys } });
+    await dispatch({ type: 'AVADUB_UPDATE_SETTINGS', settings: { sourceLang: 'de' } });
+    await dispatch(subtitle('a'));
+    await flush();
+    const types = toTab.map(({ type }) => type);
+    expect(types).toContain('CONTENT_SHOW_SUBTITLE');
+    expect(types.filter((type) => type === 'CONTENT_UPDATE_SETTINGS')).toHaveLength(2);
+    expect(JSON.stringify(toTab)).not.toContain('secret');
+
+    const patch = { type: 'CONTENT_UPDATE_SETTING_PATCH', settings: { subtitleFontSize: 24 } } as const;
+    expect(await dispatch(patch, TAB)).toEqual({ ok: true });
+    expect(await dispatch({ type: 'AVADUB_GET_STATE' }, TAB)).toBeUndefined();
+    // The settings page opens in a tab too, and it needs the keys
+    expect(await dispatch({ type: 'AVADUB_GET_STATE' }, TAB + 1, EXTENSION)).toMatchObject({
+      settings: { ...keys, subtitleFontSize: 24 },
+    });
+    // So does the engine
+    expect(sent).toContainEqual({
+      type: 'OFFSCREEN_UPDATE_SETTINGS',
+      settings: expect.objectContaining(keys),
+    });
+  });
+
+  it('lets the video page change only what its buttons show', async () => {
+    const { dispatch, sent } = await wakeWorker(stores);
+    const settings = {
+      outputMode: 'subtitles',
+      enableDubbing: false,
+      showSourceSubtitle: 'yes',
+      subtitleFontSize: 500,
+      sourceLang: 'de',
+      geminiApiKey: 'other',
+      mtProvider: 'gemini',
+    } as unknown as { outputMode: 'subtitles' };
+    await dispatch({ type: 'CONTENT_UPDATE_SETTING_PATCH', settings }, TAB);
+    const { settings: saved } = (await dispatch({ type: 'AVADUB_GET_STATE' })) as {
+      settings: object;
+    };
+    expect(saved).toEqual({ ...DEFAULT_SETTINGS, outputMode: 'subtitles', enableDubbing: false });
+
+    // These messages belong to the settings page and the engine
+    const before = sent.length;
+    for (const message of [
+      { type: 'AVADUB_UPDATE_SETTINGS', settings: { mtProvider: 'gemini' } },
+      { type: 'AVADUB_STOP' },
+      { type: 'AVADUB_CLEAR_CACHE' },
+      { type: 'OFFSCREEN_STATE_EVENT', state: { isRunning: false } },
+    ] as const) {
+      expect(await dispatch(message, TAB), message.type).toBeUndefined();
+    }
+    await flush();
+    expect(sent).toHaveLength(before);
+    expect(await dispatch({ type: 'AVADUB_EXPORT_SUBTITLES' }, TAB)).toMatchObject({ ok: true });
   });
 
   it('keeps the lines for the export when no subtitles are shown', async () => {

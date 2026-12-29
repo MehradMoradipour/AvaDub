@@ -72,6 +72,13 @@ The video waits when the next line is not ready, or when the dub would run more 
 ## Session Log
 `src/shared/session-log.ts` records one entry per session: app version, hardware, chosen models, model load time, time per step (median and 95th percentile), seconds buffered ahead, and the number of spoken, skipped and late lines. The last 50 sessions stay in `chrome.storage.local` on the user's computer. They hold no video title, address, text or API key, and nothing is sent anywhere. The pane `Help & About` saves them as a JSON file.
 
+## What the Video Page May Know
+The overlay runs in the process of a website, so it gets as little as possible.
+- `src/shared/page-settings.ts` picks the eight settings that the overlay shows. The API keys are not among them.
+- The same file names the settings that the buttons on the video may change, and their values. The background worker leaves out the rest.
+- The background worker answers the messages of the settings page and the engine only if they come from the origin of the extension.
+- `chrome.storage.local` holds the keys. The background worker closes it to content scripts at every start.
+
 ## Local Storage Layout (Inside Browser Sandbox)
 - **English → Persian translator (Mozilla):** part of the extension, `dist/models/en-fa/`. Git ignores the files; `npm run dev` and `npm run build` download them once and check their SHA-256
 - **Other Mozilla language pairs:** Browser Cache API (`avadub-firefox-models`)

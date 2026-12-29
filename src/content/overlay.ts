@@ -1,3 +1,4 @@
+import type { PageSettings } from '../shared/page-settings';
 import { detectTextDirection, isRtlLanguage } from '../shared/persian';
 import { exportSubtitlesToSrt } from '../shared/subtitles-export';
 import {
@@ -6,7 +7,6 @@ import {
   parseYoutubeJson3,
 } from '../shared/transcript';
 import type {
-  AvaDubSettings,
   OutputMode,
   RuntimeMessage,
   SessionStatus,
@@ -71,7 +71,7 @@ class SubtitleOverlay {
   private translatedEl: HTMLDivElement | null = null;
   private sourceEl: HTMLDivElement | null = null;
   private hideTimer: number | null = null;
-  private currentSettings: Partial<AvaDubSettings> = {
+  private currentSettings: Partial<PageSettings> = {
     enableDubbing: true,
     showSourceSubtitle: true,
     subtitleFontSize: 20,
@@ -80,7 +80,7 @@ class SubtitleOverlay {
   /** What the mute button brings back. */
   private modeBeforeMute: OutputMode = 'dub-and-subtitles';
 
-  private sendSettingPatch(patch: Partial<AvaDubSettings>): void {
+  private sendSettingPatch(patch: Partial<PageSettings>): void {
     this.currentSettings = { ...this.currentSettings, ...patch };
     this.syncToolbarButtons();
     if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
@@ -518,7 +518,7 @@ class SubtitleOverlay {
     this.statusPill.classList.add('visible');
   }
 
-  show(subtitle: SubtitlePayload, settings: AvaDubSettings): void {
+  show(subtitle: SubtitlePayload, settings: PageSettings): void {
     this.currentSettings = { ...settings };
     this.localSubtitles.push(subtitle);
     if (this.localSubtitles.length > 300) {
@@ -564,7 +564,7 @@ class SubtitleOverlay {
     }, AUTO_HIDE_MS);
   }
 
-  updateSettings(settings: AvaDubSettings): void {
+  updateSettings(settings: PageSettings): void {
     this.currentSettings = { ...settings };
     this.syncToolbarButtons();
     if (!settings.enableSubtitles) {

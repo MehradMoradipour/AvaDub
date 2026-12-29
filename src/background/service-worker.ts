@@ -1,4 +1,5 @@
 import { readDeviceMemory } from '../shared/device-memory';
+import { checkPageChange, pickPageSettings } from '../shared/page-settings';
 import {
   SESSION_LOG_STORAGE_KEY,
   type SessionRecord,
@@ -155,7 +156,7 @@ async function applySettings(patch: Partial<AvaDubSettings>): Promise<void> {
   if (state.activeTabId === null) return;
   await notifyContentTab(state.activeTabId, {
     type: 'CONTENT_UPDATE_SETTINGS',
-    settings: currentSettings,
+    settings: pickPageSettings(currentSettings),
   });
   const { sourceLang, translationSourceMode } = currentSettings;
   if (
@@ -427,7 +428,7 @@ async function startTabDubbing(
   // The buttons on the video show and change these settings
   await notifyContentTab(tabId, {
     type: 'CONTENT_UPDATE_SETTINGS',
-    settings: currentSettings,
+    settings: pickPageSettings(currentSettings),
   });
   await notifyContentTab(tabId, {
     type: 'CONTENT_SHOW_STATUS',
@@ -525,7 +526,28 @@ chrome.tabs.onRemoved.addListener((closedTabId) => {
   });
 });
 
+// The API keys are in this storage. The browser lets the video page read it unless told otherwise
+void chrome.storage.local
+  .setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' })
+  .catch((err) => console.warn('[AvaDub] Could not close the storage to web pages', err));
+
+/** What the video page may ask for. All other messages come from the pages of the extension. */
+const PAGE_MESSAGES = new Set<RuntimeMessage['type']>([
+  'AVADUB_EXPORT_SUBTITLES',
+  'CONTENT_REQUEST_STOP',
+  'CONTENT_UPDATE_SETTING_PATCH',
+  'CONTENT_VIDEO_SYNC',
+  'CONTENT_VIDEO_TRANSCRIPT',
+  'CONTENT_YT_CAPTION',
+]);
+
+/** The settings page opens in a tab, as a website does. Only the origin tells them apart. */
+function isOwnPage({ origin }: chrome.runtime.MessageSender): boolean {
+  return origin === `chrome-extension://${chrome.runtime.id}`;
+}
+
 chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse) => {
+  if (!isOwnPage(sender) && !PAGE_MESSAGES.has(message.type)) return false;
   void whenRestored().then(() => handleMessage(message, sender, sendResponse));
   // Only these senders wait for an answer
   return (
@@ -763,7 +785,10 @@ function handleMessage(
       sendResponse({ ok: true, subtitles: sessionSubtitles });
       return;
     }
-    case 'CONTENT_UPDATE_SETTING_PATCH':
+    case 'CONTENT_UPDATE_SETTING_PATCH': {
+      void applySettings(checkPageChange(message.settings)).then(() => sendResponse({ ok: true }));
+      return;
+    }
     case 'AVADUB_UPDATE_SETTINGS': {
       void (async () => {
         await applySettings(message.settings);
@@ -845,7 +870,7 @@ function handleMessage(
         void notifyContentTab(message.tabId, {
           type: 'CONTENT_SHOW_SUBTITLE',
           subtitle: message.subtitle,
-          settings: currentSettings,
+          settings: pickPageSettings(currentSettings),
         });
       }
       return;

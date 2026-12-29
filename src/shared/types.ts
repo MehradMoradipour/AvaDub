@@ -1,4 +1,5 @@
 import type { LogEntry } from './logger';
+import type { PageSettings } from './page-settings';
 import type { SessionRecord } from './session-log';
 import type { SelectableModelOption } from './tiers';
 import type { VideoContextPack } from './transcript';
@@ -438,13 +439,13 @@ export type RuntimeMessage =
   | { type: 'OFFSCREEN_STATE_EVENT'; state: Partial<ExtensionStateSnapshot> }
   | { type: 'OFFSCREEN_SUBTITLE_EVENT'; tabId: number; subtitle: SubtitlePayload }
   | { type: 'OFFSCREEN_VIDEO_CONTROL'; tabId: number; action: VideoControlAction }
-  | { type: 'CONTENT_SHOW_SUBTITLE'; subtitle: SubtitlePayload; settings: AvaDubSettings }
+  | { type: 'CONTENT_SHOW_SUBTITLE'; subtitle: SubtitlePayload; settings: PageSettings }
   | { type: 'CONTENT_SHOW_STATUS'; status: SessionStatus; detail: string; isRunning: boolean }
   | { type: 'CONTENT_VIDEO_CONTROL'; action: VideoControlAction }
-  | { type: 'CONTENT_UPDATE_SETTINGS'; settings: AvaDubSettings }
+  | { type: 'CONTENT_UPDATE_SETTINGS'; settings: PageSettings }
   | { type: 'CONTENT_CLEAR_SUBTITLE' }
   | { type: 'CONTENT_REQUEST_STOP' }
-  | { type: 'CONTENT_UPDATE_SETTING_PATCH'; settings: Partial<AvaDubSettings> }
+  | { type: 'CONTENT_UPDATE_SETTING_PATCH'; settings: Partial<PageSettings> }
   | { type: 'CONTENT_REQUEST_TRANSCRIPT'; sourceLang?: LanguageCode }
   | { type: 'CONTENT_VIDEO_TRANSCRIPT'; pack: VideoContextPack }
   | { type: 'CONTENT_VIDEO_SYNC'; sync: VideoSyncPayload }
