@@ -18,7 +18,7 @@ export class Translator {
     targetLang: TargetLanguageCode,
     videoContext?: { title?: string; glossary?: string[] }
   ): Promise<string> {
-    const hasEnded = this.engine.watchSession();
+    const hasEnded = this.engine.preparer.watchLine();
     const mergedGlossary = mergeGlossaryTerms(
       this.engine.settings.customGlossaryText,
       videoContext?.glossary

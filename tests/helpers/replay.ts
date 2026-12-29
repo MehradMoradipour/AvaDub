@@ -336,7 +336,7 @@ export function useReplay(): void {
       if (url.startsWith('wasm/')) return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
       if (!url.includes('googleapis.com')) throw new Error('offline');
       const { status, json } = replay.gemini(String(init?.body));
-      return { ok: status < 400, status, json: async () => json };
+      return Response.json(json, { status });
     });
     vi.spyOn(WebAssembly, 'compile').mockResolvedValue({} as WebAssembly.Module);
     vi.stubGlobal('createPiperPhonemize', async ({ print }: { print: (line: string) => void }) => ({

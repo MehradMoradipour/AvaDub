@@ -6,6 +6,8 @@ export interface DubClip {
   effectiveRate: number;
   /** The speed that was asked for. The clip is made again when this changes. */
   baseRate: number;
+  /** A failed replacement must not keep the render loop busy or change the old clip's speed. */
+  failedRate?: number;
 }
 
 export interface RenderedLookAheadCue {
@@ -30,6 +32,8 @@ export class LookAheadScheduler {
   private playedIndices = new Set<number>();
   private inFlightIndices = new Set<number>();
   private failedAttempts = new Map<number, number>();
+  private consecutiveErrors = 0;
+  private retryAt = 0;
   private skippedIndices = new Set<number>();
   /** Prepared lines that the current settings would translate in another way. */
   private outdatedIndices = new Set<number>();
@@ -52,6 +56,7 @@ export class LookAheadScheduler {
     this.rendered.clear();
     this.playedIndices.clear();
     this.inFlightIndices.clear();
+    this.resumeRendering();
     this.failedAttempts.clear();
     this.skippedIndices.clear();
     this.outdatedIndices.clear();
@@ -85,7 +90,7 @@ export class LookAheadScheduler {
    * so background workers always pre-render ahead of the playhead.
    */
   pickNextCueToRender(currentTimeMs: number): TimedSentenceCue | null {
-    if (!this.pack) return null;
+    if (!this.pack || this.waitingToRetry) return null;
     const windowStart = Math.max(0, currentTimeMs - 300);
     const windowEnd = currentTimeMs + this.lookAheadMs;
 
@@ -112,17 +117,36 @@ export class LookAheadScheduler {
     this.inFlightIndices.delete(index);
   }
 
-  /**
-   * Records that a cue could not be rendered. The first failure allows one retry;
-   * the second skips the cue for good so it can never block the buffer or loop.
-   * Returns true once the cue is skipped.
-   */
-  markFailed(index: number): boolean {
+  get waitingToRetry(): boolean {
+    return Date.now() < this.retryAt;
+  }
+
+  resumeRendering(): void {
+    this.consecutiveErrors = 0;
+    this.retryAt = 0;
+  }
+
+  /** A rejected key or model will fail for every cue until the settings change. */
+  suspendRendering(index: number): void {
     this.inFlightIndices.delete(index);
+    this.retryAt = Infinity;
+  }
+
+  markSkipped(index: number): void {
+    this.inFlightIndices.delete(index);
+    this.skippedIndices.add(index);
+  }
+
+  /** Retry a cue once. Pace consecutive errors across cues too, so advancing
+   * the playhead cannot bypass backoff while a service is unavailable. */
+  markFailed(index: number, retryAfterMs = 0): boolean {
+    this.inFlightIndices.delete(index);
+    const delay = Math.min(30000, 1000 * 2 ** this.consecutiveErrors++);
+    this.retryAt = Date.now() + Math.max(retryAfterMs, delay * (0.5 + 0.5 * Math.random()));
     const attempts = (this.failedAttempts.get(index) ?? 0) + 1;
     this.failedAttempts.set(index, attempts);
     if (attempts < MAX_RENDER_ATTEMPTS) return false;
-    this.skippedIndices.add(index);
+    this.markSkipped(index);
     return true;
   }
 
@@ -142,7 +166,10 @@ export class LookAheadScheduler {
       if (cue.startMs > currentTimeMs + windowMs) break;
       if (this.outdatedIndices.has(cue.index)) continue;
       const item = this.rendered.get(cue.index);
-      const voiceId = voiceIds.find((id) => item && item.clips.get(id)?.baseRate !== baseRate);
+      const voiceId = voiceIds.find((id) => {
+        const clip = item?.clips.get(id);
+        return clip?.baseRate !== baseRate && clip?.failedRate !== baseRate;
+      });
       if (item && voiceId) return { item, voiceId };
     }
     return null;
@@ -171,6 +198,7 @@ export class LookAheadScheduler {
   }
 
   storeRendered(item: RenderedLookAheadCue): void {
+    this.resumeRendering();
     this.inFlightIndices.delete(item.cue.index);
     this.failedAttempts.delete(item.cue.index);
     this.outdatedIndices.delete(item.cue.index);

@@ -1,3 +1,4 @@
+import { CloudRequestError } from '../../engines/online/cloud-request';
 import { geminiTranslateBatch } from '../../engines/online/gemini-engine';
 import type { TimedSentenceCue } from '../../shared/captions/transcript';
 import { mergeGlossaryTerms } from '../../shared/glossary';
@@ -29,6 +30,14 @@ export class LinePreparer {
   preparedVersion = 0;
 
   constructor(private readonly engine: Engine) {}
+
+  /** Captions or service settings can change without ending the dub. */
+  watchLine(): () => boolean {
+    const hasEnded = this.engine.watchSession();
+    const pack = this.scheduler.getPack();
+    const version = this.preparedVersion;
+    return () => hasEnded() || pack !== this.scheduler.getPack() || version !== this.preparedVersion;
+  }
 
   /** Renders the next captions, and holds the video until the first lines are ready. */
   startLookAhead(): void {
@@ -70,15 +79,11 @@ export class LinePreparer {
         const nextCue = job.cue;
         const version = this.preparedVersion;
 
-        // If Gemini is on 429 cooldown, sleep quietly instead of spamming errors
+        // Release the initial pause. A later time update will resume preparation.
         if (
           this.engine.settings.mtProvider === 'gemini' &&
           Date.now() < this.engine.limits.geminiTextCooldownUntil
-        ) {
-          const waitMs = Math.min(3000, this.engine.limits.geminiTextCooldownUntil - Date.now());
-          await new Promise((r) => setTimeout(r, Math.max(400, waitMs)));
-          continue;
-        }
+        ) break;
 
         // Batch-translate up to 5 upcoming cues in 1 single Gemini call (5x less API usage!)
         if (
@@ -130,11 +135,14 @@ export class LinePreparer {
                 });
               } catch (batchErr) {
                 if (!isCurrent()) return;
+                if (version !== this.preparedVersion) continue;
                 const bMsg = batchErr instanceof Error ? batchErr.message : String(batchErr);
-                if (this.engine.limits.handleGeminiFailure('mt', bMsg)) {
-                  continue;
+                if (this.engine.limits.handleGeminiFailure('mt', bMsg)) break;
+                // Only malformed batch output warrants another paid, single-line call.
+                if (bMsg !== 'Batch response format mismatch') {
+                  this.noteFailedCue(nextCue.index, batchErr);
+                  break;
                 }
-                // Non-rate-limit format mismatch: fall back gracefully to single-line translate
               }
             }
           }
@@ -143,7 +151,7 @@ export class LinePreparer {
         this.scheduler.markInFlight(nextCue.index);
 
         try {
-          const rendered = await this.renderLookAheadCue(nextCue, sessionToken);
+          const rendered = await this.renderLookAheadCue(nextCue);
           // Another dub or video started meanwhile: this line belongs to the old one
           if (!isCurrent()) return;
           if (version !== this.preparedVersion) {
@@ -162,11 +170,14 @@ export class LinePreparer {
                 this.engine.report.setStatus('listening', bufSec > 0 ? `Buffered +${bufSec}s` : '');
               }
             }
-          } else if (Date.now() < this.engine.limits.geminiTextCooldownUntil) {
-            // Waiting for a rate limit: this line is not at fault
+          } else if (this.engine.settings.mtProvider === 'gemini' &&
+              Date.now() < this.engine.limits.geminiTextCooldownUntil) {
             this.scheduler.unmarkInFlight(nextCue.index);
+            break;
           } else {
-            this.noteFailedCue(nextCue.index, 'empty translation');
+            this.scheduler.markSkipped(nextCue.index);
+            this.engine.logs.recorder?.addSkipped();
+            this.engine.report.log('warn', 'lookahead', `Line #${nextCue.index} skipped: empty translation`);
           }
         } catch (err) {
           if (!isCurrent()) return;
@@ -180,7 +191,7 @@ export class LinePreparer {
             this.engine.modelMemory.handleWasmCrash(msg);
             break;
           }
-          this.noteFailedCue(nextCue.index, msg);
+          this.noteFailedCue(nextCue.index, err);
           break;
         }
       }
@@ -217,10 +228,8 @@ export class LinePreparer {
     return clip ?? (cue ? { cue } : null);
   }
 
-  private async renderLookAheadCue(
-    cue: TimedSentenceCue,
-    sessionToken: number
-  ): Promise<RenderedLookAheadCue | null> {
+  private async renderLookAheadCue(cue: TimedSentenceCue): Promise<RenderedLookAheadCue | null> {
+    const isStale = this.watchLine();
     const startedAt = performance.now();
     const pack = this.scheduler.getPack();
     const effectiveSource: Exclude<LanguageCode, 'auto'> =
@@ -245,10 +254,8 @@ export class LinePreparer {
       );
     }
     const mtMs = Math.round(performance.now() - mtStart + batchShareMs);
-    if (sessionToken !== this.engine.activeSessionToken || pack !== this.scheduler.getPack())
-      return null;
+    if (isStale() || !translatedText.trim()) return null;
     this.engine.logs.logTranslation(cue.startMs, cue.text, translatedText, mtMs);
-    if (!translatedText) return null;
 
     const clips: RenderedLookAheadCue['clips'] = new Map();
     let effectiveRate = this.engine.settings.dubRate;
@@ -263,8 +270,7 @@ export class LinePreparer {
       ttsMs = Math.round(performance.now() - ttsStart);
     }
 
-    if (sessionToken !== this.engine.activeSessionToken || pack !== this.scheduler.getPack())
-      return null;
+    if (isStale()) return null;
     this.engine.report.updateTelemetry({ lastMtMs: mtMs, lastTtsMs: ttsMs });
     this.engine.logs.recorder?.addLine({
       translationMs: mtMs,
@@ -305,14 +311,19 @@ export class LinePreparer {
 
   /** Adds a clip to a prepared line. A voice that fails leaves the line as it is. */
   async addClip(item: RenderedLookAheadCue, voiceId: string): Promise<void> {
+    const isStale = this.watchLine();
     const baseRate = this.engine.voices.getClipRate();
     const previous = item.clips.get(voiceId);
     try {
-      item.clips.set(voiceId, await this.makeClip(item, voiceId));
+      const clip = await this.makeClip(item, voiceId);
+      if (!isStale()) item.clips.set(voiceId, clip);
     } catch (err) {
+      if (isStale()) return;
       const reason = err instanceof Error ? err.message : String(err);
       if (isWasmCrash(reason)) throw err;
-      item.clips.set(voiceId, { wavBuffer: null, effectiveRate: 1, ...previous, baseRate });
+      item.clips.set(voiceId, previous
+        ? { ...previous, failedRate: baseRate }
+        : { wavBuffer: null, effectiveRate: 1, baseRate });
       this.engine.report.log(
         'warn',
         'voice',
@@ -353,8 +364,19 @@ export class LinePreparer {
     );
   }
 
-  private noteFailedCue(index: number, reason: string): void {
-    const skipped = this.scheduler.markFailed(index);
+  private noteFailedCue(index: number, error: unknown): void {
+    const reason = error instanceof Error ? error.message : String(error);
+    const status = error instanceof CloudRequestError ? error.status : 0;
+    if ([400, 401, 403, 404, 422].includes(status) || /(?:key|region) is missing/i.test(reason)) {
+      this.scheduler.suspendRendering(index);
+      const lastError = status ? `Caption service error (${status}). Check the key and model.` : reason;
+      this.engine.report.lastError = lastError;
+      this.engine.report.emitState({ lastError });
+      this.engine.report.log('error', 'lookahead', lastError);
+      return;
+    }
+    const retryAfter = error instanceof CloudRequestError ? error.retryAfterSec : undefined;
+    const skipped = this.scheduler.markFailed(index, (retryAfter ?? 0) * 1000);
     if (skipped) this.engine.logs.recorder?.addSkipped();
     this.engine.report.log(
       'warn',

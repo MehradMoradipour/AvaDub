@@ -12,6 +12,11 @@ const GEMINI_SETTINGS: Array<keyof AvaDubSettings> = [
   'geminiTtsModelId',
 ];
 
+const SERVICE_SETTINGS: Array<keyof AvaDubSettings> = [
+  ...GEMINI_SETTINGS, 'openaiApiKey', 'elevenlabsApiKey', 'azureSpeechKey', 'azureSpeechRegion',
+  'openaiVoiceName', 'geminiVoiceName', 'azureVoiceName', 'elevenlabsVoiceId', 'elevenlabsCustomVoiceId',
+];
+
 /** Lines have to be translated again when one of these changes. */
 const TRANSLATION_SETTINGS: Array<keyof AvaDubSettings> = [
   'sourceLang',
@@ -85,6 +90,7 @@ export class DubSession {
     this.engine.preparer.scheduler.clear();
     this.engine.video.currentVideoTimeMs = 0;
     this.engine.video.currentPlaybackRate = 1.0;
+    this.engine.speech.playbackQueue.setCaptionRate(this.engine.settings.dubRate);
     this.engine.video.videoPausedByUser = false;
     this.engine.preparer.waitingForInitialBuffer = false;
     this.engine.player.noHoldBeforeMs = 0;
@@ -267,13 +273,21 @@ export class DubSession {
     this.useSettings(settings);
     this.engine.tabSound.configureChunker();
     this.engine.speech.playbackQueue.setVolume(settings.dubVolume);
+    this.engine.speech.playbackQueue.setCaptionRate(settings.dubRate * this.engine.video.currentPlaybackRate);
     if (wasDubbing && !this.engine.shouldDub()) this.engine.player.silence();
     this.engine.voices.updateDirector();
     this.engine.tabSound.applyDuckingVolume();
     if (!this.engine.isRunning) return;
 
-    if (isChanged(TRANSLATION_SETTINGS)) {
+    if (isChanged(TRANSLATION_SETTINGS) || isChanged(SERVICE_SETTINGS) || isChanged(MODEL_SETTINGS)) {
       this.engine.preparer.preparedVersion += 1;
+      if (this.engine.preparer.scheduler.waitingToRetry) {
+        this.engine.preparer.scheduler.resumeRendering();
+        this.engine.report.lastError = null;
+        this.engine.report.emitState({ lastError: null });
+      }
+    }
+    if (isChanged(TRANSLATION_SETTINGS)) {
       this.engine.preparer.batchTranslations.clear();
       this.engine.translator.glossaryWords.clear();
       // Lines in the wrong language are useless, all others are better than silence

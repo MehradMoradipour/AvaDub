@@ -12,11 +12,15 @@ const ai = vi.hoisted(() => ({
   openaiTranslateText: vi.fn(),
   openaiSynthesizeSpeech: vi.fn(),
   geminiTranslateBatch: vi.fn(),
+  geminiTranslateText: vi.fn(),
+  geminiSynthesizeSpeech: vi.fn(),
 }));
 vi.mock('../src/engines/online/cloud-providers', () => ai);
 vi.mock('../src/engines/online/gemini-engine', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/engines/online/gemini-engine')>()),
   geminiTranslateBatch: ai.geminiTranslateBatch,
+  geminiTranslateText: ai.geminiTranslateText,
+  geminiSynthesizeSpeech: ai.geminiSynthesizeSpeech,
 }));
 vi.mock('../src/engines/files/model-cache', () => ({
   inspectModelCache: ai.inspectModelCache,
@@ -220,6 +224,116 @@ it.each(['success', '429'])('isolates overlapping Gemini batches on %s', async o
   });
   expect(subtitles()).toEqual([[22, 'B0', 'new0'], [22, 'B1', 'new1']]);
   expect(controller.getStateSnapshot().apiUsage?.cooldownUntilMs).toBe(0);
+});
+
+const captions = { ...live, translationSourceMode: 'srt-lookahead' } as const;
+function tick(currentTimeMs = 0, playbackRate = 1) {
+  controller.handleVideoSync({
+    videoId: 'A', currentTimeMs, playbackRate, paused: false, event: 'timeupdate',
+  });
+  return flush();
+}
+
+it('skips an empty local translation once even when the Gemini voice is on cooldown', async () => {
+  const lines: string[] = [];
+  vi.stubGlobal('Worker', class {
+    onmessage!: (event: { data: WorkerResponse }) => void;
+    terminate = vi.fn();
+    postMessage(req: WorkerRequest) {
+      let data: unknown = { espeakVoice: 'fa' };
+      if (req.type === 'TRANSLATE') {
+        lines.push(req.text);
+        // Bound the regression even if the same cue is selected in a tight loop.
+        data = req.text === 'A1' && lines.length < 6 ? '' : 'spoken';
+      }
+      this.onmessage({ data: { type: 'RESULT', id: req.id, ok: true, data } });
+    }
+  });
+  ai.geminiSynthesizeSpeech.mockRejectedValue(new Error('429 quota exceeded. Please retry in 7s'));
+  await start(11, { ...captions, mtProvider: 'local', ttsProvider: 'gemini' });
+  controller.handleVideoTranscript(pack('A'));
+  await flush();
+  await tick(2000);
+  expect(controller.getStateSnapshot().apiUsage?.cooldownUntilMs).toBeGreaterThan(Date.now());
+  expect(lines).toEqual(['A0', 'A1']);
+  expect(ai.geminiSynthesizeSpeech).toHaveBeenCalledOnce();
+});
+
+it('paces network failures across time updates and lets a recovered provider try again', async () => {
+  ai.openaiTranslateText.mockRejectedValueOnce(new Error('offline'));
+  await start(11, { ...captions, autoPauseVideo: true });
+  controller.handleVideoTranscript(pack('A'));
+  await flush();
+  for (let i = 0; i < 10; i++) await tick();
+  expect(ai.openaiTranslateText).toHaveBeenCalledOnce();
+  expect(messages.filter(m => m.type === 'OFFSCREEN_VIDEO_CONTROL').at(-1)?.action).toBe('play');
+  await vi.advanceTimersByTimeAsync(1100);
+  await tick();
+  expect(ai.openaiTranslateText).toHaveBeenCalledTimes(3);
+  expect(subtitles()).toEqual([[11, 'A0', 'current']]);
+});
+
+it('honours a provider retry deadline even when video updates keep arriving', async () => {
+  const { CloudRequestError } = await import('../src/engines/online/cloud-request');
+  ai.openaiTranslateText.mockRejectedValueOnce(new CloudRequestError('busy', 429, 12));
+  await start(11, captions);
+  controller.handleVideoTranscript(pack('A'));
+  await flush();
+  await vi.advanceTimersByTimeAsync(11999);
+  await tick();
+  expect(ai.openaiTranslateText).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1);
+  await tick();
+  expect(subtitles()).toEqual([[11, 'A0', 'current']]);
+});
+
+it('does not fall back to paid single calls after a batch is denied', async () => {
+  const { CloudRequestError } = await import('../src/engines/online/cloud-request');
+  const denied = new CloudRequestError('Gemini API error (403)', 403);
+  ai.geminiTranslateBatch.mockRejectedValueOnce(denied).mockResolvedValue(['ok', 'ok']);
+  const settings = { ...captions, mtProvider: 'gemini', outputMode: 'subtitles' } as const;
+  await start(11, settings);
+  controller.handleVideoTranscript(pack('A'));
+  await vi.advanceTimersByTimeAsync(60000);
+  await tick();
+  expect(ai.geminiTranslateBatch).toHaveBeenCalledOnce();
+  expect(ai.geminiTranslateText).not.toHaveBeenCalled();
+  expect(controller.getStateSnapshot().lastError).toBeTruthy();
+  controller.updateSettings({ ...settings, geminiApiKey: 'replacement' });
+  await flush();
+  expect(ai.geminiTranslateBatch).toHaveBeenCalledTimes(2);
+  expect(subtitles()).toEqual([[11, 'A0', 'ok']]);
+});
+
+it('ignores a late Gemini error after replacing the transcript without stopping', async () => {
+  const old = deferred<string>();
+  ai.geminiTranslateText.mockReturnValueOnce(old.promise);
+  ai.geminiTranslateBatch.mockResolvedValue(['new0', 'new1']);
+  await start(11, { ...captions, mtProvider: 'gemini', outputMode: 'subtitles' });
+  const first = pack('A');
+  first.cues.pop();
+  controller.handleVideoTranscript(first);
+  await flush();
+  expect(ai.geminiTranslateText).toHaveBeenCalledOnce();
+  controller.handleVideoTranscript(pack('B'));
+  await flush();
+  old.reject(new Error('429 quota exceeded. Please retry in 7s'));
+  await flush();
+  expect(subtitles()).toEqual([[11, 'B0', 'new0']]);
+  expect(controller.getStateSnapshot().apiUsage?.cooldownUntilMs).toBe(0);
+});
+
+it('adjusts cached online clips to the video speed without another voice request', async () => {
+  decode.mockResolvedValue({ duration: 1 });
+  await start(11, { ...captions, smartSyncPause: false });
+  controller.handleVideoTranscript(pack('A'));
+  await flush();
+  expect(ai.openaiSynthesizeSpeech).toHaveBeenCalledTimes(2);
+  const first = play.mock.contexts[0] as AudioBufferSourceNode;
+  first.onended?.call(first, new Event('ended'));
+  await tick(2000, 1.25);
+  expect(play.mock.contexts[1]).toMatchObject({ playbackRate: { value: 1.25 } });
+  expect(ai.openaiSynthesizeSpeech).toHaveBeenCalledTimes(2);
 });
 
 it('does not publish an older hardware scan after B finished loading', async () => {

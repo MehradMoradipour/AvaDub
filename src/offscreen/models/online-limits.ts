@@ -68,7 +68,7 @@ export class OnlineLimits {
       return true;
     }
 
-    const waitSec = Math.min(90, Math.max(5, parsed.retryAfterSec));
+    const waitSec = Math.max(5, parsed.retryAfterSec);
     this.geminiTextCooldownUntil = Date.now() + waitSec * 1000;
     this.apiUsage = {
       ...this.apiUsage,

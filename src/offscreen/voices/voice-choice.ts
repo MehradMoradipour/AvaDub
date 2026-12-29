@@ -92,7 +92,7 @@ export class VoiceChoice {
   getClipRate(): number {
     return ['gemini', 'elevenlabs'].includes(this.voiceProvider)
       ? 1
-      : this.engine.settings.dubRate * this.engine.video.currentPlaybackRate;
+      : Math.max(0.75, Math.min(1.5, this.engine.settings.dubRate * this.engine.video.currentPlaybackRate));
   }
 
   loadLocalVoice(voiceId: string, targetLang: TargetLanguageCode, quiet = false): Promise<void> {

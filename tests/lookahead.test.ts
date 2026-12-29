@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type DubClip, LookAheadScheduler } from '../src/offscreen/dub/lookahead-scheduler';
 import {
   extractVideoGlossary,
@@ -13,6 +13,11 @@ const clip = (baseRate = 1): DubClip => ({
 });
 
 describe('YouTube transcript parser, sentence merger, glossary & look-ahead scheduler', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
   it('parses YouTube json3 and strips music/noise events', () => {
     const sampleJson = JSON.stringify({
       events: [
@@ -130,6 +135,8 @@ describe('YouTube transcript parser, sentence merger, glossary & look-ahead sche
   });
 
   it('retries a failed line once, then skips it so the dub continues', () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0);
     const scheduler = new LookAheadScheduler();
     const cues = [0, 1, 2].map((index) => ({
       index,
@@ -147,8 +154,14 @@ describe('YouTube transcript parser, sentence merger, glossary & look-ahead sche
     scheduler.setPack({ videoId: 'abc', title: 'Test', lang: 'en', glossary: [], cues });
 
     expect(scheduler.markFailed(0)).toBe(false);
+    vi.advanceTimersByTime(499);
+    expect(scheduler.pickNextCueToRender(0)).toBeNull();
+    vi.advanceTimersByTime(1);
     expect(scheduler.pickNextCueToRender(0)?.index).toBe(0);
     expect(scheduler.markFailed(0)).toBe(true);
+    vi.advanceTimersByTime(999);
+    expect(scheduler.pickNextCueToRender(0)).toBeNull();
+    vi.advanceTimersByTime(1);
     expect(scheduler.pickNextCueToRender(0)?.index).toBe(1);
 
     scheduler.storeRendered(rendered(1));

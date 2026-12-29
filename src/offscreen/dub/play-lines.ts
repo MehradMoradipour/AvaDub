@@ -42,6 +42,7 @@ export class LinePlayer {
       return;
     }
 
+    if (prev) this.silence();
     this.engine.logs.recorder?.addLate(this.engine.preparer.scheduler.takeMissedCount());
     this.engine.logs.beginTranslationLog(pack);
     this.engine.preparer.scheduler.setPack(pack);
@@ -51,7 +52,7 @@ export class LinePlayer {
     this.engine.liveDub.pendingTranslations = [];
     this.engine.report.log('info', 'lookahead', 'YouTube full-sentence transcript loaded', {
       cues: pack.cues.length,
-      glossary: pack.glossary.slice(0, 5).join(', '),
+      glossaryTerms: pack.glossary.length,
     });
     this.engine.tabSound.applyDuckingVolume();
 
@@ -66,6 +67,9 @@ export class LinePlayer {
     this.engine.video.currentVideoTimeMs = sync.currentTimeMs;
     this.engine.video.videoTimeSeenAt = performance.now();
     this.engine.video.currentPlaybackRate = Math.max(0.5, Math.min(2.5, sync.playbackRate || 1.0));
+    this.engine.speech.playbackQueue.setCaptionRate(
+      this.engine.settings.dubRate * this.engine.video.currentPlaybackRate
+    );
     this.engine.video.videoPausedByUser = sync.paused;
     this.engine.tabSound.applyDuckingVolume();
 
@@ -147,6 +151,7 @@ export class LinePlayer {
       !this.engine.settings.smartSyncPause ||
       !this.engine.shouldDub() ||
       this.engine.video.currentVideoTimeMs < this.noHoldBeforeMs ||
+      this.engine.preparer.scheduler.waitingToRetry ||
       Date.now() < this.engine.limits.geminiTextCooldownUntil
     ) {
       return false;
@@ -262,7 +267,8 @@ export class LinePlayer {
         }
       })
       .catch((err: unknown) => {
-        if (!isDropped()) this.waitingCues.delete(item.cue.index);
+        if (isDropped()) return;
+        this.waitingCues.delete(item.cue.index);
         this.engine.report.log('warn', 'voice', err instanceof Error ? err.message : String(err));
       });
   }
@@ -295,13 +301,13 @@ export class LinePlayer {
         `Line #${item.cue.index} was not ready in ${voiceId}`
       );
     }
-    const wavBuffer = spoken && item.clips.get(spoken)?.wavBuffer;
-    if (!wavBuffer) return;
+    const clip = spoken ? item.clips.get(spoken) : null;
+    if (!clip?.wavBuffer) return;
     // PlaybackQueue copies safely via slice(0) so cached ArrayBuffer stays reusable on rewind
     this.engine.speech.playbackQueue.enqueue({
       id: `la-${item.cue.index}`,
-      wavBuffer,
-      rate: 1.0,
+      wavBuffer: clip.wavBuffer,
+      rate: { renderedAt: clip.baseRate },
       volume: this.engine.settings.dubVolume,
     });
   }

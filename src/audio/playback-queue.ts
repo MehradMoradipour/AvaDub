@@ -5,7 +5,8 @@ export interface QueuedAudioItem {
   wavBuffer?: ArrayBuffer;
   blob?: Blob;
   audioBuffer?: AudioBuffer;
-  rate: number;
+  /** Fixed for previews and live speech. Captions follow changes in video speed. */
+  rate: number | { renderedAt: number };
   volume: number;
 }
 
@@ -22,6 +23,8 @@ export class DubPlaybackQueue {
   private queue: QueuedAudioItem[] = [];
   private isPlaying = false;
   private activeSource: AudioBufferSourceNode | null = null;
+  private activeRate: QueuedAudioItem['rate'] = 1;
+  private captionRate = 1;
   private audioCtx: AudioContext | null = null;
   private gainNode: GainNode | null = null;
   private maxQueueSize: number;
@@ -50,6 +53,22 @@ export class DubPlaybackQueue {
         0.04
       );
     }
+  }
+
+  private playbackRate(rate: QueuedAudioItem['rate']): number {
+    const speed = typeof rate === 'number' ? rate : this.captionRate / rate.renderedAt;
+    return Math.max(0.75, Math.min(1.6, speed));
+  }
+
+  setCaptionRate(rate: number): void {
+    if (this.captionRate === rate) return;
+    this.captionRate = rate;
+    const source = this.activeSource;
+    if (!source || !this.audioCtx || typeof this.activeRate === 'number') return;
+    const now = this.audioCtx.currentTime;
+    const remaining = Math.max(0, this.endsAt - now) * source.playbackRate.value;
+    source.playbackRate.value = this.playbackRate(this.activeRate);
+    this.endsAt = now + remaining / source.playbackRate.value;
   }
 
   enqueue(item: QueuedAudioItem): void {
@@ -83,7 +102,10 @@ export class DubPlaybackQueue {
   get remainingMs(): number {
     const current = this.activeSource && this.audioCtx ? this.endsAt - this.audioCtx.currentTime : 0;
     return this.queue.reduce(
-      (sum, { wavBuffer }) => sum + (wavBuffer ? getWavDurationMs(wavBuffer) : 0),
+      (sum, { audioBuffer, wavBuffer, rate }) => {
+        const ms = audioBuffer ? audioBuffer.duration * 1000 : wavBuffer ? getWavDurationMs(wavBuffer) : 0;
+        return sum + ms / this.playbackRate(rate);
+      },
       Math.max(0, current) * 1000
     );
   }
@@ -138,7 +160,8 @@ export class DubPlaybackQueue {
     await new Promise<void>((resolve) => {
       const src = ctx.createBufferSource();
       src.buffer = buffer!;
-      src.playbackRate.value = Math.max(0.75, Math.min(1.6, item.rate));
+      this.activeRate = item.rate;
+      src.playbackRate.value = this.playbackRate(item.rate);
       src.connect(this.gainNode ?? ctx.destination);
       this.activeSource = src;
       src.onended = () => {

@@ -76,4 +76,25 @@ describe('Dub playback queue', () => {
     expect(closed.sources).toHaveLength(0);
     expect(FakeContext.created[1].sources).toHaveLength(1);
   });
+
+  it('retimes current and queued captions without changing the speed of a preview', async () => {
+    const ctx = new FakeContext();
+    const queue = new DubPlaybackQueue();
+    queue.attachAudioContext(ctx as unknown as AudioContext);
+    const buffer = { duration: 2 } as AudioBuffer;
+    queue.enqueue({ ...clip('first'), audioBuffer: buffer, rate: { renderedAt: 1 } });
+    queue.enqueue({ ...clip('second'), audioBuffer: buffer, rate: { renderedAt: 1.25 } });
+    queue.enqueue({ ...clip('preview'), audioBuffer: buffer });
+    ctx.currentTime = 0.5;
+    queue.setCaptionRate(1.5);
+    expect(ctx.sources[0].playbackRate.value).toBe(1.5);
+    expect(queue.remainingMs).toBeCloseTo(1000 + 2000 / 1.2 + 2000);
+    ctx.sources[0].onended?.();
+    await flush();
+    expect(ctx.sources[1].playbackRate.value).toBe(1.2);
+    ctx.sources[1].onended?.();
+    await flush();
+    queue.setCaptionRate(0.75);
+    expect(ctx.sources[2].playbackRate.value).toBe(1);
+  });
 });

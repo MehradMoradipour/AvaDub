@@ -67,7 +67,7 @@ export class Speech {
     queueDepth = 0,
     maxRate = 1.35
   ): Promise<{ wavBuffer: ArrayBuffer | null; effectiveRate: number }> {
-    const hasEnded = this.engine.watchSession();
+    const hasEnded = this.engine.preparer.watchLine();
     const cancelled = { wavBuffer: null, effectiveRate: baseRate };
     const isPersian = isPersianLanguage(targetLang);
     const textWithGlossary = applyGlossaryPronunciation(
@@ -81,6 +81,7 @@ export class Speech {
       !this.engine.limits.geminiTtsDailyBlocked
     ) {
       const ttsModel = this.engine.settings.geminiTtsModelId;
+      if (Date.now() < this.engine.limits.geminiTextCooldownUntil) return cancelled;
       try {
         this.engine.limits.recordApiCall('gemini', ttsModel);
         const wav = await geminiSynthesizeSpeech(
