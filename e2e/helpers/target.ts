@@ -78,10 +78,12 @@ export class Target {
 
   /** A real mouse click in the middle of the element, so a covered or hidden button fails. */
   async click(selector: string): Promise<void> {
-    const point = await this.evaluate((query) => {
+    const point = await this.evaluate(async (query) => {
       const el = document.querySelector<HTMLElement>(query);
       if (!el) throw new Error(`Nothing matches ${query}`);
-      el.scrollIntoView({ block: 'center' });
+      await document.fonts.ready;
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const { x, y, width, height } = el.getBoundingClientRect();
       const [left, top] = [x + width / 2, y + height / 2];
       const hit = document.elementFromPoint(left, top);

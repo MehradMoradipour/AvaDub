@@ -25,9 +25,9 @@ let isExamplePlaying = false;
 /** Pages where the browser lets no extension listen, such as its own settings and the store. */
 function isProtectedPage(url: string | undefined): boolean {
   return (
-    url !== undefined &&
-    (!/^(https?|file):/.test(url) ||
-      /^https:\/\/(chromewebstore\.google\.com|chrome\.google\.com\/webstore)/.test(url))
+    !url ||
+    !/^(https?|file):/.test(url) ||
+    /^https:\/\/(chromewebstore\.google\.com|chrome\.google\.com\/webstore)/.test(url)
   );
 }
 

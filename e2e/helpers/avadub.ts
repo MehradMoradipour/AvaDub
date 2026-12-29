@@ -109,10 +109,17 @@ export class AvaDub {
 
   /** Opens the real popup, as a click on the toolbar button does, over the page in front. */
   async openPopup(): Promise<Target> {
+    // On Windows a popup that just closed can still occupy the toolbar for a moment.
+    await expect.poll(() => this.browser.background.evaluate(async () =>
+      (await chrome.runtime.getContexts({ contextTypes: [chrome.runtime.ContextType.POPUP] })).length
+    )).toBe(0);
     await this.browser.background.evaluate(() => chrome.action.openPopup());
     const popup = await Target.attach(this.browser.debugUrl, '/quick.html');
     await expect
-      .poll(() => popup.evaluate(() => document.getElementById('toggle')?.textContent))
+      .poll(() => popup.evaluate(() => {
+        const toggle = document.querySelector<HTMLButtonElement>('#toggle');
+        return toggle && !toggle.disabled && toggle.textContent;
+      }))
       .toBeTruthy();
     return popup;
   }
