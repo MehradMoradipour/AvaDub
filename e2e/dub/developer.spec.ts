@@ -28,6 +28,8 @@ test('writes the translation log and compares two models with it', async ({ app 
     { timeout: 60_000 }
   );
   await expect.poll(async () => (await getFiles()).length).toBeGreaterThan(length);
+  // The download appears before the browser finishes writing it, especially on Windows.
+  await expect.poll(async () => (await getFiles()).every(file => file.state === 'complete')).toBe(true);
   for (const { state, fileSize } of await getFiles()) {
     expect(state).toBe('complete');
     expect(fileSize).toBeGreaterThan(100);

@@ -139,11 +139,17 @@ test('every preset is a real change of the setup', async ({ app }) => {
     await expect(radio).toBeChecked();
     expect(await settings.locator('[name="preset"]:checked').count()).toBe(1);
   }
-  // The graphics card models cannot run in this browser, and the page says so
+  const { hardware } = (await app.getState()).state;
+  expect(hardware).not.toBeNull();
   for (const preset of ['better-translation', 'high-quality', 'max-quality']) {
     const row = settings.locator(`[data-preset="${preset}"]`);
-    await expect(row.locator('input')).toBeDisabled();
-    await expect(row.locator('.note')).toHaveText('Needs a graphics card');
+    if (hardware!.hasWebGPU) {
+      await expect(row.locator('input')).toBeEnabled();
+      await expect(row.locator('.note')).not.toHaveText('Needs a graphics card');
+    } else {
+      await expect(row.locator('input')).toBeDisabled();
+      await expect(row.locator('.note')).toHaveText('Needs a graphics card');
+    }
   }
   await expect(settings.locator('#pane-models .tag', { hasText: 'Fits this computer' })).toHaveCount(1);
 });
