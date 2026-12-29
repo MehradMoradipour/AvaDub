@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@diffusionstudio/piper-wasm": "^1.0.0",
-    "@huggingface/transformers": "^3.4.0",
+    "@huggingface/transformers": "^4.4.0",
     "@mlc-ai/web-llm": "^0.2.89",
     "onnxruntime-web": "^1.21.0"
   },
