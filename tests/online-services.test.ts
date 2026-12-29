@@ -12,6 +12,7 @@ import {
   geminiTranscribeAudio,
   geminiTranslateBatch,
   geminiTranslateText,
+  parseGeminiRateLimit,
 } from '../src/engines/online/gemini-engine';
 
 const KEY = 'secret-key';
@@ -31,6 +32,62 @@ function stubService(answer: BodyInit | object, status = 200) {
 }
 
 const geminiText = (text: string) => ({ candidates: [{ content: { parts: [{ text }] } }] });
+
+describe('Cloud request limits', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps the HTTP status and Retry-After even when the error has no quota text', async () => {
+    vi.stubGlobal('fetch', async () => Response.json(
+      { error: { message: 'Please wait' } },
+      { status: 429, headers: { 'Retry-After': '37' } }
+    ));
+    const error = await geminiTranslateText(KEY, 'Hello', 'en', 'fa').catch(e => e);
+    expect(error).toMatchObject({ status: 429, retryAfterSec: 37 });
+    expect(parseGeminiRateLimit(error.message)).toMatchObject({ isRateLimit: true, retryAfterSec: 37 });
+  });
+
+  it('redacts the key when the service echoes it in an authentication error', async () => {
+    stubService({ error: { message: 'Invalid key ' + KEY } }, 401);
+    const error = await openaiTranslateText(KEY, 'Hello', 'en', 'fa').catch(e => e);
+    expect(error).toMatchObject({ status: 401 });
+    expect(error.message).toContain('401');
+    expect(error.message).not.toContain(KEY);
+  });
+
+  it.each(['headers', 'JSON', 'audio'])('aborts a stalled request while waiting for %s', async stage => {
+    vi.useFakeTimers();
+    const ask = vi.fn(async (_url: string, { signal }: RequestInit) => {
+      if (!signal) throw new Error('No timeout signal');
+      const wait = () => new Promise<never>((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+      if (stage === 'headers') return wait();
+      return { ok: true, json: wait, arrayBuffer: wait };
+    });
+    vi.stubGlobal('fetch', ask);
+    const result = stage === 'audio'
+      ? azureSynthesizeSpeech(KEY, 'eastus', 'سلام')
+      : geminiTranslateText(KEY, 'Hello', 'en', 'fa');
+    await Promise.all([
+      expect(result).rejects.toThrow(/timed out/),
+      vi.advanceTimersByTimeAsync(30_000),
+    ]);
+    expect(ask).toHaveBeenCalledOnce();
+    expect(ask.mock.calls[0][1].signal?.aborted).toBe(true);
+  });
+
+  it('does not follow redirects with credentials or leave timers running', async () => {
+    vi.useFakeTimers();
+    const ask = vi.fn(async (_url: string, _options: RequestInit) => new Response(new ArrayBuffer(4)));
+    vi.stubGlobal('fetch', ask);
+    await elevenlabsSynthesizeSpeech(KEY, 'سلام');
+    expect(ask.mock.calls[0][1]).toMatchObject({ redirect: 'error', credentials: 'omit' });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
 
 describe('Gemini', () => {
   afterEach(() => vi.unstubAllGlobals());

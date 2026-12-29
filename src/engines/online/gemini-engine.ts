@@ -16,6 +16,7 @@ import {
   GEMINI_TEXT_MODEL_OPTIONS,
   GEMINI_TTS_MODEL_OPTIONS,
 } from '../../shared/models/online-models';
+import { postCloudJson } from './cloud-request';
 export { GEMINI_TTS_VOICES, wrapPcm16ToWav };
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
@@ -112,16 +113,10 @@ async function postToGemini<T>(path: string, apiKey: string, body: object): Prom
     throw new Error('Gemini API key is missing. Add your key under “API Keys” in the settings.');
   }
 
-  const res = await fetch(`${GEMINI_API_BASE}/${path}`, {
-    method: 'POST',
+  return postCloudJson<T>('Gemini API', `${GEMINI_API_BASE}/${path}`, {
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
     body: JSON.stringify(body),
   });
-  const json = (await res.json().catch(() => ({}))) as T & { error?: { message?: string } };
-  if (!res.ok) {
-    throw new Error(json.error?.message || `Gemini API error (${res.status})`);
-  }
-  return json;
 }
 
 function callGeminiJson(

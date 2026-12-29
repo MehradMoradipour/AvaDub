@@ -17,6 +17,7 @@ import {
   type TranslationPromptContext,
 } from '../../shared/prompts';
 import { APP_VERSION } from '../../shared/version';
+import { postCloudAudio, postCloudJson } from './cloud-request';
 export {
   AZURE_SPEECH_REGIONS,
   AZURE_TTS_VOICES,
@@ -46,19 +47,11 @@ export async function openaiTranscribeAudio(
     form.append('language', sourceLang === 'prs' ? 'fa' : sourceLang);
   }
 
-  const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${key}` },
-    body: form,
-  });
-
-  const data = (await res.json().catch(() => ({}))) as {
-    text?: string;
-    error?: { message?: string };
-  };
-  if (!res.ok) {
-    throw new Error(data.error?.message || `OpenAI ASR error (${res.status})`);
-  }
+  const data = await postCloudJson<{ text?: string }>(
+    'OpenAI ASR',
+    'https://api.openai.com/v1/audio/transcriptions',
+    { headers: { Authorization: `Bearer ${key}` }, body: form }
+  );
   return (data.text || '').trim();
 }
 
@@ -88,8 +81,9 @@ export async function openaiTranslateText(
     compactModel: false,
   });
 
-  const res = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
+  const data = await postCloudJson<{
+    choices?: Array<{ message?: { content?: string } }>;
+  }>('OpenAI MT', 'https://api.openai.com/v1/chat/completions', {
     headers: {
       Authorization: `Bearer ${key}`,
       'Content-Type': 'application/json',
@@ -104,14 +98,6 @@ export async function openaiTranslateText(
       ],
     }),
   });
-
-  const data = (await res.json().catch(() => ({}))) as {
-    choices?: Array<{ message?: { content?: string } }>;
-    error?: { message?: string };
-  };
-  if (!res.ok) {
-    throw new Error(data.error?.message || `OpenAI MT error (${res.status})`);
-  }
 
   const raw = (data.choices?.[0]?.message?.content || '')
     .replace(/\*{1,3}|`/g, '')
@@ -139,8 +125,7 @@ export async function openaiSynthesizeSpeech(
   const trimmed = text.trim();
   if (!trimmed) return new ArrayBuffer(0);
 
-  const res = await fetch('https://api.openai.com/v1/audio/speech', {
-    method: 'POST',
+  return postCloudAudio('OpenAI TTS', 'https://api.openai.com/v1/audio/speech', {
     headers: {
       Authorization: `Bearer ${key}`,
       'Content-Type': 'application/json',
@@ -154,13 +139,6 @@ export async function openaiSynthesizeSpeech(
     }),
   });
 
-  if (!res.ok) {
-    const errJson = (await res.json().catch(() => ({}))) as {
-      error?: { message?: string };
-    };
-    throw new Error(errJson.error?.message || `OpenAI TTS error (${res.status})`);
-  }
-  return await res.arrayBuffer();
 }
 
 /**
@@ -215,10 +193,10 @@ export async function azureSynthesizeSpeech(
   if (!trimmed) return new ArrayBuffer(0);
 
   const ssml = buildAzureSsml(trimmed, voiceName, speed);
-  const res = await fetch(
+  return postCloudAudio(
+    'Azure Speech',
     `https://${cleanRegion}.tts.speech.microsoft.com/cognitiveservices/v1`,
     {
-      method: 'POST',
       headers: {
         'Ocp-Apim-Subscription-Key': key,
         'Content-Type': 'application/ssml+xml; charset=utf-8',
@@ -229,13 +207,6 @@ export async function azureSynthesizeSpeech(
     }
   );
 
-  if (!res.ok) {
-    const errText = (await res.text().catch(() => '')).slice(0, 180);
-    throw new Error(
-      `Azure Speech error (${res.status})${errText ? `: ${errText}` : ' — check key & region'}`
-    );
-  }
-  return await res.arrayBuffer();
 }
 
 /**
@@ -260,10 +231,10 @@ export async function elevenlabsSynthesizeSpeech(
       : voiceId && voiceId !== 'custom'
         ? voiceId
         : customVoiceId.trim() || '21m00Tcm4TlvDq8ikWAM';
-  const res = await fetch(
+  return postCloudAudio(
+    'ElevenLabs TTS',
     `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(resolvedVoice)}`,
     {
-      method: 'POST',
       headers: {
         'xi-api-key': key,
         'Content-Type': 'application/json',
@@ -280,13 +251,4 @@ export async function elevenlabsSynthesizeSpeech(
     }
   );
 
-  if (!res.ok) {
-    const errJson = (await res.json().catch(() => ({}))) as {
-      detail?: { message?: string } | string;
-    };
-    const detailMsg =
-      typeof errJson.detail === 'string' ? errJson.detail : errJson.detail?.message;
-    throw new Error(detailMsg || `ElevenLabs TTS error (${res.status})`);
-  }
-  return await res.arrayBuffer();
 }
