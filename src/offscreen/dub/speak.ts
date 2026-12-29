@@ -44,13 +44,14 @@ export class Speech {
         !this.engine.scheduler.isActive
       ) {
         const heavilyBackedUp =
-          this.playbackQueue.pendingCount >= 2 || this.engine.pendingTranslations.length >= 2;
+          this.playbackQueue.pendingCount >= 2 ||
+          this.engine.liveDub.pendingTranslations.length >= 2;
         if (speaking && heavilyBackedUp) {
           this.engine.controlVideo('pause');
         } else if (
           !speaking &&
-          !this.engine.isMtBusy &&
-          this.engine.pendingTranslations.length === 0
+          !this.engine.liveDub.isMtBusy &&
+          this.engine.liveDub.pendingTranslations.length === 0
         ) {
           this.engine.controlVideo('play');
         }

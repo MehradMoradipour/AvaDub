@@ -149,7 +149,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
       return false;
     }
     case 'OFFSCREEN_YT_CAPTION': {
-      void engine.handleYoutubeCaption(message.text);
+      void engine.liveDub.handleYoutubeCaption(message.text);
       return false;
     }
     default:
