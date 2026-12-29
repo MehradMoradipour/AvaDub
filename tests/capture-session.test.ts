@@ -56,6 +56,16 @@ let controller: {
   handleVideoTranscript(pack: VideoContextPack): void;
   handleVideoSync(sync: VideoSyncPayload): void;
 };
+/** Finds a function in any part of the engine, so the tests do not depend on the file it is in. */
+const joinParts = (engine: object) =>
+  new Proxy(engine, {
+    get(_, name) {
+      const owner = [engine, ...Object.values(engine)].find(
+        (part) => typeof part === 'object' && typeof part?.[name] === 'function'
+      );
+      return owner[name].bind(owner);
+    },
+  });
 const stream = () => {
   const stop = vi.fn();
   return { stop, getTracks: () => [{ stop }] };
@@ -108,7 +118,8 @@ beforeEach(async () => {
     close = closeContext;
   });
   await import('../src/offscreen/offscreen');
-  controller = (globalThis as unknown as { __avadubController: typeof controller }).__avadubController;
+  const { __avadubController: engine } = globalThis as unknown as { __avadubController: object };
+  controller = joinParts(engine) as typeof controller;
 });
 
 afterEach(async () => {

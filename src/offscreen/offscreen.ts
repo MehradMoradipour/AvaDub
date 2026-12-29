@@ -9,7 +9,7 @@ const engine = new Engine();
 chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResponse) => {
   switch (message.type) {
     case 'OFFSCREEN_GET_STATE': {
-      sendResponse({ ok: true, state: engine.getStateSnapshot() });
+      sendResponse({ ok: true, state: engine.report.getStateSnapshot() });
       return false;
     }
     case 'OFFSCREEN_DETECT_HARDWARE': {
@@ -107,7 +107,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
       return true;
     }
     case 'OFFSCREEN_CLEAR_LOGS': {
-      engine.clearLogs();
+      engine.report.clearLogs();
       sendResponse({ ok: true });
       return false;
     }

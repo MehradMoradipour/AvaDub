@@ -27,13 +27,11 @@ import {
   deleteSingleCachedModel,
   inspectModelCache,
 } from '../engines/model-cache';
-import { formatBytes } from '../shared/format';
 import {
   applyGlossaryPronunciation,
   mergeGlossaryTerms,
   translateWithGlossary,
 } from '../shared/glossary';
-import { RingLogger } from '../shared/logger';
 import { isModelInstalled } from '../shared/model-needs';
 import { preparePersianForReading, preparePersianForTts } from '../shared/persian';
 import { stripPersianDiacritics } from '../shared/persian-g2p';
@@ -56,14 +54,9 @@ import type {
   AutoState,
   AvaDubSettings,
   DeviceMemory,
-  ExtensionStateSnapshot,
   HardwareCapabilities,
   LanguageCode,
-  LiveTelemetry,
-  ModelProgress,
-  PipelineStage,
   RuntimeMessage,
-  SessionStatus,
   Setup,
   StorageInventory,
   SubtitlePayload,
@@ -79,6 +72,7 @@ import { phonemizeText } from './dub/phonemes';
 import { measureGraphicsSpeed } from './graphics-speed';
 import { type DubClip, LookAheadScheduler, type RenderedLookAheadCue } from './lookahead-scheduler';
 import { WorkerChannel, WorkerResetError } from './models/worker-channel';
+import { Report } from './report';
 import { DECIDE_MS, type HeardLine, VoiceDirector } from './voice-director';
 
 /** How long YouTube gets to deliver its captions before the listening model is loaded. */
@@ -203,6 +197,10 @@ function isWasmCrash(message: string): boolean {
 
 /** The dub engine. It runs in a hidden page, next to the workers with the AI models. */
 export class Engine {
+  // <parts>
+  readonly report = new Report(this);
+  // </parts>
+
   private asrWorker: WorkerChannel;
   private mtWorker: WorkerChannel;
   private speakerWorker: WorkerChannel;
@@ -213,10 +211,6 @@ export class Engine {
   private pcmScratchLen = 0;
   private vadFrameQueue: Float32Array[] = [];
   private isRunningVad = false;
-  private logsEmitTimer: number | null = null;
-  private lastEmittedAudioLevel = -1;
-  private lastProgressEmitKey = '';
-  private lastProgressEmitAt = 0;
   private vadMode: 'silero-v5' | 'energy-rms' = 'energy-rms';
   /** Phonemes per second at normal speed, measured for each voice. */
   private voicePace = new Map<string, number>();
@@ -240,43 +234,23 @@ export class Engine {
   /** False on pages that never deliver captions. */
   private captionsPossible = false;
   private sourceToken = 0;
-  private recorder: SessionRecorder | null = null;
+  recorder: SessionRecorder | null = null;
   private checkpointTimer: ReturnType<typeof setInterval> | null = null;
   private batchShareMs = 0;
   private memory: DeviceMemory | null = null;
-  private isMemoryLow = false;
-  private auto: AutoState | null = null;
-  private comparison: ComparisonState = NO_COMPARISON;
+  isMemoryLow = false;
+  auto: AutoState | null = null;
+  comparison: ComparisonState = NO_COMPARISON;
   private translationLog: TranslationLog | null = null;
   private releaseTimer: ReturnType<typeof setTimeout> | null = null;
-  private logger = new RingLogger();
 
   private currentSettings: AvaDubSettings = { ...DEFAULT_SETTINGS };
-  private hardware: HardwareCapabilities | null = null;
-  private storage: StorageInventory | null = null;
-  private isRunning = false;
-  private isDownloading = false;
+  hardware: HardwareCapabilities | null = null;
+  storage: StorageInventory | null = null;
+  isRunning = false;
+  isDownloading = false;
   private modelsReadyForRun = false;
-  private activeTabId: number | null = null;
-  private status: SessionStatus = 'idle';
-  private statusDetail = '';
-  private lastError: string | null = null;
-  private audioLevel = 0;
-  private telemetry: LiveTelemetry = {
-    step: 'idle',
-    heardText: '',
-    translatedText: '',
-    lastAsrMs: 0,
-    lastMtMs: 0,
-    lastTtsMs: 0,
-    modelsMemoryState: 'unloaded',
-  };
-
-  private models: Record<PipelineStage, ModelProgress> = {
-    asr: { stage: 'asr', modelId: '', status: 'idle', progress: 0 },
-    mt: { stage: 'mt', modelId: '', status: 'idle', progress: 0 },
-    tts: { stage: 'tts', modelId: '', status: 'idle', progress: 0 },
-  };
+  activeTabId: number | null = null;
 
   private mediaStream: MediaStream | null = null;
   private captureCtx: AudioContext | null = null;
@@ -299,14 +273,13 @@ export class Engine {
   }> = [];
   private isAsrBusy = false;
   private isMtBusy = false;
-  private lastLevelEmit = 0;
   private lastYtCaptionAt = 0;
   private activeSessionToken = 0;
   private recentSpoken: Array<{ text: string; ts: number }> = [];
 
   // Live API Usage, Rate-Limit Circuit Breaker & Batch Cache
   private apiCallTimestamps: number[] = [];
-  private apiUsage: ApiUsageStats = {
+  apiUsage: ApiUsageStats = {
     provider: 'local',
     model: '',
     requestsSession: 0,
@@ -357,18 +330,18 @@ export class Engine {
   constructor() {
     this.asrWorker = new WorkerChannel(
       'asr-worker',
-      (p) => this.handleModelProgress(p),
-      (l, s, m) => this.log(l, s, m)
+      (p) => this.report.handleModelProgress(p),
+      (l, s, m) => this.report.log(l, s, m)
     );
     this.mtWorker = new WorkerChannel(
       'mt-worker',
-      (p) => this.handleModelProgress(p),
-      (l, s, m) => this.log(l, s, m)
+      (p) => this.report.handleModelProgress(p),
+      (l, s, m) => this.report.log(l, s, m)
     );
     this.speakerWorker = new WorkerChannel(
       'speaker-worker',
       () => {},
-      (l, s, m) => this.log(l, s, m),
+      (l, s, m) => this.report.log(l, s, m),
       'speaker-worker.js'
     );
     this.playbackQueue = new DubPlaybackQueue({
@@ -377,8 +350,8 @@ export class Engine {
         this.isSpeakingDub = speaking;
         this.applyDuckingVolume();
         if (this.isRunning && this.modelsReadyForRun) {
-          this.setStatus(speaking ? 'speaking' : 'listening');
-          this.updateTelemetry({ step: speaking ? 'speaking' : 'hearing' });
+          this.report.setStatus(speaking ? 'speaking' : 'listening');
+          this.report.updateTelemetry({ step: speaking ? 'speaking' : 'hearing' });
           if (this.settings.smartSyncPause && this.shouldDub() && !this.scheduler.isActive) {
             const heavilyBackedUp =
               this.playbackQueue.pendingCount >= 2 || this.pendingTranslations.length >= 2;
@@ -397,129 +370,17 @@ export class Engine {
     return this.settings.outputMode !== 'subtitles' && this.settings.enableDubbing;
   }
 
-  private log(
-    level: 'info' | 'warn' | 'error',
-    scope: string,
-    message: string,
-    data?: Record<string, string | number | boolean | null | undefined>
-  ): void {
-    this.logger.push(level, scope, message, data);
-    if (level === 'error') {
-      this.recorder?.addError(`${scope}: ${message}`);
-      if (this.logsEmitTimer !== null) {
-        clearTimeout(this.logsEmitTimer);
-        this.logsEmitTimer = null;
-      }
-      this.emitState({ logs: this.logger.getAll() });
-      return;
-    }
-    if (this.logsEmitTimer === null) {
-      this.logsEmitTimer = setTimeout(() => {
-        this.logsEmitTimer = null;
-        this.emitState({ logs: this.logger.getAll() });
-      }, 250) as unknown as number;
-    }
-  }
-
   private controlVideo(action: VideoControlAction): void {
     if (this.activeTabId === null) return;
     if (action === 'pause' && this.pausedVideoForSync) return;
     if (action !== 'pause' && !this.pausedVideoForSync) return;
     this.pausedVideoForSync = action === 'pause';
-    this.log('info', 'video', `Video auto-${action}`);
+    this.report.log('info', 'video', `Video auto-${action}`);
     void chrome.runtime.sendMessage({
       type: 'OFFSCREEN_VIDEO_CONTROL',
       tabId: this.activeTabId,
       action,
     } satisfies RuntimeMessage);
-  }
-
-  private updateTelemetry(patch: Partial<LiveTelemetry>): void {
-    this.telemetry = { ...this.telemetry, ...patch };
-    this.emitState({ telemetry: { ...this.telemetry } });
-  }
-
-  private handleModelProgress(p: ModelProgress): void {
-    const alreadyCached = isModelInstalled(p.modelId, this.storage);
-    const effectiveStatus = p.status === 'downloading' && alreadyCached ? 'loading' : p.status;
-    const normalized: ModelProgress = { ...p, status: effectiveStatus };
-
-    this.models[p.stage] = normalized;
-    const bytesText =
-      p.loadedBytes && p.totalBytes
-        ? ` (${formatBytes(p.loadedBytes)} / ${formatBytes(p.totalBytes)})`
-        : '';
-    const shortName = p.modelId.split('/').pop() || p.modelId;
-    const detail =
-      effectiveStatus === 'loading'
-        ? `Loading ${shortName} from cache (${p.progress}%)`
-        : effectiveStatus === 'downloading'
-          ? `Downloading ${shortName}: ${p.progress}%${bytesText}`
-          : effectiveStatus === 'error'
-            ? p.error || 'Error'
-            : '';
-    this.status =
-      effectiveStatus === 'error'
-        ? 'error'
-        : effectiveStatus === 'loading'
-          ? 'starting'
-          : 'downloading';
-    this.statusDetail = detail;
-    this.telemetry = {
-      ...this.telemetry,
-      step:
-        effectiveStatus === 'error'
-          ? 'error'
-          : effectiveStatus === 'loading'
-            ? 'loading-cache'
-            : 'downloading',
-      modelsMemoryState:
-        effectiveStatus === 'loading'
-          ? 'loading-cache'
-          : effectiveStatus === 'downloading'
-            ? 'downloading'
-            : this.telemetry.modelsMemoryState,
-    };
-    const progKey = `${p.stage}|${p.modelId}|${effectiveStatus}|${p.progress}`;
-    const now = performance.now();
-    const isTerminal = p.progress >= 100 || effectiveStatus === 'error';
-    if (
-      !isTerminal &&
-      progKey === this.lastProgressEmitKey &&
-      now - this.lastProgressEmitAt < 180
-    ) {
-      return;
-    }
-    this.lastProgressEmitKey = progKey;
-    this.lastProgressEmitAt = now;
-
-    this.emitState({
-      models: { ...this.models },
-      status: this.status,
-      statusDetail: this.statusDetail,
-      telemetry: { ...this.telemetry },
-    });
-  }
-
-  getStateSnapshot(): Partial<ExtensionStateSnapshot> {
-    return {
-      isRunning: this.isRunning,
-      isDownloading: this.isDownloading,
-      activeTabId: this.activeTabId,
-      status: this.status,
-      statusDetail: this.statusDetail,
-      lastError: this.lastError,
-      hardware: this.hardware,
-      storage: this.storage,
-      models: { ...this.models },
-      logs: this.logger.getAll(),
-      telemetry: { ...this.telemetry },
-      apiUsage: { ...this.apiUsage },
-      audioLevel: this.audioLevel,
-      ...(this.auto && { auto: this.auto }),
-      comparison: this.comparison,
-      isMemoryLow: this.isMemoryLow,
-    };
   }
 
   private recordApiCall(provider: string, model: string): void {
@@ -536,7 +397,7 @@ export class Engine {
       requestsSession: this.apiUsage.requestsSession + 1,
       requestsLastMin: this.apiCallTimestamps.length,
     };
-    this.emitState({ apiUsage: { ...this.apiUsage } });
+    this.report.emitState({ apiUsage: { ...this.apiUsage } });
   }
 
   private handleGeminiFailure(stage: 'asr' | 'mt' | 'tts', rawMessage: string): boolean {
@@ -551,8 +412,8 @@ export class Engine {
         autoFallbackActive: true,
         rateLimitMessage: `${parsed.shortReason} — switched to the local voice`,
       };
-      this.log('warn', 'api', this.apiUsage.rateLimitMessage);
-      this.emitState({ apiUsage: { ...this.apiUsage } });
+      this.report.log('warn', 'api', this.apiUsage.rateLimitMessage);
+      this.report.emitState({ apiUsage: { ...this.apiUsage } });
       return true;
     }
 
@@ -564,8 +425,12 @@ export class Engine {
       cooldownUntilMs: this.geminiTextCooldownUntil,
       rateLimitMessage: parsed.shortReason,
     };
-    this.log('warn', 'api', `Circuit breaker paused Gemini for ${waitSec}s: ${parsed.shortReason}`);
-    this.emitState({ apiUsage: { ...this.apiUsage } });
+    this.report.log(
+      'warn',
+      'api',
+      `Circuit breaker paused Gemini for ${waitSec}s: ${parsed.shortReason}`
+    );
+    this.report.emitState({ apiUsage: { ...this.apiUsage } });
     return true;
   }
 
@@ -662,16 +527,16 @@ export class Engine {
     ) {
       return;
     }
-    this.log('info', 'voice', `Loading another voice: ${voiceId}`);
+    this.report.log('info', 'voice', `Loading another voice: ${voiceId}`);
     void this.loadLocalVoice(voiceId, this.settings.targetLang, true)
       .then(() => {
-        this.log('info', 'voice', `Voice ready: ${voiceId}`);
+        this.report.log('info', 'voice', `Voice ready: ${voiceId}`);
         void this.lookAheadLoop(this.activeSessionToken);
       })
       .catch((err: unknown) => {
         this.failedVoices.set(voiceId, Date.now());
         const reason = err instanceof Error ? err.message : String(err);
-        this.log('warn', 'voice', `Voice not available: ${voiceId} (${reason})`);
+        this.report.log('warn', 'voice', `Voice not available: ${voiceId} (${reason})`);
       });
   }
 
@@ -701,14 +566,18 @@ export class Engine {
       .then(() => {
         if (load !== this.speakerModelLoads) return;
         this.speakerModel = 'ready';
-        this.log('info', 'voice', 'Speaker recognition ready');
+        this.report.log('info', 'voice', 'Speaker recognition ready');
       })
       .catch((err: unknown) => {
         if (load !== this.speakerModelLoads) return;
         this.speakerModel = 'failed';
         this.speakerWorker.reset();
         const reason = err instanceof Error ? err.message : String(err);
-        this.log('warn', 'voice', `Speaker recognition not available, using the pitch: ${reason}`);
+        this.report.log(
+          'warn',
+          'voice',
+          `Speaker recognition not available, using the pitch: ${reason}`
+        );
       });
   }
 
@@ -731,24 +600,19 @@ export class Engine {
     const speakers = this.matchesSpeakers ? this.director.getSpeakers() : [];
     const detectedGender = this.director.currentGender ?? 'unknown';
     if (
-      detectedGender === this.telemetry.detectedGender &&
-      JSON.stringify(speakers) === JSON.stringify(this.telemetry.speakers)
+      detectedGender === this.report.telemetry.detectedGender &&
+      JSON.stringify(speakers) === JSON.stringify(this.report.telemetry.speakers)
     ) {
       return;
     }
-    this.updateTelemetry({ detectedGender, speakers });
+    this.report.updateTelemetry({ detectedGender, speakers });
   }
 
   mergeSpeakers([a, b]: [number, number]): void {
     if (!this.director.merge(a, b)) return;
-    this.log('info', 'voice', `Speakers ${a} and ${b} are the same person`);
+    this.report.log('info', 'voice', `Speakers ${a} and ${b} are the same person`);
     this.emitSpeakers();
     void this.lookAheadLoop(this.activeSessionToken);
-  }
-
-  clearLogs(): void {
-    this.logger.clear();
-    this.emitState({ logs: [] });
   }
 
   async detectHardware(downloadToken = this.downloadToken): Promise<HardwareCapabilities> {
@@ -771,46 +635,46 @@ export class Engine {
     if (downloadToken !== this.downloadToken) return hardware;
     this.hardware = hardware;
     this.storage = storage;
-    this.log('info', 'system', 'Hardware & cache scanned', {
+    this.report.log('info', 'system', 'Hardware & cache scanned', {
       webgpu: hasWebGPU,
       shaderF16: this.hardware.hasShaderF16,
       cores: this.hardware.hardwareConcurrency,
       cachedMB: Math.round(this.storage.totalCachedBytes / (1024 * 1024)),
     });
-    this.emitState({ hardware: this.hardware, storage: this.storage });
+    this.report.emitState({ hardware: this.hardware, storage: this.storage });
     return this.hardware;
   }
 
   async inspectStorage(): Promise<StorageInventory> {
     this.storage = await inspectModelCache();
-    this.emitState({ storage: this.storage });
+    this.report.emitState({ storage: this.storage });
     return this.storage;
   }
 
   async deleteModel(modelId: string): Promise<StorageInventory> {
-    if (this.asrWorker.isReady && this.models.asr.modelId === modelId) {
+    if (this.asrWorker.isReady && this.report.models.asr.modelId === modelId) {
       await this.asrWorker.call({ type: 'DISPOSE_STAGE', stage: 'asr' });
-      this.models.asr = { stage: 'asr', modelId: '', status: 'idle', progress: 0 };
+      this.report.models.asr = { stage: 'asr', modelId: '', status: 'idle', progress: 0 };
       this.modelsReadyForRun = false;
       this.loadedSignature = null;
     }
-    if (this.mtWorker.isReady && this.models.mt.modelId === modelId) {
+    if (this.mtWorker.isReady && this.report.models.mt.modelId === modelId) {
       await this.mtWorker.call({ type: 'DISPOSE_STAGE', stage: 'mt' });
-      this.models.mt = { stage: 'mt', modelId: '', status: 'idle', progress: 0 };
+      this.report.models.mt = { stage: 'mt', modelId: '', status: 'idle', progress: 0 };
       this.modelsReadyForRun = false;
       this.loadedSignature = null;
     }
-    if (this.mtWorker.isReady && getFilesId(this.models.tts.modelId) === modelId) {
+    if (this.mtWorker.isReady && getFilesId(this.report.models.tts.modelId) === modelId) {
       await this.mtWorker.call({ type: 'DISPOSE_STAGE', stage: 'tts' });
       this.forgetLoadedVoices();
-      this.models.tts = { stage: 'tts', modelId: '', status: 'idle', progress: 0 };
+      this.report.models.tts = { stage: 'tts', modelId: '', status: 'idle', progress: 0 };
       this.modelsReadyForRun = false;
       this.loadedSignature = null;
     }
 
     this.storage = await deleteSingleCachedModel(modelId);
-    this.log('info', 'storage', `Deleted cached model: ${modelId}`);
-    this.emitState({ storage: this.storage, models: { ...this.models } });
+    this.report.log('info', 'storage', `Deleted cached model: ${modelId}`);
+    this.report.emitState({ storage: this.storage, models: { ...this.report.models } });
     return this.storage;
   }
 
@@ -830,13 +694,13 @@ export class Engine {
     const storage = await inspectModelCache();
     if (token !== this.downloadToken) return;
     this.storage = storage;
-    this.lastError = null;
-    this.log('info', 'models', 'Model download cancelled by user');
-    if (!this.isRunning) this.updateTelemetry({ step: 'idle' });
-    this.setStatus(this.isRunning ? this.status : 'idle', '');
-    this.emitState({
+    this.report.lastError = null;
+    this.report.log('info', 'models', 'Model download cancelled by user');
+    if (!this.isRunning) this.report.updateTelemetry({ step: 'idle' });
+    this.report.setStatus(this.isRunning ? this.report.status : 'idle', '');
+    this.report.emitState({
       isDownloading: false,
-      models: { ...this.models },
+      models: { ...this.report.models },
       storage: this.storage,
       lastError: null,
     });
@@ -857,16 +721,19 @@ export class Engine {
     this.mtWorker.reset();
 
     for (const stage of ['asr', 'mt', 'tts'] as const) {
-      if (this.models[stage].status === 'downloading' || this.models[stage].status === 'loading') {
-        this.models[stage] = {
+      if (
+        this.report.models[stage].status === 'downloading' ||
+        this.report.models[stage].status === 'loading'
+      ) {
+        this.report.models[stage] = {
           stage,
-          modelId: this.models[stage].modelId,
+          modelId: this.report.models[stage].modelId,
           status: 'idle',
           progress: 0,
         };
       }
     }
-    this.updateTelemetry({ modelsMemoryState: 'unloaded' });
+    this.report.updateTelemetry({ modelsMemoryState: 'unloaded' });
   }
 
   private getLocalModels(settings: AvaDubSettings, skipLocalAsr: boolean): string[] {
@@ -903,7 +770,7 @@ export class Engine {
         // The last dub still loads its models. Models that this one does not use are not worth a wait
         const wanted = this.getLocalModels(settings, false);
         if (modelIds.some((id) => !wanted.includes(id))) {
-          this.log('info', 'models', 'Stopped loading the models of the last dub');
+          this.report.log('info', 'models', 'Stopped loading the models of the last dub');
           this.stopLoading();
           break;
         }
@@ -924,7 +791,7 @@ export class Engine {
 
     // Instant return if these exact models are already warm in ai-worker RAM!
     if (this.modelsReadyForRun && this.loadedSignature === sig) {
-      this.log('info', 'models', 'Models already warm in RAM — instant start');
+      this.report.log('info', 'models', 'Models already warm in RAM — instant start');
       return;
     }
 
@@ -940,7 +807,7 @@ export class Engine {
       if (token !== this.downloadToken) return;
       this.activePreloadPromise = null;
       this.isDownloading = false;
-      this.emitState({ isDownloading: false });
+      this.report.emitState({ isDownloading: false });
       this.scheduleRelease();
     });
     return this.activePreloadPromise;
@@ -952,10 +819,10 @@ export class Engine {
     // A running dub loads the other voices by itself
     if (this.isRunning || !this.matchesSpeakers || this.voiceProvider !== 'local') return;
     const token = this.downloadToken;
-    const mainVoice = this.models.tts;
+    const mainVoice = this.report.models.tts;
     let error: string | null = null;
     this.isDownloading = true;
-    this.emitState({ isDownloading: true });
+    this.report.emitState({ isDownloading: true });
     try {
       const { female, male } = getVoicePool(settings, 'local');
       for (const voiceId of [female[0], male[0]]) {
@@ -968,19 +835,19 @@ export class Engine {
     // Another download or a cancel took over
     if (token !== this.downloadToken) return;
     this.isDownloading = false;
-    this.models.tts = mainVoice;
+    this.report.models.tts = mainVoice;
     if (this.isRunning) {
-      this.emitState({ isDownloading: false, models: { ...this.models } });
+      this.report.emitState({ isDownloading: false, models: { ...this.report.models } });
       return;
     }
     this.speakerWorker.reset();
-    if (error) this.log('error', 'models', error);
-    this.lastError = error;
+    if (error) this.report.log('error', 'models', error);
+    this.report.lastError = error;
     this.storage = await inspectModelCache();
-    this.setStatus('idle', '');
-    this.emitState({
+    this.report.setStatus('idle', '');
+    this.report.emitState({
       isDownloading: false,
-      models: { ...this.models },
+      models: { ...this.report.models },
       storage: this.storage,
       lastError: error,
     });
@@ -994,7 +861,7 @@ export class Engine {
     myDownloadToken: number
   ): Promise<void> {
     this.isDownloading = true;
-    this.lastError = null;
+    this.report.lastError = null;
 
     const hw = this.hardware ?? (await this.detectHardware(myDownloadToken));
     if (myDownloadToken !== this.downloadToken) return;
@@ -1006,7 +873,7 @@ export class Engine {
     if (skipLocalAsr && this.asrWorker.isReady) {
       this.asrWorker.reset();
       this.lastLoadedAsrId = '';
-      this.log('info', 'models', 'Freed ASR worker RAM (YouTube SRT mode active)');
+      this.report.log('info', 'models', 'Freed ASR worker RAM (YouTube SRT mode active)');
     } else if (
       needLocalAsr &&
       this.lastLoadedAsrId &&
@@ -1022,7 +889,11 @@ export class Engine {
       this.mtWorker.reset();
       this.lastLoadedMtId = '';
       this.forgetLoadedVoices();
-      this.log('info', 'models', 'Respawned fresh translator worker to free previous LLM memory');
+      this.report.log(
+        'info',
+        'models',
+        'Respawned fresh translator worker to free previous LLM memory'
+      );
     }
 
     if (needLocalAsr) await this.asrWorker.ensure();
@@ -1034,10 +905,10 @@ export class Engine {
       return this.storage !== null && !isModelInstalled(id, this.storage);
     });
 
-    this.emitState({ isDownloading: true, lastError: null });
-    this.setStatus(anyUncached ? 'downloading' : 'starting', '');
+    this.report.emitState({ isDownloading: true, lastError: null });
+    this.report.setStatus(anyUncached ? 'downloading' : 'starting', '');
     const t0 = performance.now();
-    this.log('info', 'models', 'Loading selected engines', {
+    this.report.log('info', 'models', 'Loading selected engines', {
       asr: needLocalAsr
         ? settings.asrModelId
         : skipLocalAsr
@@ -1061,7 +932,7 @@ export class Engine {
         if (myDownloadToken !== this.downloadToken) return;
         this.lastLoadedAsrId = settings.asrModelId;
       } else {
-        this.models.asr = {
+        this.report.models.asr = {
           stage: 'asr',
           modelId: skipLocalAsr ? 'youtube-srt' : `${settings.asrProvider}-api`,
           status: 'ready',
@@ -1090,12 +961,16 @@ export class Engine {
         if (needLocalTts) {
           this.readyVoices.set(settings.ttsModelId, info.espeakVoice);
           if (info.neuralEzafeReady) {
-            this.log('info', 'g2p', 'Neural Persian Ezafe ONNX (persian-ezafe-albert) active');
+            this.report.log(
+              'info',
+              'g2p',
+              'Neural Persian Ezafe ONNX (persian-ezafe-albert) active'
+            );
           }
         }
       }
       if (!needLocalMt) {
-        this.models.mt = {
+        this.report.models.mt = {
           stage: 'mt',
           modelId: `${settings.mtProvider}-api`,
           status: 'ready',
@@ -1103,7 +978,7 @@ export class Engine {
         };
       }
       if (!needLocalTts && this.shouldDub()) {
-        this.models.tts = {
+        this.report.models.tts = {
           stage: 'tts',
           modelId: `${settings.ttsProvider}-api`,
           status: 'ready',
@@ -1115,34 +990,34 @@ export class Engine {
       this.storage = storage;
       this.modelsReadyForRun = true;
       this.loadedSignature = sig;
-      this.lastError = null;
-      this.updateTelemetry({
+      this.report.lastError = null;
+      this.report.updateTelemetry({
         modelsMemoryState: 'warm-ram',
         step: this.isRunning ? 'hearing' : 'idle',
       });
       this.recorder?.addModelLoad(performance.now() - t0);
-      this.log('info', 'models', 'All local models ready', {
+      this.report.log('info', 'models', 'All local models ready', {
         loadMs: Math.round(performance.now() - t0),
         cachedMB: Math.round(this.storage.totalCachedBytes / (1024 * 1024)),
       });
-      this.emitState({ storage: this.storage, lastError: null });
+      this.report.emitState({ storage: this.storage, lastError: null });
       if (!this.isRunning) {
-        this.setStatus('idle', '');
+        this.report.setStatus('idle', '');
       }
     } catch (err) {
       if (myDownloadToken !== this.downloadToken) {
         return;
       }
       const msg = err instanceof Error ? err.message : String(err);
-      this.lastError = msg;
+      this.report.lastError = msg;
       this.modelsReadyForRun = false;
       const storage = await inspectModelCache();
       if (myDownloadToken !== this.downloadToken) return;
       this.storage = storage;
-      this.log('error', 'models', msg);
-      this.status = 'error';
-      this.statusDetail = msg;
-      this.emitState({
+      this.report.log('error', 'models', msg);
+      this.report.status = 'error';
+      this.report.statusDetail = msg;
+      this.report.emitState({
         storage: this.storage,
         lastError: msg,
         status: 'error',
@@ -1170,11 +1045,11 @@ export class Engine {
     this.activeTabId = tabId;
     this.isRunning = true;
     this.captionsPossible = captionsPossible;
-    this.lastError = null;
+    this.report.lastError = null;
     // The background worker sends captions and the video position only while it knows this tab
-    this.emitState({ isRunning: true, activeTabId: tabId, lastError: null });
+    this.report.emitState({ isRunning: true, activeTabId: tabId, lastError: null });
     this.recentSpoken = [];
-    this.updateTelemetry({
+    this.report.updateTelemetry({
       heardText: '',
       translatedText: '',
       lastAsrMs: 0,
@@ -1189,8 +1064,8 @@ export class Engine {
     this.noHoldBeforeMs = 0;
     this.director.reset();
     this.updateDirector();
-    this.setStatus('starting', 'Connecting tab audio...');
-    this.log('info', 'session', 'Starting tab capture', {
+    this.report.setStatus('starting', 'Connecting tab audio...');
+    this.report.log('info', 'session', 'Starting tab capture', {
       tabId,
       mode: settings.outputMode,
       autoPause: settings.autoPauseVideo,
@@ -1213,7 +1088,7 @@ export class Engine {
         if (ok && sessionToken === this.activeSessionToken) {
           this.sileroVad.resetState();
           this.vadMode = 'silero-v5';
-          this.log('info', 'vad', 'Silero neural VAD v5 active (filters music & noise)');
+          this.report.log('info', 'vad', 'Silero neural VAD v5 active (filters music & noise)');
         }
       })
       .catch(() => {
@@ -1267,9 +1142,9 @@ export class Engine {
     } catch (err) {
       if (sessionToken !== this.activeSessionToken) return;
       const msg = err instanceof Error ? err.message : String(err);
-      this.lastError = msg;
-      this.log('error', 'capture', msg);
-      this.setStatus('error', msg);
+      this.report.lastError = msg;
+      this.report.log('error', 'capture', msg);
+      this.report.setStatus('error', msg);
       const stopped = await this.stopCapture();
       if (stopped !== this.activeSessionToken) return;
       throw err;
@@ -1279,11 +1154,11 @@ export class Engine {
     void this.prepareSource(sessionToken).catch(async (err) => {
       if (sessionToken === this.activeSessionToken) {
         const msg = err instanceof Error ? err.message : String(err);
-        this.lastError = msg;
+        this.report.lastError = msg;
         const stopped = await this.stopCapture();
         if (stopped !== this.activeSessionToken) return;
-        this.setStatus('error', msg);
-        this.emitState({ lastError: msg, isRunning: false });
+        this.report.setStatus('error', msg);
+        this.report.emitState({ lastError: msg, isRunning: false });
       }
     });
   }
@@ -1313,7 +1188,7 @@ export class Engine {
     this.applyDuckingVolume();
 
     if (this.captionsPending && !this.scheduler.isActive) {
-      this.setStatus('processing', STATUS_DETAIL.checkingCaptions);
+      this.report.setStatus('processing', STATUS_DETAIL.checkingCaptions);
       while (!this.scheduler.isActive && isCurrent() && Date.now() < captionDeadline) {
         await new Promise((r) => setTimeout(r, 150));
       }
@@ -1322,8 +1197,12 @@ export class Engine {
 
     if (this.captionsPending && !this.scheduler.isActive) {
       this.captionsPending = false;
-      this.log('info', 'session', 'No captions on this video, listening to the audio instead');
-      this.setStatus('processing', STATUS_DETAIL.noCaptions);
+      this.report.log(
+        'info',
+        'session',
+        'No captions on this video, listening to the audio instead'
+      );
+      this.report.setStatus('processing', STATUS_DETAIL.noCaptions);
       await this.preloadModels(this.settings);
       if (!isCurrent()) return;
     }
@@ -1336,8 +1215,8 @@ export class Engine {
     }
 
     this.recorder?.setSource('live-audio');
-    this.log('info', 'session', 'Live audio active (speech detection and recognition)');
-    this.setStatus('listening', '');
+    this.report.log('info', 'session', 'Live audio active (speech detection and recognition)');
+    this.report.setStatus('listening', '');
     if (this.settings.autoPauseVideo) {
       this.controlVideo('play');
     }
@@ -1357,7 +1236,7 @@ export class Engine {
     this.waitingForInitialBuffer = true;
     this.linesToWaitFor = count;
     this.controlVideo('pause');
-    this.setStatus('processing', STATUS_DETAIL.preparing);
+    this.report.setStatus('processing', STATUS_DETAIL.preparing);
     void this.lookAheadLoop(this.activeSessionToken);
   }
 
@@ -1428,7 +1307,7 @@ export class Engine {
       rateLimitMessage: '',
       autoFallbackActive: false,
     };
-    this.emitState({ apiUsage: { ...this.apiUsage } });
+    this.report.emitState({ apiUsage: { ...this.apiUsage } });
   }
 
   private configureChunker(): void {
@@ -1508,7 +1387,7 @@ export class Engine {
       return; // preloadModels already reported the error
     }
     if (!this.isRunning || sessionToken !== this.activeSessionToken) return;
-    this.setStatus('listening');
+    this.report.setStatus('listening');
     void this.lookAheadLoop(sessionToken);
   }
 
@@ -1526,10 +1405,10 @@ export class Engine {
     const sessionToken = await this.endSession();
     if (sessionToken !== this.activeSessionToken) return sessionToken;
     if (!this.isDownloading) {
-      this.setStatus('idle', '');
-      this.updateTelemetry({ step: 'idle' });
+      this.report.setStatus('idle', '');
+      this.report.updateTelemetry({ step: 'idle' });
     }
-    this.emitState({ isRunning: false, activeTabId: null, audioLevel: 0 });
+    this.report.emitState({ isRunning: false, activeTabId: null, audioLevel: 0 });
     this.scheduleRelease();
     return sessionToken;
   }
@@ -1589,7 +1468,7 @@ export class Engine {
     this.captureCtx = null;
     this.activeTabId = null;
     this.isSpeakingDub = false;
-    this.audioLevel = 0;
+    this.report.audioLevel = 0;
 
     try {
       await ctx?.close();
@@ -1627,10 +1506,10 @@ export class Engine {
       !hasRoomForModel(settings.mtModelId, this.memory, isLoaded);
     if (isMemoryLow !== this.isMemoryLow) {
       this.isMemoryLow = isMemoryLow;
-      this.emitState({ isMemoryLow });
+      this.report.emitState({ isMemoryLow });
     }
     if (!isMemoryLow) return settings;
-    this.log('info', 'models', 'Little free memory, using the small translator', {
+    this.report.log('info', 'models', 'Little free memory, using the small translator', {
       freeMB: this.memory?.freeMB,
     });
     return { ...settings, mtModelId: FIREFOX_MODEL_ID };
@@ -1657,7 +1536,7 @@ export class Engine {
     this.releaseTimer = setTimeout(() => {
       if (this.isBusy) return;
       this.unloadModels();
-      this.log('info', 'models', 'Freed the memory of unused models');
+      this.report.log('info', 'models', 'Freed the memory of unused models');
     }, RELEASE_AFTER_MS);
   }
 
@@ -1670,10 +1549,10 @@ export class Engine {
     this.lastLoadedMtId = '';
     this.forgetLoadedVoices();
     for (const stage of ['asr', 'mt', 'tts'] as const) {
-      this.models[stage] = { stage, modelId: '', status: 'idle', progress: 0 };
+      this.report.models[stage] = { stage, modelId: '', status: 'idle', progress: 0 };
     }
-    this.updateTelemetry({ modelsMemoryState: 'unloaded', step: 'idle' });
-    this.emitState({ models: { ...this.models } });
+    this.report.updateTelemetry({ modelsMemoryState: 'unloaded', step: 'idle' });
+    this.report.emitState({ models: { ...this.report.models } });
   }
 
   /** Developer mode writes one log for each video. */
@@ -1712,7 +1591,9 @@ export class Engine {
     if (!this.translationLog) return;
     // The model in use can differ from the chosen one, for example after a graphics card error
     const modelId =
-      this.settings.mtProvider === 'local' ? this.models.mt.modelId : this.settings.mtProvider;
+      this.settings.mtProvider === 'local'
+        ? this.report.models.mt.modelId
+        : this.settings.mtProvider;
     addTranslation(this.translationLog, { atMs, source }, modelId, { text, ms });
   }
 
@@ -1730,7 +1611,7 @@ export class Engine {
 
   private setComparison(patch: Partial<ComparisonState>): void {
     this.comparison = { ...this.comparison, ...patch };
-    this.emitState({ comparison: this.comparison });
+    this.report.emitState({ comparison: this.comparison });
   }
 
   /** Runs the same lines through several translation models and adds the results to the log. */
@@ -1768,7 +1649,10 @@ export class Engine {
             { title: log.video.title, glossary: log.video.glossary }
           );
           const ms = Math.round(performance.now() - start);
-          addTranslation(log, { atMs: atSec * 1000, source }, this.models.mt.modelId, { text, ms });
+          addTranslation(log, { atMs: atSec * 1000, source }, this.report.models.mt.modelId, {
+            text,
+            ms,
+          });
           this.setComparison({ done: this.comparison.done + 1 });
         }
       }
@@ -1777,9 +1661,9 @@ export class Engine {
     } catch (err) {
       const isCancelled = cancelCount !== this.cancelCount;
       if (!isCancelled) {
-        this.lastError = err instanceof Error ? err.message : String(err);
-        this.log('error', 'comparison', this.lastError);
-        this.emitState({ lastError: this.lastError });
+        this.report.lastError = err instanceof Error ? err.message : String(err);
+        this.report.log('error', 'comparison', this.report.lastError);
+        this.report.emitState({ lastError: this.report.lastError });
       }
       this.setComparison({ phase: isCancelled ? 'idle' : 'error' });
     } finally {
@@ -1797,7 +1681,7 @@ export class Engine {
 
   private setAuto(phase: AutoPhase, result: AutoResult | null = null): void {
     this.auto = { phase, result };
-    this.emitState({ auto: this.auto });
+    this.report.emitState({ auto: this.auto });
   }
 
   /** Finds the best setup for this computer. The background worker saves it. */
@@ -1826,7 +1710,7 @@ export class Engine {
         measureGraphicsSpeed,
       };
       const choice = await chooseSetup(settings, memory, allowLargeDownload, steps, before);
-      this.log('info', 'auto', 'Setup chosen', {
+      this.report.log('info', 'auto', 'Setup chosen', {
         preset: choice.result.presetId,
         workPerSpeechSecond: choice.result.workPerSpeechSecond,
         upgrade: choice.result.upgrade?.presetId ?? 'none',
@@ -1843,9 +1727,9 @@ export class Engine {
         return;
       }
       const msg = err instanceof Error ? err.message : String(err);
-      this.lastError = msg;
-      this.log('error', 'auto', msg);
-      this.emitState({ lastError: msg });
+      this.report.lastError = msg;
+      this.report.log('error', 'auto', msg);
+      this.report.emitState({ lastError: msg });
       this.setAuto('error');
     }
   }
@@ -1873,7 +1757,7 @@ export class Engine {
     const start = performance.now();
     for (const line of lines) await process(line);
     const workSeconds = (performance.now() - start) / 1000;
-    if (this.models.mt.modelId !== settings.mtModelId) return null;
+    if (this.report.models.mt.modelId !== settings.mtModelId) return null;
     const words = lines.join(' ').split(' ').length;
     return Math.round((workSeconds / (words / SPOKEN_WORDS_PER_SECOND)) * 100) / 100;
   }
@@ -1888,16 +1772,16 @@ export class Engine {
     }
     this.modelsReadyForRun = false;
     this.loadedSignature = null;
-    this.updateTelemetry({ modelsMemoryState: 'unloaded', step: 'idle' });
+    this.report.updateTelemetry({ modelsMemoryState: 'unloaded', step: 'idle' });
     this.storage = await clearAllCachedModels();
 
-    this.models = {
+    this.report.models = {
       asr: { stage: 'asr', modelId: '', status: 'idle', progress: 0 },
       mt: { stage: 'mt', modelId: '', status: 'idle', progress: 0 },
       tts: { stage: 'tts', modelId: '', status: 'idle', progress: 0 },
     };
-    this.log('info', 'storage', 'Cleared all cached local models');
-    this.emitState({ models: { ...this.models }, storage: this.storage });
+    this.report.log('info', 'storage', 'Cleared all cached local models');
+    this.report.emitState({ models: { ...this.report.models }, storage: this.storage });
     return this.storage;
   }
 
@@ -1939,15 +1823,15 @@ export class Engine {
     if (this.scheduler.isActive) {
       if (this.matchesSpeakers) this.director.hear(pcm16k);
       const now = Date.now();
-      if (now - this.lastLevelEmit > 150) {
-        this.emitAudioLevel(computeRms(pcm16k));
+      if (now - this.report.lastLevelEmit > 150) {
+        this.report.emitAudioLevel(computeRms(pcm16k));
       }
       return;
     }
 
     if (!this.sileroVad.isReady) {
       const { rms, segment } = this.chunker.push(pcm16k);
-      this.emitAudioLevel(rms);
+      this.report.emitAudioLevel(rms);
       this.maybeEnqueueSegment(segment);
       return;
     }
@@ -2010,7 +1894,7 @@ export class Engine {
           break;
         }
         const { rms, segment } = this.chunker.push(frame, speechProb);
-        this.emitAudioLevel(rms);
+        this.report.emitAudioLevel(rms);
         this.maybeEnqueueSegment(segment);
       }
     } finally {
@@ -2018,24 +1902,6 @@ export class Engine {
       if (this.isRunning && this.vadFrameQueue.length) {
         void this.drainVadQueue(this.activeSessionToken);
       }
-    }
-  }
-
-  private emitAudioLevel(rms: number): void {
-    const now = Date.now();
-    if (now - this.lastLevelEmit > 150) {
-      this.lastLevelEmit = now;
-      const nextLevel = Math.min(1, Math.round(rms * 800) / 100);
-      // Skip redundant silence / micro-jitter IPC emits so MV3 Service Worker stays quiet
-      if (
-        Math.abs(nextLevel - this.lastEmittedAudioLevel) < 0.025 &&
-        !(nextLevel === 0 && this.lastEmittedAudioLevel > 0)
-      ) {
-        return;
-      }
-      this.audioLevel = nextLevel;
-      this.lastEmittedAudioLevel = nextLevel;
-      this.emitState({ audioLevel: this.audioLevel });
     }
   }
 
@@ -2074,7 +1940,7 @@ export class Engine {
     this.scheduler.handleSeek(this.currentVideoTimeMs);
     this.pendingAudioSegments = [];
     this.pendingTranslations = [];
-    this.log('info', 'lookahead', 'YouTube full-sentence transcript loaded', {
+    this.report.log('info', 'lookahead', 'YouTube full-sentence transcript loaded', {
       cues: pack.cues.length,
       glossary: pack.glossary.slice(0, 5).join(', '),
     });
@@ -2103,7 +1969,7 @@ export class Engine {
       this.waitingForInitialBuffer = false;
       this.pausedVideoForSync = false;
       this.noHoldBeforeMs = 0;
-      this.log('info', 'video', 'Detected next video navigation — reset buffer');
+      this.report.log('info', 'video', 'Detected next video navigation — reset buffer');
       this.memory = memory;
       const limited = this.limitToMemory(this.settings);
       if (limited !== this.settings) {
@@ -2122,7 +1988,7 @@ export class Engine {
       this.playbackQueue.clear();
       this.director.forgetSound();
       if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
-      this.setStatus('listening', STATUS_DETAIL.paused);
+      this.report.setStatus('listening', STATUS_DETAIL.paused);
       return;
     }
 
@@ -2257,7 +2123,11 @@ export class Engine {
       const reason = err instanceof Error ? err.message : String(err);
       if (isWasmCrash(reason)) throw err;
       item.clips.set(voiceId, { wavBuffer: null, effectiveRate: 1, ...previous, baseRate });
-      this.log('warn', 'voice', `Line #${item.cue.index} has no clip in ${voiceId}: ${reason}`);
+      this.report.log(
+        'warn',
+        'voice',
+        `Line #${item.cue.index} has no clip in ${voiceId}: ${reason}`
+      );
     }
   }
 
@@ -2274,12 +2144,12 @@ export class Engine {
           this.getClipRate()
         ));
     if (!isReady) {
-      this.setStatus('processing', `Preparing Persian dub (+${bufferedSec}s)...`);
+      this.report.setStatus('processing', `Preparing Persian dub (+${bufferedSec}s)...`);
       return;
     }
     this.waitingForInitialBuffer = false;
-    this.setStatus('listening', `Buffered +${bufferedSec}s ahead`);
-    this.log('info', 'lookahead', 'Dub buffer ready — resuming video', { bufferedSec });
+    this.report.setStatus('listening', `Buffered +${bufferedSec}s ahead`);
+    this.report.log('info', 'lookahead', 'Dub buffer ready — resuming video', { bufferedSec });
     this.videoTimeSeenAt = performance.now();
     this.controlVideo('play');
     this.playDueCue();
@@ -2391,7 +2261,7 @@ export class Engine {
             } else if (!this.videoPausedByUser) {
               this.playDueCue();
               if (!this.isSpeakingDub && !this.waitingForInitialBuffer) {
-                this.setStatus('listening', bufSec > 0 ? `Buffered +${bufSec}s` : '');
+                this.report.setStatus('listening', bufSec > 0 ? `Buffered +${bufSec}s` : '');
               }
             }
           } else if (Date.now() < this.geminiTextCooldownUntil) {
@@ -2438,15 +2308,15 @@ export class Engine {
     this.forgetLoadedVoices();
     this.modelsReadyForRun = false;
     const friendly = `Memory limit hit while running ${this.settings.mtModelId} — worker reset. Choose the Light setup or reload.`;
-    this.lastError = friendly;
-    this.log('error', 'lookahead', `${friendly} (${reason})`);
-    this.emitState({ lastError: friendly });
+    this.report.lastError = friendly;
+    this.report.log('error', 'lookahead', `${friendly} (${reason})`);
+    this.report.emitState({ lastError: friendly });
   }
 
   private noteFailedCue(index: number, reason: string): void {
     const skipped = this.scheduler.markFailed(index);
     if (skipped) this.recorder?.addSkipped();
-    this.log(
+    this.report.log(
       'warn',
       'lookahead',
       `Line #${index} ${skipped ? 'skipped' : 'failed, trying once more'}: ${reason}`
@@ -2723,7 +2593,7 @@ export class Engine {
     }
 
     if (sessionToken !== this.activeSessionToken || pack !== this.scheduler.getPack()) return null;
-    this.updateTelemetry({ lastMtMs: mtMs, lastTtsMs: ttsMs });
+    this.report.updateTelemetry({ lastMtMs: mtMs, lastTtsMs: ttsMs });
     this.recorder?.addLine({
       translationMs: mtMs,
       voiceMs: ttsMs,
@@ -2758,7 +2628,7 @@ export class Engine {
       latencyMs: 0, // Pre-rendered ahead of playhead -> 0ms live lag!
     };
 
-    this.updateTelemetry({
+    this.report.updateTelemetry({
       heardText: item.cue.text,
       translatedText: item.translatedText,
       step: this.shouldDub() ? 'speaking' : 'hearing',
@@ -2802,7 +2672,7 @@ export class Engine {
       })
       .catch((err: unknown) => {
         if (!isDropped()) this.waitingCues.delete(item.cue.index);
-        this.log('warn', 'voice', err instanceof Error ? err.message : String(err));
+        this.report.log('warn', 'voice', err instanceof Error ? err.message : String(err));
       });
   }
 
@@ -2828,7 +2698,7 @@ export class Engine {
       ? voiceId
       : pickSubstitute(pool, voiceId, [...item.clips.keys()].filter(isSpoken));
     if (spoken !== voiceId) {
-      this.log('info', 'voice', `Line #${item.cue.index} was not ready in ${voiceId}`);
+      this.report.log('info', 'voice', `Line #${item.cue.index} was not ready in ${voiceId}`);
     }
     const wavBuffer = spoken && item.clips.get(spoken)?.wavBuffer;
     if (!wavBuffer) return;
@@ -2923,8 +2793,8 @@ export class Engine {
     const sessionToken = this.activeSessionToken;
     const startedAt = performance.now();
     if (!this.isSpeakingDub) {
-      this.setStatus('processing');
-      this.updateTelemetry({ step: 'transcribing' });
+      this.report.setStatus('processing');
+      this.report.updateTelemetry({ step: 'transcribing' });
     }
 
     try {
@@ -2972,11 +2842,11 @@ export class Engine {
 
       if (!heard || !this.isRunning || sessionToken !== this.activeSessionToken) return;
       if (this.isDuplicateRecentPhrase(heard)) {
-        this.log('info', 'pipeline', 'Skipped duplicate phrase', { asrMs });
+        this.report.log('info', 'pipeline', 'Skipped duplicate phrase', { asrMs });
         return;
       }
 
-      this.updateTelemetry({
+      this.report.updateTelemetry({
         heardText: heard,
         lastAsrMs: asrMs,
       });
@@ -2991,9 +2861,9 @@ export class Engine {
     } catch (err) {
       if (err instanceof WorkerResetError || sessionToken !== this.activeSessionToken) return;
       const msg = err instanceof Error ? err.message : String(err);
-      this.lastError = msg;
-      this.log('error', 'asr', msg);
-      this.emitState({ lastError: msg });
+      this.report.lastError = msg;
+      this.report.log('error', 'asr', msg);
+      this.report.emitState({ lastError: msg });
     }
   }
 
@@ -3065,8 +2935,8 @@ export class Engine {
       this.pendingAudioSegments.length === 0 &&
       this.pendingTranslations.length === 0
     ) {
-      this.setStatus('listening');
-      this.updateTelemetry({ step: 'hearing' });
+      this.report.setStatus('listening');
+      this.report.updateTelemetry({ step: 'hearing' });
       if (this.settings.smartSyncPause && this.pausedVideoForSync) {
         this.controlVideo('play');
       }
@@ -3087,7 +2957,7 @@ export class Engine {
   ): Promise<{ translatedText: string; audioBytes: number; effectiveRate: number } | null> {
     const sessionToken = this.activeSessionToken;
     if (!this.isSpeakingDub) {
-      this.setStatus('processing');
+      this.report.setStatus('processing');
     }
 
     try {
@@ -3102,7 +2972,7 @@ export class Engine {
 
       const pack = this.scheduler.getPack();
       const mtStart = performance.now();
-      this.updateTelemetry({ step: 'translating', heardText: sourceText });
+      this.report.updateTelemetry({ step: 'translating', heardText: sourceText });
       const translatedText = await this.runTranslate(
         sourceText,
         effectiveSource,
@@ -3117,7 +2987,7 @@ export class Engine {
         ? stripPersianDiacritics(translatedText)
         : translatedText;
 
-      this.updateTelemetry({
+      this.report.updateTelemetry({
         translatedText: displayText,
         lastMtMs: mtMs,
       });
@@ -3145,7 +3015,7 @@ export class Engine {
       let ttsMs = 0;
       let effectiveRate = this.settings.dubRate;
       if (this.shouldDub()) {
-        this.updateTelemetry({ step: 'speaking' });
+        this.report.updateTelemetry({ step: 'speaking' });
         const ttsStart = performance.now();
         const speakerVoice = (await voice) ?? null;
         if (sessionToken !== this.activeSessionToken) return null;
@@ -3200,7 +3070,7 @@ export class Engine {
       }
 
       if (sessionToken !== this.activeSessionToken) return null;
-      this.updateTelemetry({ lastTtsMs: ttsMs });
+      this.report.updateTelemetry({ lastTtsMs: ttsMs });
       this.recorder?.addLine({
         hearingMs: asrMs,
         translationMs: mtMs,
@@ -3209,7 +3079,7 @@ export class Engine {
         speedUp: effectiveRate,
       });
       this.recorder?.addSpoken();
-      this.log('info', 'pipeline', 'Utterance completed', {
+      this.report.log('info', 'pipeline', 'Utterance completed', {
         vad: this.vadMode,
         asrMs,
         mtMs,
@@ -3223,9 +3093,9 @@ export class Engine {
     } catch (err) {
       if (err instanceof WorkerResetError || sessionToken !== this.activeSessionToken) return null;
       const msg = err instanceof Error ? err.message : String(err);
-      this.lastError = msg;
-      this.log('error', 'pipeline', msg);
-      this.emitState({ lastError: msg });
+      this.report.lastError = msg;
+      this.report.log('error', 'pipeline', msg);
+      this.report.emitState({ lastError: msg });
       return null;
     }
   }
@@ -3245,7 +3115,7 @@ export class Engine {
           ? 'سلام! این نمونه صدای دری آواداب برای دوبله زنده ویدیو به فارسی دری است.'
           : 'Hello! This is a preview of AvaDub voice.';
 
-    this.log('info', 'tts', 'Previewing voice', {
+    this.report.log('info', 'tts', 'Previewing voice', {
       provider: this.settings.ttsProvider,
       voiceId,
       targetLang,
@@ -3280,7 +3150,7 @@ export class Engine {
 
     await this.loadLocalVoice(voiceId, targetLang);
     this.storage = await inspectModelCache();
-    this.emitState({ storage: this.storage });
+    this.report.emitState({ storage: this.storage });
 
     const synth = await this.runSynthesizeWav(rawSample, targetLang, voiceId, rate);
     if (synth.wavBuffer && synth.wavBuffer.byteLength > 44) {
@@ -3303,7 +3173,7 @@ export class Engine {
     const sourceText = isFaTarget ? sampleEn : sampleFa;
     const effectiveSource: Exclude<LanguageCode, 'auto'> = isFaTarget ? 'en' : 'fa';
 
-    this.log('info', 'demo', 'Running built-in 3s pipeline demo', {
+    this.report.log('info', 'demo', 'Running built-in 3s pipeline demo', {
       mt: settings.mtProvider,
       tts: settings.ttsProvider,
       targetLang: settings.targetLang,
@@ -3327,11 +3197,11 @@ export class Engine {
         this.readyVoices.set(settings.ttsModelId, info.espeakVoice);
       }
       this.storage = await inspectModelCache();
-      this.emitState({ storage: this.storage });
+      this.report.emitState({ storage: this.storage });
     }
 
     const mtStart = performance.now();
-    this.updateTelemetry({ step: 'translating', heardText: sourceText });
+    this.report.updateTelemetry({ step: 'translating', heardText: sourceText });
     const translatedText = await this.runTranslate(
       sourceText,
       effectiveSource,
@@ -3343,7 +3213,7 @@ export class Engine {
     );
     const mtMs = Math.round(performance.now() - mtStart);
     const displayText = isFaTarget ? stripPersianDiacritics(translatedText) : translatedText;
-    this.updateTelemetry({ translatedText: displayText, lastMtMs: mtMs, step: 'speaking' });
+    this.report.updateTelemetry({ translatedText: displayText, lastMtMs: mtMs, step: 'speaking' });
 
     if (translatedText) {
       const ttsStart = performance.now();
@@ -3354,7 +3224,7 @@ export class Engine {
         settings.dubRate
       );
       if (synth.wavBuffer && synth.wavBuffer.byteLength > 44) {
-        this.updateTelemetry({ lastTtsMs: Math.round(performance.now() - ttsStart) });
+        this.report.updateTelemetry({ lastTtsMs: Math.round(performance.now() - ttsStart) });
         this.playbackQueue.enqueue({
           id: `demo-${Date.now()}`,
           wavBuffer: synth.wavBuffer,
@@ -3377,20 +3247,7 @@ export class Engine {
       }
     }
 
-    this.updateTelemetry({ step: 'idle' });
+    this.report.updateTelemetry({ step: 'idle' });
     return { translatedText: displayText };
-  }
-
-  private setStatus(status: SessionStatus, detail = ''): void {
-    this.status = status;
-    this.statusDetail = detail;
-    this.emitState({ status, statusDetail: detail });
-  }
-
-  private emitState(partial: Partial<ExtensionStateSnapshot>): void {
-    void chrome.runtime.sendMessage({
-      type: 'OFFSCREEN_STATE_EVENT',
-      state: partial,
-    } satisfies RuntimeMessage);
   }
 }
