@@ -89,9 +89,15 @@ export class AvaDub {
     await app.change({ uiLanguage: 'en', ...changes });
     // Starts the engine page, which the recorder needs
     await app.send({ type: 'AVADUB_DETECT_HARDWARE' });
-    app.engine = await Target.attach(app.browser.debugUrl, '/offscreen.html');
-    await app.engine.evaluate(installRecorder);
+    await app.attachRecorder();
     return app;
+  }
+
+  /** Attach to the current engine. An existing recorder keeps its entire history. */
+  async attachRecorder(): Promise<void> {
+    this.engine?.close();
+    this.engine = await Target.attach(this.browser.debugUrl, '/offscreen.html');
+    await this.engine.evaluate(installRecorder);
   }
 
   async openSettings(pane = 'general'): Promise<void> {

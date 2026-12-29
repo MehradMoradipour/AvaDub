@@ -94,9 +94,13 @@ test('ends in the last state after many quick clicks on Stop and Start', async (
   await app.send({ type: 'AVADUB_STOP' });
   await sleep(3000);
   expect((await app.getState()).state.isRunning).toBe(false);
+  // Recovering a busy tab capture may have replaced the offscreen document.
+  // Observe the same live document for the whole silence check.
+  await app.attachRecorder();
   const { length } = (await app.getRecording()).clips;
   await sleep(4000);
   expect((await app.getRecording()).clips).toHaveLength(length);
+  expect((await app.getState()).state.isRunning).toBe(false);
 });
 
 test('goes on after the browser stopped the background worker', async ({ app }) => {
