@@ -7,17 +7,19 @@ import { WorkerChannel } from './worker-channel';
 
 /** Loads and downloads the models in their workers, and stops when nobody needs them any more. */
 export class ModelLoader {
-  // </parts>
-
   asrWorker = new WorkerChannel(
     'asr-worker',
     (p) => this.engine.report.handleModelProgress(p),
-    (l, s, m) => this.engine.report.log(l, s, m)
+    (l, s, m) => this.engine.report.log(l, s, m),
+    'ai-worker.js',
+    (reason) => this.workerFailed('asr', reason)
   );
   mtWorker = new WorkerChannel(
     'mt-worker',
     (p) => this.engine.report.handleModelProgress(p),
-    (l, s, m) => this.engine.report.log(l, s, m)
+    (l, s, m) => this.engine.report.log(l, s, m),
+    'ai-worker.js',
+    (reason) => this.workerFailed('mt', reason)
   );
   isDownloading = false;
   modelsReadyForRun = false;
@@ -31,6 +33,19 @@ export class ModelLoader {
   private activePreload: { modelIds: string[]; hasDubEnded: () => boolean } | null = null;
 
   constructor(private readonly engine: Engine) {}
+
+  /** A replacement worker needs its own models. Never reuse the dead worker's warm signature. */
+  private workerFailed(stage: 'asr' | 'mt', reason: string): void {
+    this.loadedSignature = null;
+    this.modelsReadyForRun = false;
+    if (stage === 'asr') this.lastLoadedAsrId = '';
+    else {
+      this.lastLoadedMtId = '';
+      this.engine.voices.forgetLoadedVoices();
+    }
+    this.engine.report.lastError = reason;
+    this.engine.report.emitState({ lastError: reason });
+  }
 
   async preloadModels(settings: AvaDubSettings, withListening = true): Promise<void> {
     const hasEnded = this.engine.watchSession();

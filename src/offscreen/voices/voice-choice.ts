@@ -14,7 +14,8 @@ export class VoiceChoice {
     'speaker-worker',
     () => {},
     (l, s, m) => this.engine.report.log(l, s, m),
-    'speaker-worker.js'
+    'speaker-worker.js',
+    () => { this.speakerModel = 'failed'; }
   );
 
   // A voice for each speaker

@@ -22,11 +22,12 @@ const LINE_WORK = new Set<WorkerPayload['type']>([
 export class WorkerChannel {
   private worker: Worker | null = null;
   private ready = false;
+  private initializing: Promise<void> | null = null;
   private nextReqId = 1;
   private customModels: CustomModel[] = [];
   private pending = new Map<
     number,
-    { resolve: (data: unknown) => void; reject: (err: Error) => void }
+    { resolve: (data: unknown) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }
   >();
   private lineWork = new Set<Promise<unknown>>();
   /** Ends when the lines that nobody needs any more are out of the model. */
@@ -36,12 +37,23 @@ export class WorkerChannel {
     private name: string,
     private onProgress: (p: ModelProgress) => void,
     private onLog: (level: 'info' | 'warn' | 'error', scope: string, msg: string) => void,
-    private script = 'ai-worker.js'
+    private script = 'ai-worker.js',
+    private onFailure?: (reason: string) => void
   ) {}
 
   async ensure(): Promise<void> {
     if (this.worker && this.ready) return;
+    if (this.initializing) return this.initializing;
+    const startup = this.initialize();
+    this.initializing = startup;
+    try {
+      await startup;
+    } finally {
+      if (this.initializing === startup) this.initializing = null;
+    }
+  }
 
+  private async initialize(): Promise<void> {
     if (!this.worker) {
       const worker = new Worker(chrome.runtime.getURL(this.script), {
         type: 'module',
@@ -56,19 +68,13 @@ export class WorkerChannel {
         }
         const p = this.pending.get(msg.id);
         if (!p) return;
+        clearTimeout(p.timer);
         this.pending.delete(msg.id);
         if (msg.ok) p.resolve(msg.data);
         else p.reject(new Error(msg.error));
       };
-      worker.onerror = (err) => {
-        if (worker !== this.worker) return;
-        const text = err.message || `${this.name} crashed`;
-        this.onLog('error', this.name, text);
-        for (const p of this.pending.values()) {
-          p.reject(new Error(text));
-        }
-        this.pending.clear();
-      };
+      worker.onerror = (err) => this.fail(worker, err.message || `${this.name} crashed`);
+      worker.onmessageerror = () => this.fail(worker, `${this.name} returned an unreadable message`);
     }
 
     if (!this.ready) {
@@ -86,7 +92,11 @@ export class WorkerChannel {
 
   setCustomModels(models: CustomModel[]): void {
     this.customModels = models;
-    if (this.isReady) void this.call({ type: 'SET_CUSTOM_MODELS', models });
+    if (this.isReady) {
+      void this.call({ type: 'SET_CUSTOM_MODELS', models }).catch((err) => {
+        if (!(err instanceof WorkerResetError)) this.onLog('error', this.name, String(err));
+      });
+    }
   }
 
   get isReady(): boolean {
@@ -109,7 +119,7 @@ export class WorkerChannel {
    * Terminates the worker completely so the browser OS immediately frees all
    * fragmented WASM/WebGPU buffers (critical when switching 2B-4B LLMs or recovering from Aborted()).
    */
-  reset(): void {
+  reset(reason: Error = new WorkerResetError(`${this.name} reset`)): void {
     if (this.worker) {
       try {
         this.worker.terminate();
@@ -119,10 +129,19 @@ export class WorkerChannel {
       this.worker = null;
     }
     this.ready = false;
+    this.initializing = null;
     for (const p of this.pending.values()) {
-      p.reject(new WorkerResetError(`${this.name} reset`));
+      clearTimeout(p.timer);
+      p.reject(reason);
     }
     this.pending.clear();
+  }
+
+  private fail(worker: Worker, reason: string): void {
+    if (worker !== this.worker) return;
+    this.reset(new Error(reason));
+    this.onLog('error', this.name, reason);
+    this.onFailure?.(reason);
   }
 
   call<T>(payload: WorkerPayload, transfer?: Transferable[]): Promise<T> {
@@ -148,17 +167,28 @@ export class WorkerChannel {
   }
 
   private post<T>(payload: WorkerPayload, transfer?: Transferable[]): Promise<T> {
+    const worker = this.worker;
+    if (!worker) return Promise.reject(new WorkerResetError(`${this.name} is not running`));
     const id = this.nextReqId++;
     return new Promise<T>((resolve, reject) => {
+      // Initializing a speaker or downloading a large model can take much longer than a line.
+      const deadline = LINE_WORK.has(payload.type) || payload.type === 'MAKE_VOICE_PRINT'
+        ? 120_000 : 15 * 60_000;
+      const timer = setTimeout(() => {
+        this.fail(worker, `${this.name} timed out on ${payload.type}`);
+      }, deadline);
       this.pending.set(id, {
         resolve: resolve as (data: unknown) => void,
         reject,
+        timer,
       });
       const req = { ...payload, id };
-      if (transfer && transfer.length > 0) {
-        this.worker!.postMessage(req, transfer);
-      } else {
-        this.worker!.postMessage(req);
+      try {
+        worker.postMessage(req, transfer ?? []);
+      } catch (error) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(error);
       }
     });
   }
