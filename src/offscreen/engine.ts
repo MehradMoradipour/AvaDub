@@ -38,23 +38,12 @@ import { getVoicePool, pickSubstitute } from '../shared/speaker-voices';
 import { STATUS_DETAIL } from '../shared/status-text';
 import { FIREFOX_MODEL_ID, getFilesId, isAvaVoice, setCustomModels } from '../shared/tiers';
 import type { TimedSentenceCue, VideoContextPack } from '../shared/transcript';
-import {
-  addTranslation,
-  type ComparisonState,
-  NO_COMPARISON,
-  pickLinesToCompare,
-  type TranslationLog,
-} from '../shared/translation-log';
 import type {
-  AutoPhase,
-  AutoResult,
-  AutoState,
   AvaDubSettings,
   DeviceMemory,
   HardwareCapabilities,
   LanguageCode,
   RuntimeMessage,
-  Setup,
   StorageInventory,
   SubtitlePayload,
   TargetLanguageCode,
@@ -63,39 +52,22 @@ import type {
   VideoSyncPayload,
 } from '../shared/types';
 import { DEFAULT_SETTINGS, isPersianLanguage } from '../shared/types';
-import { type AutoSteps, chooseSetup, hasRoomForModel } from './auto-setup';
 import { phonemizeText } from './dub/phonemes';
-import { measureGraphicsSpeed } from './graphics-speed';
 import { DubLogs } from './logs';
 import { type DubClip, LookAheadScheduler, type RenderedLookAheadCue } from './lookahead-scheduler';
 import { OnlineLimits } from './models/online-limits';
 import { WorkerChannel, WorkerResetError } from './models/worker-channel';
 import { Report } from './report';
+import { hasRoomForModel } from './tools/auto-setup';
+import { AutoTest } from './tools/auto-test';
+import { ModelComparison } from './tools/compare-models';
+import { Samples } from './tools/samples';
 import { DECIDE_MS, type HeardLine, VoiceDirector } from './voice-director';
 
 /** How long YouTube gets to deliver its captions before the listening model is loaded. */
 const CAPTION_WAIT_MS = 6000;
 /** Unused models leave the memory after this time. */
 const RELEASE_AFTER_MS = 5 * 60000;
-/** Average speed of a speaker, to turn the test lines into seconds. */
-const SPOKEN_WORDS_PER_SECOND = 2.5;
-/** Lines for the speed test of Auto. The first one only warms the models up. */
-const TEST_LINES = {
-  en: [
-    'Hello everyone, and welcome back to the channel.',
-    'Today I want to show you how a small team can build something great.',
-    'We started with a simple idea, and after three months it was ready.',
-    "If you have any questions, write them in the comments and I'll answer.",
-    'The most important part is that you never stop learning.',
-  ],
-  fa: [
-    'سلام به همه، به کانال ما خوش آمدید.',
-    'امروز می‌خواهم نشان بدهم که یک تیم کوچک چطور می‌تواند کار بزرگی بکند.',
-    'ما با یک ایده ساده شروع کردیم و بعد از سه ماه آماده شد.',
-    'اگر سؤالی دارید، در نظرها بنویسید تا جواب بدهم.',
-    'مهم‌ترین نکته این است که هیچ وقت یادگیری را متوقف نکنید.',
-  ],
-};
 
 function resolveCaptionLang(rawLang?: string): Exclude<LanguageCode, 'auto'> {
   const norm = (rawLang || '').toLowerCase();
@@ -194,13 +166,16 @@ function isWasmCrash(message: string): boolean {
 /** The dub engine. It runs in a hidden page, next to the workers with the AI models. */
 export class Engine {
   // <parts>
+  readonly autoTest = new AutoTest(this);
+  readonly modelComparison = new ModelComparison(this);
+  readonly samples = new Samples(this);
   readonly limits = new OnlineLimits(this);
   readonly logs = new DubLogs(this);
   readonly report = new Report(this);
   // </parts>
 
   private asrWorker: WorkerChannel;
-  private mtWorker: WorkerChannel;
+  mtWorker: WorkerChannel;
   private speakerWorker: WorkerChannel;
 
   private chunker = new VadSpeechChunker();
@@ -213,7 +188,7 @@ export class Engine {
   /** Phonemes per second at normal speed, measured for each voice. */
   private voicePace = new Map<string, number>();
   private phonemes = new Map<string, number[]>();
-  private playbackQueue: DubPlaybackQueue;
+  playbackQueue: DubPlaybackQueue;
   scheduler = new LookAheadScheduler({ lookAheadMs: 45000, maxCachedClips: 60 });
   private currentVideoTimeMs = 0;
   /** Clock time at which the video was at `currentVideoTimeMs`. */
@@ -235,8 +210,6 @@ export class Engine {
   private batchShareMs = 0;
   private memory: DeviceMemory | null = null;
   isMemoryLow = false;
-  auto: AutoState | null = null;
-  comparison: ComparisonState = NO_COMPARISON;
   private releaseTimer: ReturnType<typeof setTimeout> | null = null;
 
   private currentSettings: AvaDubSettings = { ...DEFAULT_SETTINGS };
@@ -282,7 +255,7 @@ export class Engine {
   private speakerModel: 'off' | 'loading' | 'ready' | 'failed' = 'off';
   private speakerModelLoads = 0;
   /** Local voices that can speak right away, with their eSpeak language. */
-  private readyVoices = new Map<string, string>();
+  readyVoices = new Map<string, string>();
   private voiceLoads = new Map<string, Promise<void>>();
   /** When a voice could not be loaded, by its id. */
   private failedVoices = new Map<string, number>();
@@ -370,7 +343,7 @@ export class Engine {
       : this.settings.ttsProvider;
   }
 
-  private get usesSystemVoice(): boolean {
+  get usesSystemVoice(): boolean {
     return (
       this.settings.ttsProvider === 'local' &&
       this.settings.ttsModelId === 'browser-speech-synthesis'
@@ -382,7 +355,7 @@ export class Engine {
   }
 
   /** The voice for every line when the dub does not follow the speakers. */
-  private getFixedVoice(): string {
+  getFixedVoice(): string {
     const { settings } = this;
     const isPersian = isPersianLanguage(settings.targetLang);
     switch (this.voiceProvider) {
@@ -420,11 +393,7 @@ export class Engine {
       : this.settings.dubRate * this.currentPlaybackRate;
   }
 
-  private loadLocalVoice(
-    voiceId: string,
-    targetLang: TargetLanguageCode,
-    quiet = false
-  ): Promise<void> {
+  loadLocalVoice(voiceId: string, targetLang: TargetLanguageCode, quiet = false): Promise<void> {
     if (this.readyVoices.has(voiceId)) return Promise.resolve();
     let load = this.voiceLoads.get(voiceId);
     if (!load) {
@@ -611,7 +580,7 @@ export class Engine {
   private lastLoadedAsrId = '';
   private lastLoadedMtId = '';
   private downloadToken = 0;
-  private cancelCount = 0;
+  cancelCount = 0;
   private activePreloadPromise: Promise<void> | null = null;
   private activePreload: { modelIds: string[]; hasDubEnded: () => boolean } | null = null;
 
@@ -690,7 +659,7 @@ export class Engine {
     ].join('|');
   }
 
-  private async preloadModels(settings: AvaDubSettings, withListening = true): Promise<void> {
+  async preloadModels(settings: AvaDubSettings, withListening = true): Promise<void> {
     const hasEnded = this.watchSession();
     const { cancelCount } = this;
     while (this.activePreloadPromise) {
@@ -1177,7 +1146,7 @@ export class Engine {
   }
 
   /** Takes over the settings. A new key or model starts without the limits of the old one. */
-  private useSettings(settings: AvaDubSettings): void {
+  useSettings(settings: AvaDubSettings): void {
     const isChanged = hasChanged(this.settings, settings, GEMINI_SETTINGS);
     this.settings = settings;
     if (!isChanged) return;
@@ -1399,12 +1368,12 @@ export class Engine {
   }
 
   /** True while a dub, a download, the Auto test or a comparison needs the models. */
-  private get isBusy(): boolean {
+  get isBusy(): boolean {
     return (
       this.isRunning ||
       this.isDownloading ||
-      this.comparison.phase === 'running' ||
-      ['checking', 'downloading', 'testing'].includes(this.auto?.phase ?? 'idle')
+      this.modelComparison.comparison.phase === 'running' ||
+      ['checking', 'downloading', 'testing'].includes(this.autoTest.auto?.phase ?? 'idle')
     );
   }
 
@@ -1423,7 +1392,7 @@ export class Engine {
     }, RELEASE_AFTER_MS);
   }
 
-  private unloadModels(): void {
+  unloadModels(): void {
     this.asrWorker.reset();
     this.mtWorker.reset();
     this.modelsReadyForRun = false;
@@ -1438,157 +1407,9 @@ export class Engine {
     this.report.emitState({ models: { ...this.report.models } });
   }
 
-  private setComparison(patch: Partial<ComparisonState>): void {
-    this.comparison = { ...this.comparison, ...patch };
-    this.report.emitState({ comparison: this.comparison });
-  }
-
-  /** Runs the same lines through several translation models and adds the results to the log. */
-  async compareModels(
-    settings: AvaDubSettings,
-    log: TranslationLog,
-    modelIds: string[]
-  ): Promise<void> {
-    if (this.isBusy) return;
-    const lines = pickLinesToCompare(log);
-    const cancelCount = this.cancelCount;
-    const sourceLang = log.sourceLang === 'auto' ? 'en' : log.sourceLang;
-    this.setComparison({ phase: 'running', done: 0, total: lines.length * modelIds.length });
-    try {
-      for (const mtModelId of modelIds) {
-        this.setComparison({ modelId: mtModelId });
-        // Only the translation is compared, so no voice is loaded
-        await this.preloadModels(
-          {
-            ...settings,
-            mtProvider: 'local',
-            mtModelId,
-            outputMode: 'subtitles',
-            enableDubbing: false,
-          },
-          false
-        );
-        for (const { atSec, source } of lines) {
-          if (cancelCount !== this.cancelCount) throw new Error('Cancelled');
-          const start = performance.now();
-          const text = await this.runTranslate(
-            source,
-            sourceLang as Exclude<LanguageCode, 'auto'>,
-            log.targetLang as TargetLanguageCode,
-            { title: log.video.title, glossary: log.video.glossary }
-          );
-          const ms = Math.round(performance.now() - start);
-          addTranslation(log, { atMs: atSec * 1000, source }, this.report.models.mt.modelId, {
-            text,
-            ms,
-          });
-          this.setComparison({ done: this.comparison.done + 1 });
-        }
-      }
-      this.logs.sendTranslationLog(log);
-      this.setComparison({ phase: 'done' });
-    } catch (err) {
-      const isCancelled = cancelCount !== this.cancelCount;
-      if (!isCancelled) {
-        this.report.lastError = err instanceof Error ? err.message : String(err);
-        this.report.log('error', 'comparison', this.report.lastError);
-        this.report.emitState({ lastError: this.report.lastError });
-      }
-      this.setComparison({ phase: isCancelled ? 'idle' : 'error' });
-    } finally {
-      if (!this.isRunning) {
-        this.settings = settings;
-        this.unloadModels();
-      }
-    }
-  }
-
   async checkModelLink(link: string): Promise<unknown> {
     await this.asrWorker.ensure();
     return this.asrWorker.call({ type: 'CHECK_MODEL_LINK', link });
-  }
-
-  private setAuto(phase: AutoPhase, result: AutoResult | null = null): void {
-    this.auto = { phase, result };
-    this.report.emitState({ auto: this.auto });
-  }
-
-  /** Finds the best setup for this computer. The background worker saves it. */
-  async runAuto(
-    settings: AvaDubSettings,
-    before: Setup,
-    memory: DeviceMemory | null,
-    allowLargeDownload: boolean
-  ): Promise<void> {
-    if (this.isBusy) return;
-    const cancelCount = this.cancelCount;
-    const stopIfCancelled = () => {
-      if (cancelCount !== this.cancelCount) throw new Error('Cancelled');
-    };
-    try {
-      const steps: AutoSteps = {
-        setPhase: (phase) => this.setAuto(phase),
-        detectHardware: () => this.detectHardware(),
-        isDownloaded: (modelId) => isModelInstalled(modelId, this.storage),
-        load: async (candidate) => {
-          stopIfCancelled();
-          await this.preloadModels(candidate, false);
-          stopIfCancelled();
-        },
-        measureWork: (candidate) => this.measureWork(candidate, stopIfCancelled),
-        measureGraphicsSpeed,
-      };
-      const choice = await chooseSetup(settings, memory, allowLargeDownload, steps, before);
-      this.report.log('info', 'auto', 'Setup chosen', {
-        preset: choice.result.presetId,
-        workPerSpeechSecond: choice.result.workPerSpeechSecond,
-        upgrade: choice.result.upgrade?.presetId ?? 'none',
-      });
-      await chrome.runtime.sendMessage({
-        type: 'OFFSCREEN_AUTO_DONE',
-        settings: choice.settings,
-        result: choice.result,
-      } satisfies RuntimeMessage);
-      this.setAuto('done', choice.result);
-    } catch (err) {
-      if (cancelCount !== this.cancelCount) {
-        this.setAuto('idle');
-        return;
-      }
-      const msg = err instanceof Error ? err.message : String(err);
-      this.report.lastError = msg;
-      this.report.log('error', 'auto', msg);
-      this.report.emitState({ lastError: msg });
-      this.setAuto('error');
-    }
-  }
-
-  /** Seconds of work per second of speech, measured like a video with captions. */
-  private async measureWork(
-    settings: AvaDubSettings,
-    stopIfCancelled: () => void
-  ): Promise<number | null> {
-    const isPersian = isPersianLanguage(settings.targetLang);
-    const [warmUp, ...lines] = isPersian ? TEST_LINES.en : TEST_LINES.fa;
-    const process = async (line: string) => {
-      const text = await this.runTranslate(line, isPersian ? 'en' : 'fa', settings.targetLang);
-      if (settings.enableDubbing) {
-        await this.runSynthesizeWav(
-          text,
-          settings.targetLang,
-          settings.ttsModelId,
-          settings.dubRate
-        );
-      }
-      stopIfCancelled();
-    };
-    await process(warmUp);
-    const start = performance.now();
-    for (const line of lines) await process(line);
-    const workSeconds = (performance.now() - start) / 1000;
-    if (this.report.models.mt.modelId !== settings.mtModelId) return null;
-    const words = lines.join(' ').split(' ').length;
-    return Math.round((workSeconds / (words / SPOKEN_WORDS_PER_SECOND)) * 100) / 100;
   }
 
   async clearModelCache(): Promise<StorageInventory> {
@@ -2155,7 +1976,7 @@ export class Engine {
     );
   }
 
-  private async runTranslate(
+  async runTranslate(
     text: string,
     sourceLang: Exclude<LanguageCode, 'auto'>,
     targetLang: TargetLanguageCode,
@@ -2226,7 +2047,7 @@ export class Engine {
     });
   }
 
-  private async runSynthesizeWav(
+  async runSynthesizeWav(
     translatedText: string,
     targetLang: TargetLanguageCode,
     voiceId: string,
@@ -2930,156 +2751,5 @@ export class Engine {
       this.report.emitState({ lastError: msg });
       return null;
     }
-  }
-
-  async previewVoice(
-    voiceId: string,
-    targetLang: TargetLanguageCode,
-    rate = 1.0,
-    volume = 1.0
-  ): Promise<void> {
-    const isFa = isPersianLanguage(targetLang);
-    const persianDialect = targetLang === 'prs' ? 'prs' : 'fa';
-    const rawSample =
-      targetLang === 'fa'
-        ? 'سلام! این تست صدای ایرانی آواداب برای دوبله زنده ویدیو به فارسی روزمره است.'
-        : targetLang === 'prs'
-          ? 'سلام! این نمونه صدای دری آواداب برای دوبله زنده ویدیو به فارسی دری است.'
-          : 'Hello! This is a preview of AvaDub voice.';
-
-    this.report.log('info', 'tts', 'Previewing voice', {
-      provider: this.settings.ttsProvider,
-      voiceId,
-      targetLang,
-    });
-
-    if (this.settings.ttsProvider !== 'local') {
-      const synth = await this.runSynthesizeWav(rawSample, targetLang, this.getFixedVoice(), rate);
-      if (synth.wavBuffer && synth.wavBuffer.byteLength > 44) {
-        this.playbackQueue.enqueue({
-          id: `preview-${Date.now()}`,
-          wavBuffer: synth.wavBuffer,
-          rate: 1.0,
-          volume,
-        });
-      }
-      return;
-    }
-
-    if (voiceId === 'browser-speech-synthesis') {
-      if (typeof speechSynthesis !== 'undefined') {
-        speechSynthesis.cancel();
-        const utt = new SpeechSynthesisUtterance(
-          isFa ? preparePersianForTts(rawSample, persianDialect) : rawSample
-        );
-        utt.lang = targetLang === 'fa' ? 'fa-IR' : targetLang === 'prs' ? 'fa-AF' : 'en-US';
-        utt.rate = Math.max(0.75, Math.min(1.5, rate));
-        utt.volume = Math.max(0, Math.min(1, volume));
-        speechSynthesis.speak(utt);
-      }
-      return;
-    }
-
-    await this.loadLocalVoice(voiceId, targetLang);
-    this.storage = await inspectModelCache();
-    this.report.emitState({ storage: this.storage });
-
-    const synth = await this.runSynthesizeWav(rawSample, targetLang, voiceId, rate);
-    if (synth.wavBuffer && synth.wavBuffer.byteLength > 44) {
-      this.playbackQueue.enqueue({
-        id: `preview-${Date.now()}`,
-        wavBuffer: synth.wavBuffer,
-        rate: 1.0,
-        volume,
-      });
-    }
-  }
-
-  async runBuiltInDemo(settings: AvaDubSettings): Promise<{ translatedText: string }> {
-    this.useSettings({ ...settings });
-    const isFaTarget = isPersianLanguage(settings.targetLang);
-    const persianDialect = settings.targetLang === 'prs' ? 'prs' : 'fa';
-    const sampleEn =
-      'Welcome to AvaDub. Today we are going to build a Shopify store using Claude AI.';
-    const sampleFa = 'سلام! به آواداب خوش اومدید. امروز قراره یه فروشگاه آنلاین بسازیم.';
-    const sourceText = isFaTarget ? sampleEn : sampleFa;
-    const effectiveSource: Exclude<LanguageCode, 'auto'> = isFaTarget ? 'en' : 'fa';
-
-    this.report.log('info', 'demo', 'Running built-in 3s pipeline demo', {
-      mt: settings.mtProvider,
-      tts: settings.ttsProvider,
-      targetLang: settings.targetLang,
-    });
-    const hw = this.hardware ?? (await this.detectHardware());
-    const needLocalMt = settings.mtProvider === 'local';
-    const needLocalTts = settings.ttsProvider === 'local';
-    if (needLocalMt || needLocalTts) {
-      await this.mtWorker.ensure();
-      const info = await this.mtWorker.call<{ espeakVoice: string }>({
-        type: 'PRELOAD_MT_TTS',
-        hasWebGPU: hw.hasWebGPU,
-        mtModelId: settings.mtModelId,
-        ttsModelId: settings.ttsModelId,
-        sourceLang: effectiveSource,
-        targetLang: settings.targetLang,
-        needMt: needLocalMt,
-        needTts: needLocalTts,
-      });
-      if (needLocalTts) {
-        this.readyVoices.set(settings.ttsModelId, info.espeakVoice);
-      }
-      this.storage = await inspectModelCache();
-      this.report.emitState({ storage: this.storage });
-    }
-
-    const mtStart = performance.now();
-    this.report.updateTelemetry({ step: 'translating', heardText: sourceText });
-    const translatedText = await this.runTranslate(
-      sourceText,
-      effectiveSource,
-      settings.targetLang,
-      {
-        title: 'AvaDub Demo — Build a Shopify Store using Claude AI',
-        glossary: ['AvaDub', 'Shopify', 'Claude AI'],
-      }
-    );
-    const mtMs = Math.round(performance.now() - mtStart);
-    const displayText = isFaTarget ? stripPersianDiacritics(translatedText) : translatedText;
-    this.report.updateTelemetry({ translatedText: displayText, lastMtMs: mtMs, step: 'speaking' });
-
-    if (translatedText) {
-      const ttsStart = performance.now();
-      const synth = await this.runSynthesizeWav(
-        translatedText,
-        settings.targetLang,
-        this.getFixedVoice(),
-        settings.dubRate
-      );
-      if (synth.wavBuffer && synth.wavBuffer.byteLength > 44) {
-        this.report.updateTelemetry({ lastTtsMs: Math.round(performance.now() - ttsStart) });
-        this.playbackQueue.enqueue({
-          id: `demo-${Date.now()}`,
-          wavBuffer: synth.wavBuffer,
-          rate: 1.0,
-          volume: settings.dubVolume,
-        });
-      } else if (this.usesSystemVoice && typeof speechSynthesis !== 'undefined') {
-        const utt = new SpeechSynthesisUtterance(
-          isFaTarget ? preparePersianForTts(translatedText, persianDialect) : translatedText
-        );
-        utt.lang =
-          settings.targetLang === 'fa'
-            ? 'fa-IR'
-            : settings.targetLang === 'prs'
-              ? 'fa-AF'
-              : 'en-US';
-        utt.rate = settings.dubRate;
-        utt.volume = Math.min(1, settings.dubVolume);
-        speechSynthesis.speak(utt);
-      }
-    }
-
-    this.report.updateTelemetry({ step: 'idle' });
-    return { translatedText: displayText };
   }
 }

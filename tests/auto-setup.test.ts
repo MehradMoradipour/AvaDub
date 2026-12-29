@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type AutoSteps, chooseSetup, hasRoomForModel } from '../src/offscreen/auto-setup';
+import { type AutoSteps, chooseSetup, hasRoomForModel } from '../src/offscreen/tools/auto-setup';
 import { getGraphicsCardModel } from '../src/shared/presets';
 import { FIREFOX_MODEL_ID, NLLB_MODEL_ID } from '../src/shared/tiers';
 import {

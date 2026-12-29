@@ -1,5 +1,5 @@
-import { findPreset, getGraphicsCardModel } from '../shared/presets';
-import { findModelOption } from '../shared/tiers';
+import { findPreset, getGraphicsCardModel } from '../../shared/presets';
+import { findModelOption } from '../../shared/tiers';
 import type {
   AutoChoice,
   AutoPhase,
@@ -9,8 +9,8 @@ import type {
   HardwareCapabilities,
   Setup,
   UiLanguage,
-} from '../shared/types';
-import { pickSetup } from '../shared/types';
+} from '../../shared/types';
+import { pickSetup } from '../../shared/types';
 
 /**
  * Seconds of work per second of speech that Auto accepts. At 1 the dub just keeps up while

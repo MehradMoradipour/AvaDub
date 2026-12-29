@@ -49,12 +49,12 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
     }
     case 'OFFSCREEN_COMPARE_MODELS': {
       sendResponse({ ok: true, started: true });
-      void engine.compareModels(message.settings, message.log, message.modelIds);
+      void engine.modelComparison.compareModels(message.settings, message.log, message.modelIds);
       return false;
     }
     case 'OFFSCREEN_RUN_AUTO': {
       sendResponse({ ok: true, started: true });
-      void engine.runAuto(
+      void engine.autoTest.runAuto(
         message.settings,
         message.before,
         message.memory,
@@ -112,7 +112,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
       return false;
     }
     case 'OFFSCREEN_RUN_DEMO': {
-      void engine
+      void engine.samples
         .runBuiltInDemo(message.settings)
         .then((res) => sendResponse({ ok: true, ...res }))
         .catch((err) =>
@@ -124,7 +124,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
       return true;
     }
     case 'OFFSCREEN_PREVIEW_VOICE': {
-      void engine
+      void engine.samples
         .previewVoice(message.voiceId, message.targetLang, message.rate, message.volume)
         .then(() => sendResponse({ ok: true }))
         .catch((err) =>

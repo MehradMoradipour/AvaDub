@@ -74,8 +74,8 @@ export class Report {
       telemetry: { ...this.telemetry },
       apiUsage: { ...this.engine.limits.apiUsage },
       audioLevel: this.audioLevel,
-      ...(this.engine.auto && { auto: this.engine.auto }),
-      comparison: this.engine.comparison,
+      ...(this.engine.autoTest.auto && { auto: this.engine.autoTest.auto }),
+      comparison: this.engine.modelComparison.comparison,
       isMemoryLow: this.engine.isMemoryLow,
     };
   }
