@@ -130,6 +130,24 @@ describe('Background worker after the browser stopped it', () => {
     expect(toTab).toHaveLength(before);
   });
 
+  it('reports no error of a start that a newer start has ended', async () => {
+    let close!: (reason: Error) => void;
+    const answers = [new Promise<never>((_, reject) => (close = reject)), { ok: true }];
+    const { dispatch } = await wakeWorker(stores, true, async () => answers.shift()!);
+    const start = () =>
+      dispatch({ type: 'AVADUB_START_TAB', tabId: TAB, settings: DEFAULT_SETTINGS });
+    const old = start();
+    await flush();
+    const newer = start();
+    await flush();
+    close(new Error('The message channel closed before a response was received'));
+    expect(await newer).toMatchObject({ ok: true, state: { isRunning: true } });
+    expect(await old).toMatchObject({ ok: true });
+
+    answers.push(Promise.reject(new Error('The hidden page is gone')));
+    expect(await start()).toMatchObject({ ok: false, error: 'The hidden page is gone' });
+  });
+
   it('still forwards the video position of the running tab', async () => {
     const { dispatch, sent } = await wakeWorker(stores);
     const sync = {

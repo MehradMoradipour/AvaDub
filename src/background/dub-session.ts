@@ -119,7 +119,14 @@ async function startTabDubbing(
 
 export async function startDubbing(tabId: number, settings: AvaDubSettings): Promise<void> {
   const generation = beginGeneration(tabId);
-  await startTabDubbing(tabId, settings, generation).finally(() => endStart(generation));
+  try {
+    await startTabDubbing(tabId, settings, generation);
+  } catch (err) {
+    // A newer start can close the hidden page under this one. Nobody waits for this one any more.
+    if (generation === captureGeneration) throw err;
+  } finally {
+    endStart(generation);
+  }
 }
 
 export async function stopDubbing(): Promise<void> {
