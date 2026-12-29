@@ -57,13 +57,14 @@ export function parseYoutubeJson3(rawJson: string): RawCaptionEvent[] {
     return [];
   }
 
-  const events = Array.isArray(parsed.events) ? parsed.events : [];
+  const events = Array.isArray(parsed?.events) ? parsed.events : [];
   const raw: RawCaptionEvent[] = [];
 
   for (const ev of events) {
-    if (!Array.isArray(ev.segs) || typeof ev.tStartMs !== 'number') continue;
+    if (!Array.isArray(ev?.segs) || typeof ev.tStartMs !== 'number' || !Number.isFinite(ev.tStartMs)) continue;
+    if (ev.dDurationMs !== undefined && !Number.isFinite(ev.dDurationMs)) continue;
     const text = ev.segs
-      .map((s) => s.utf8 ?? '')
+      .map((s) => typeof s?.utf8 === 'string' ? s.utf8 : '')
       .join('')
       .replace(/\s+/g, ' ')
       .trim();

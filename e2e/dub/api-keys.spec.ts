@@ -15,6 +15,11 @@ type Evaluate = (expression: string) => Promise<unknown>;
 
 /** Runs code in the same place as the subtitle box, with the same rights in the extension. */
 async function enterPageSide(app: AvaDub): Promise<Evaluate> {
+  // The overlay now loads on demand. Inject it before starting so the spy sees the first message.
+  await app.browser.background.evaluate(async (url) => {
+    const [tab] = await chrome.tabs.query({ url });
+    await chrome.scripting.executeScript({ target: { tabId: tab.id! }, files: ['content.js'] });
+  }, app.video.url());
   const session: CDPSession = await app.video.context().newCDPSession(app.video);
   const contexts: Array<{ id: number; origin: string }> = [];
   session.on('Runtime.executionContextCreated', ({ context }) => contexts.push(context));

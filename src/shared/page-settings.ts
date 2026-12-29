@@ -48,14 +48,14 @@ const PAGE_CHANGES: Partial<Record<keyof PageSettings, (value: unknown) => boole
   enableDubbing: isSwitch,
   enableSubtitles: isSwitch,
   showSourceSubtitle: isSwitch,
-  subtitleFontSize: (value) => typeof value === 'number' && value >= 14 && value <= 32,
+  subtitleFontSize: (value) => typeof value === 'number' && Number.isInteger(value) && value >= 14 && value <= 32,
 };
 
 /** Leaves out of a change from the video page what its buttons cannot change. */
 export function checkPageChange(change: Partial<PageSettings>): Partial<PageSettings> {
   return Object.fromEntries(
     Object.entries(change ?? {}).filter(([name, value]) =>
-      PAGE_CHANGES[name as keyof PageSettings]?.(value)
+      Object.hasOwn(PAGE_CHANGES, name) && PAGE_CHANGES[name as keyof PageSettings]?.(value)
     )
   );
 }

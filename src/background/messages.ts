@@ -23,16 +23,6 @@ import { notifyContentTab } from './video-tab';
 /** Last result of Auto, kept over a restart of the browser. */
 export const AUTO_RESULT_KEY = 'avadub_auto_result_v2';
 
-/** What the video page may ask for. All other messages come from the pages of the extension. */
-export const PAGE_MESSAGES = new Set<RuntimeMessage['type']>([
-  'AVADUB_EXPORT_SUBTITLES',
-  'CONTENT_REQUEST_STOP',
-  'CONTENT_UPDATE_SETTING_PATCH',
-  'CONTENT_VIDEO_SYNC',
-  'CONTENT_VIDEO_TRANSCRIPT',
-  'CONTENT_YT_CAPTION',
-]);
-
 export function handleMessage(
   message: RuntimeMessage,
   sender: chrome.runtime.MessageSender,
@@ -190,16 +180,10 @@ export function handleMessage(
     }
     case 'AVADUB_STOP':
     case 'CONTENT_REQUEST_STOP': {
-      if (
-        message.type === 'CONTENT_REQUEST_STOP' &&
-        sender.tab?.id !== (startingTabId ?? state.activeTabId)
-      ) {
-        sendResponse({ ok: true, state });
-        return;
-      }
+        const fromVideo = message.type === 'CONTENT_REQUEST_STOP';
       void stopDubbing()
-        .then(() => sendResponse({ ok: true, state }))
-        .catch((err) => sendResponse({ ok: false, error: String(err) }));
+          .then(() => sendResponse(fromVideo ? { ok: true } : { ok: true, state }))
+          .catch((err) => sendResponse(fromVideo ? { ok: false } : { ok: false, error: String(err) }));
       return;
     }
     case 'AVADUB_RUN_DEMO': {
@@ -255,7 +239,9 @@ export function handleMessage(
       return;
     }
     case 'CONTENT_UPDATE_SETTING_PATCH': {
-      void applySettings(checkPageChange(message.settings)).then(() => sendResponse({ ok: true }));
+      void applySettings(checkPageChange(message.settings))
+        .then(() => sendResponse({ ok: true }))
+        .catch(() => sendResponse({ ok: false }));
       return;
     }
     case 'AVADUB_UPDATE_SETTINGS': {

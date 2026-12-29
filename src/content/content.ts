@@ -17,9 +17,11 @@ import {
   startYouTubeBridgeListeners,
 } from './youtube';
 
-const overlay = new SubtitleOverlay();
-
-if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
+// A burst of messages can request another injection before the first one finishes.
+const context = globalThis as typeof globalThis & { __avadubOverlayInstalled?: boolean };
+if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage && !context.__avadubOverlayInstalled) {
+  context.__avadubOverlayInstalled = true;
+  const overlay = new SubtitleOverlay();
   chrome.runtime.onMessage.addListener((message: RuntimeMessage) => {
     if (message.type === 'CONTENT_SHOW_SUBTITLE') {
       overlay.show(message.subtitle, message.settings);

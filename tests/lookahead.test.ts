@@ -18,6 +18,14 @@ describe('YouTube transcript parser, sentence merger, glossary & look-ahead sche
     vi.restoreAllMocks();
   });
 
+  it('ignores malformed JSON3 events and segments', () => {
+    expect(parseYoutubeJson3('null')).toEqual([]);
+    expect(parseYoutubeJson3(JSON.stringify({ events: [
+      null, { tStartMs: 12, segs: [null, { utf8: {} }] },
+      { tStartMs: 20, dDurationMs: 'oops', segs: [{ utf8: 'bad time' }] },
+    ] }))).toEqual([]);
+  });
+
   it('parses YouTube json3 and strips music/noise events', () => {
     const sampleJson = JSON.stringify({
       events: [

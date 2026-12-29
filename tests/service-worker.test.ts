@@ -6,7 +6,7 @@ import { DEFAULT_SETTINGS } from '../src/shared/settings';
 
 type Listener = (
   message: RuntimeMessage,
-  sender: { url: string; tab?: { id: number } },
+  sender: { url: string; id: string; frameId: number; tab?: { id: number } },
   sendResponse: (response?: unknown) => void
 ) => boolean;
 
@@ -81,7 +81,7 @@ async function wakeWorker(
     url = tabId ? WEBSITE : EXTENSION
   ) =>
     new Promise<unknown>((resolve) => {
-      const waits = listener!(message, { url, ...(tabId && { tab: { id: tabId } }) }, resolve);
+      const waits = listener!(message, { id: 'avadub', frameId: 0, url, ...(tabId && { tab: { id: tabId } }) }, resolve);
       if (!waits) resolve(undefined);
     });
   return { dispatch, sent, toTab };
@@ -345,6 +345,30 @@ describe('Background worker after the browser stopped it', () => {
     });
   });
 
+  it('rejects invalid video payloads and blocks other tabs from exporting or editing', async () => {
+    const { dispatch, sent } = await wakeWorker(stores);
+    await dispatch(subtitle('private'));
+    await flush();
+    const other = TAB + 1;
+    expect(await dispatch({ type: 'AVADUB_EXPORT_SUBTITLES' }, other)).toEqual({ ok: false });
+    expect(await dispatch({ type: 'CONTENT_UPDATE_SETTING_PATCH', settings: { subtitleFontSize: 24 } }, other))
+      .toEqual({ ok: false });
+    const pack = {
+      videoId: 'fixture', lang: 'en', glossary: [], title: 'Test',
+      cues: [{ index: 0, text: 'Hi', startMs: 0, endMs: 1000 }],
+    };
+    for (const bad of [null, {}, { type: 'CONTENT_VIDEO_SYNC', sync: {} },
+      { type: 'CONTENT_VIDEO_TRANSCRIPT', pack: { ...pack, cues: [null] } },
+      { type: 'CONTENT_VIDEO_TRANSCRIPT', pack: { ...pack, cues: [{ ...pack.cues[0], endMs: -1 }] } },
+    ]) await dispatch(bad as RuntimeMessage, TAB);
+    await dispatch({ type: 'CONTENT_VIDEO_TRANSCRIPT', pack }, TAB, 'https://other.invalid');
+    await dispatch({ type: 'CONTENT_VIDEO_TRANSCRIPT', pack }, TAB);
+    await flush();
+    expect(sent.filter(m => m.type === 'OFFSCREEN_VIDEO_TRANSCRIPT')).toHaveLength(1);
+    expect(sent.some(m => m.type === 'OFFSCREEN_VIDEO_SYNC')).toBe(false);
+    expect(sent.some(m => m.type === 'OFFSCREEN_UPDATE_SETTINGS')).toBe(false);
+  });
+
   it('lets the video page change only what its buttons show', async () => {
     const { dispatch, sent } = await wakeWorker(stores);
     const settings = {
@@ -354,6 +378,8 @@ describe('Background worker after the browser stopped it', () => {
       subtitleFontSize: 500,
       sourceLang: 'de',
       geminiApiKey: 'other',
+      constructor: 'not an allowed field',
+      toString: 'not an allowed field',
       mtProvider: 'gemini',
     } as unknown as { outputMode: 'subtitles' };
     await dispatch({ type: 'CONTENT_UPDATE_SETTING_PATCH', settings }, TAB);

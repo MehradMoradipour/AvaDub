@@ -420,6 +420,7 @@ export class SubtitleOverlay {
   }
 
   clear(): void {
+    this.localSubtitles = [];
     if (this.hideTimer !== null) {
       window.clearTimeout(this.hideTimer);
       this.hideTimer = null;

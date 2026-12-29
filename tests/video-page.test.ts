@@ -21,14 +21,17 @@ function openNextVideo(videoId: string) {
 }
 
 /** What the bridge on the page side of YouTube sends. */
-function deliverCaptions(videoId: string, lang = 'en') {
+function deliverCaptions(videoId: string, lang = 'en', origin = location.origin, nonce?: string) {
+  const request = vi.mocked(window.postMessage).mock.calls.at(-1)?.[0];
   const rawJson = JSON.stringify({
     events: [{ tStartMs: 1000, dDurationMs: 2000, segs: [{ utf8: `This is ${videoId}.` }] }],
   });
   window.dispatchEvent(
     new MessageEvent('message', {
       source: window,
-      data: { source: 'avadub-yt-bridge', type: 'TIMEDTEXT_CAPTURED', videoId, lang, title: 'T', rawJson },
+      origin,
+      data: { source: 'avadub-yt-bridge', type: 'TIMEDTEXT_CAPTURED', videoId, lang, title: 'T', rawJson,
+        nonce: nonce ?? request?.nonce },
     })
   );
 }
@@ -36,6 +39,7 @@ function deliverCaptions(videoId: string, lang = 'en') {
 beforeEach(async () => {
   vi.useFakeTimers();
   vi.resetModules();
+  vi.stubGlobal('__avadubOverlayInstalled', false);
   // Every import listens to the window again, so the listeners of the last test have to go
   for (const remove of removeListeners.splice(0)) remove();
   vi.spyOn(window, 'addEventListener').mockImplementation((type, listener, options) => {
@@ -77,8 +81,8 @@ describe('The page side on YouTube', () => {
     expect(navigations.map(({ videoId }) => videoId)).toEqual(['second']);
     expect(asked).toHaveBeenCalledTimes(2);
     expect(asked).toHaveBeenLastCalledWith(
-      { source: 'avadub-content', type: 'REQUEST_TRANSCRIPT', lang: 'en' },
-      '*'
+      { source: 'avadub-content', type: 'REQUEST_TRANSCRIPT', lang: 'en', nonce: expect.any(String) },
+      location.origin
     );
   });
 
@@ -92,10 +96,14 @@ describe('The page side on YouTube', () => {
   });
 
   it('passes on the captions of this video, not those of an advert or another language', () => {
+    vi.spyOn(window, 'postMessage');
     startDub();
+    deliverCaptions('first', 'en', 'https://another.invalid');
+    deliverCaptions('first', 'en', location.origin, 'wrong-request');
     deliverCaptions('advert');
     deliverCaptions('first', 'de');
     expect(getCaptions()).toEqual([]);
+    deliverCaptions('first', 'en-US');
     deliverCaptions('first', 'en-US');
     expect(getCaptions()).toMatchObject([
       { videoId: 'first', lang: 'en-us', cues: [{ text: 'This is first.', startMs: 1000 }] },

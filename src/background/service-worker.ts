@@ -3,11 +3,12 @@ import { isOwnPage } from '../shared/own-page';
 import type { AutoResult } from '../shared/types';
 import { stopDubbing } from './dub-session';
 import { syncStateFromOffscreen } from './engine-page';
-import { AUTO_RESULT_KEY, handleMessage, PAGE_MESSAGES } from './messages';
+import { AUTO_RESULT_KEY, handleMessage } from './messages';
 import { restoreSubtitles, sessionSubtitles } from './save-logs';
 import { loadSettings } from './settings';
 import { startingTabId, state, updateState } from './state';
 import { registerUpdateNotifications } from './update-notifications';
+import { isVideoMessage } from './video-messages';
 
 registerUpdateNotifications();
 
@@ -49,8 +50,17 @@ void chrome.storage.local
   .catch((err) => console.warn('[AvaDub] Could not close the storage to web pages', err));
 
 chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse) => {
-  if (!isOwnPage(sender) && !PAGE_MESSAGES.has(message.type)) return false;
-  void whenRestored().then(() => handleMessage(message, sender, sendResponse));
+  if (typeof message?.type !== 'string') return false;
+  const fromVideo = !isOwnPage(sender);
+  if (fromVideo && !isVideoMessage(message, sender)) return false;
+  void whenRestored().then(() => {
+    // A previous tab can still have the overlay after a new session starts.
+    if (fromVideo && sender.tab?.id !== (startingTabId ?? state.activeTabId)) {
+      sendResponse({ ok: false });
+      return;
+    }
+    handleMessage(message, sender, sendResponse);
+  });
   // Only these senders wait for an answer
   return (
     message.type.startsWith('AVADUB_') ||
