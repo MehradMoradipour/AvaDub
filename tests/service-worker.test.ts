@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SESSION_LOG_STORAGE_KEY } from '../src/shared/session-log';
+import { TRANSLATION_LOG_STORAGE_KEY } from '../src/shared/translation-log';
 import { DEFAULT_SETTINGS } from '../src/shared/types';
 import type { RuntimeMessage } from '../src/shared/types';
 
@@ -22,6 +23,15 @@ function createStorageArea(data: Record<string, unknown>) {
     setAccessLevel: vi.fn(async (_options: { accessLevel: string }) => {}),
   };
 }
+
+/** Compares only the named parts, also inside of the settings and the log. */
+const makeLoose = (wanted: object) =>
+  Object.fromEntries(
+    Object.entries(wanted).map(([name, value]) => [
+      name,
+      typeof value === 'object' && !Array.isArray(value) ? expect.objectContaining(value) : value,
+    ])
+  );
 
 /** Loads a fresh worker, as the browser does after it stopped the last one. */
 async function wakeWorker(
@@ -359,5 +369,98 @@ describe('Background worker after the browser stopped it', () => {
       subtitles: object[];
     };
     expect(subtitles).toHaveLength(1);
+  });
+
+  it('tries again when Chrome says that the tab is still being recorded', async () => {
+    const { dispatch, sent } = await wakeWorker(stores);
+    const closeDocument = vi.fn(async () => {});
+    const createDocument = vi.fn(async () => {});
+    const errors = ['Cannot capture a tab with an active stream.', undefined];
+    Object.assign(chrome, { offscreen: { closeDocument, createDocument, Reason: {} } });
+    chrome.tabCapture.getMediaStreamId = ((_options: unknown, reply: (id: string) => void) => {
+      const message = errors.shift();
+      Object.assign(chrome.runtime, { lastError: message && { message } });
+      reply(message ? '' : 'second stream');
+    }) as typeof chrome.tabCapture.getMediaStreamId;
+    const answer = await dispatch({
+      type: 'AVADUB_START_TAB',
+      tabId: TAB,
+      settings: DEFAULT_SETTINGS,
+    });
+    expect(answer).toMatchObject({ ok: true });
+    expect(closeDocument).toHaveBeenCalledOnce();
+    expect(sent.find(({ type }) => type === 'OFFSCREEN_START_CAPTURE')).toMatchObject({
+      streamId: 'second stream',
+    });
+  });
+
+  it('names the reason when the tab cannot be recorded, and does not try again', async () => {
+    const { dispatch, sent } = await wakeWorker(stores);
+    let calls = 0;
+    chrome.tabCapture.getMediaStreamId = ((_options: unknown, reply: (id: string) => void) => {
+      calls += 1;
+      Object.assign(chrome.runtime, { lastError: { message: 'Chrome pages cannot be captured' } });
+      reply('');
+    }) as typeof chrome.tabCapture.getMediaStreamId;
+    const answer = await dispatch({
+      type: 'AVADUB_START_TAB',
+      tabId: TAB,
+      settings: DEFAULT_SETTINGS,
+    });
+    expect(answer).toEqual({ ok: false, error: 'Chrome pages cannot be captured' });
+    expect(calls).toBe(1);
+    expect(sent.some(({ type }) => type === 'OFFSCREEN_START_CAPTURE')).toBe(false);
+  });
+
+  /** What the pages ask, and what the engine gets for it. The type check wants every message. */
+  type FromPages = Extract<RuntimeMessage['type'], `AVADUB_${string}`>;
+  const settings = DEFAULT_SETTINGS;
+  const voice = { voiceId: 'ava-parisa', targetLang: 'fa', rate: 1, volume: 1 } as const;
+  const passedOn: {
+    [T in FromPages]: [Omit<Extract<RuntimeMessage, { type: T }>, 'type'>, object | null];
+  } = {
+    AVADUB_GET_STATE: [{}, { type: 'OFFSCREEN_GET_STATE' }],
+    AVADUB_START_TAB: [{ tabId: TAB, settings }, { type: 'OFFSCREEN_START_CAPTURE', tabId: TAB }],
+    AVADUB_STOP: [{}, { type: 'OFFSCREEN_STOP_CAPTURE' }],
+    AVADUB_UPDATE_SETTINGS: [
+      { settings: { dubRate: 1.3 } },
+      { type: 'OFFSCREEN_UPDATE_SETTINGS', settings: { dubRate: 1.3 } },
+    ],
+    AVADUB_PRELOAD_MODELS: [{ settings }, { type: 'OFFSCREEN_PRELOAD_MODELS' }],
+    AVADUB_RUN_AUTO: [
+      { allowLargeDownload: true },
+      { type: 'OFFSCREEN_RUN_AUTO', allowLargeDownload: true },
+    ],
+    AVADUB_CHECK_MODEL_LINK: [{ link: 'a/b' }, { type: 'OFFSCREEN_CHECK_MODEL_LINK', link: 'a/b' }],
+    AVADUB_COMPARE_MODELS: [
+      { modelIds: ['m'] },
+      { type: 'OFFSCREEN_COMPARE_MODELS', modelIds: ['m'], log: { lines: [] } },
+    ],
+    AVADUB_CANCEL_DOWNLOAD: [{}, { type: 'OFFSCREEN_CANCEL_DOWNLOAD' }],
+    AVADUB_CLEAR_CACHE: [{}, { type: 'OFFSCREEN_CLEAR_CACHE' }],
+    AVADUB_CLEAR_LOGS: [{}, { type: 'OFFSCREEN_CLEAR_LOGS' }],
+    AVADUB_DELETE_MODEL: [{ modelId: 'm' }, { type: 'OFFSCREEN_DELETE_MODEL', modelId: 'm' }],
+    AVADUB_INSPECT_STORAGE: [{}, { type: 'OFFSCREEN_INSPECT_STORAGE' }],
+    AVADUB_DETECT_HARDWARE: [{}, { type: 'OFFSCREEN_DETECT_HARDWARE' }],
+    AVADUB_PREVIEW_VOICE: [voice, { type: 'OFFSCREEN_PREVIEW_VOICE', ...voice }],
+    AVADUB_EXPORT_SUBTITLES: [{}, null],
+    AVADUB_MERGE_SPEAKERS: [
+      { speakers: [1, 2] },
+      { type: 'OFFSCREEN_MERGE_SPEAKERS', speakers: [1, 2] },
+    ],
+    AVADUB_RUN_DEMO: [{ settings }, { type: 'OFFSCREEN_RUN_DEMO' }],
+  };
+
+  it.each(Object.entries(passedOn))('answers %s and passes it on', async (type, [rest, toEngine]) => {
+    stores.local[TRANSLATION_LOG_STORAGE_KEY] = { lines: [] };
+    const { dispatch, sent } = await wakeWorker(stores);
+    // A test and a comparison wait until no dub runs
+    if (/AUTO|COMPARE/.test(type)) await dispatch({ type: 'AVADUB_STOP' });
+    const answer = await dispatch({ type, ...rest } as RuntimeMessage);
+    expect(answer).toMatchObject({ ok: true });
+    if (toEngine) expect(sent).toContainEqual(expect.objectContaining(makeLoose(toEngine)));
+    expect(await dispatch({ type, ...rest } as RuntimeMessage, TAB)).toEqual(
+      type === 'AVADUB_EXPORT_SUBTITLES' ? answer : undefined
+    );
   });
 });

@@ -3,7 +3,7 @@
 | Type | Question it answers | Where | Command | Time |
 | :--- | :--- | :--- | :--- | :--- |
 | Unit | Is one function right? | `tests/` | `npm test` | seconds |
-| Integration | Do the parts work together? The real engine plays a made-up video, the real pages and the real service worker answer messages. Only the browser and the models are replaced | `tests/` (`dub-replay`, `capture-session`, `service-worker`, `quick-popup`, `settings-page`, `store`, `online-services`) | `npm test` | seconds |
+| Integration | Do the parts work together? The real engine plays a made-up video, the real pages and the real service worker answer messages. Only the browser and the models are replaced | `tests/` (`dub-replay`, `dub-trouble`, `engine-messages`, `capture-session`, `service-worker`, `video-page`, `quick-popup`, `settings-page`, `store`, `online-services`) | `npm test` | seconds |
 | End to end | Does a click change what a person sees and hears? The built extension runs in a real Chromium with the real models | `e2e/` | `npm run test:e2e` | about 5 minutes |
 | All models | Does every model without a graphics card load and work? | `e2e/all-models/` | `npm run test:e2e:models` | about 15 minutes, 4 GB download |
 | User test | Can a person use it without help? | [USER_TEST.md](USER_TEST.md) | by hand | 15 minutes per person |
