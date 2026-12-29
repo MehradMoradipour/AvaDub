@@ -10,7 +10,7 @@ flowchart LR
   Offscreen <--> AsrW["asrWorker (ai-worker.ts)\n(Whisper WebGPU/WASM)"]
   Offscreen <--> MtW["mtWorker (ai-worker.ts)\n(Mozilla translator, WebLLM Gemma 4,\nNLLB-200, tiny-ava voices, Ezafe ALBERT ONNX,\nPiper VITS)"]
   Offscreen <--> Cloud["BYOK Cloud Adapters\n(Gemini Batch/TTS,\nOpenAI, ElevenLabs)"]
-  SW <--> Content["content.js (overlay.ts)\n(Shadow DOM RTL Subtitles,\nOn-Video Controls, Video Sync)"]
+  SW <--> Content["content.js (content.ts)\n(Shadow DOM RTL Subtitles,\nOn-Video Controls, Video Sync)"]
   YtBridge["yt-bridge.js (MAIN world)\n(Passive /api/timedtext Capture)"] --> Content
 ```
 
@@ -38,7 +38,7 @@ flowchart LR
 | `native/translator/` | Small Rust wrapper around `fxtranslate`. `build.sh` compiles it to `public/wasm/translator.wasm`, which is committed, so a normal build needs no Rust |
 | `src/engines/` | Pluggable engines: `local-asr.ts`, `local-translator.ts`, `firefox-translator.ts`, `local-tts.ts`, `ava-voice.ts` (the small Persian voices), `local-ezafe.ts`, `local-speaker.ts`, `gemini-engine.ts`, `cloud-providers.ts`, `mimic-voice.ts` (voices in the Mimic 3 format), `patient-fetch.ts` (asks a busy model host again), `model-cache.ts`, `model-link.ts` (checks the link of a model that the user adds), `opfs.ts` (kept model files) |
 | `src/audio/` | Pure audio DSP: `silero-vad.ts`, `vad-chunker.ts` (16 kHz resampler + hysteresis + auto-fit rate), `voice-gender.ts` (autocorrelation F0 Male/Female detector), `speaker-features.ts` + `speaker-tracker.ts` (tell people apart by their voice prints), `audio-history.ts` (last 10 s of video sound), `playback-queue.ts` |
-| `src/content/` & `public/yt-bridge.js` | Isolated Shadow DOM RTL/LTR floating subtitle overlay, on-video mini bar, `<video>` sync, passive YouTube `/api/timedtext` `json3` bridge |
+| `src/content/` & `public/yt-bridge.js` | The part on the video page: `content.ts` receives the messages, `subtitle-box.ts` and `subtitle-style.ts` show the subtitles and buttons (Shadow DOM, RTL/LTR, can be moved), `video.ts` reports position and speed of the `<video>` and pauses it, `youtube.ts` gets the captions through the `/api/timedtext` `json3` bridge and notices the next video |
 | `src/shared/` | Shared types & 16 languages (`types.ts`), model lists (`tiers.ts`), setups (`presets.ts`), Mozilla's language pairs (`firefox-models.ts`), translation log (`translation-log.ts`), Iranian vs Dari G2P/colloquializer (`persian.ts`, `persian-g2p.ts`), dialect-locked prompts (`prompts.ts`), FA/EN i18n (`i18n.ts`), SRT/VTT exporter, transcript parser, diagnostic ring logger |
 | `scripts/` | Download of the built-in translation model (`fetch-translation-model.mjs`), MV3 bundle & CSP verifier (`verify-dist.mjs`), `.zip` packager (`zip-dist.mjs`), PNG icon generator |
 

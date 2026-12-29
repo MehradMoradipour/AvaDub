@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { controlActiveVideo, SubtitleOverlay } from '../src/content/overlay';
+import { SubtitleOverlay } from '../src/content/subtitle-box';
+import { controlActiveVideo } from '../src/content/video';
 import { DEFAULT_SETTINGS, type RuntimeMessage } from '../src/shared/types';
 
 describe('Floating Shadow DOM subtitle overlay', () => {

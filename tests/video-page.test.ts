@@ -1,6 +1,6 @@
 // @vitest-environment-options { "url": "https://www.youtube.com/watch?v=first" }
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SubtitleOverlay } from '../src/content/overlay';
+import type { SubtitleOverlay } from '../src/content/subtitle-box';
 import { DEFAULT_SETTINGS, type RuntimeMessage } from '../src/shared/types';
 
 const HOST = 'avadub-subtitle-overlay-host';
@@ -55,7 +55,8 @@ beforeEach(async () => {
       sendMessage: async (message: RuntimeMessage) => void sent.push(message),
     },
   });
-  ({ SubtitleOverlay: Overlay } = await import('../src/content/overlay'));
+  await import('../src/content/content');
+  ({ SubtitleOverlay: Overlay } = await import('../src/content/subtitle-box'));
 });
 
 describe('The page side on YouTube', () => {

@@ -21,7 +21,7 @@ export default defineConfig({
     sourcemap: false,
     target: 'es2022',
     lib: {
-      entry: path.resolve(__dirname, 'src/content/overlay.ts'),
+      entry: path.resolve(__dirname, 'src/content/content.ts'),
       name: 'AvaDubOverlay',
       formats: ['iife'],
       fileName: () => 'content.js',
