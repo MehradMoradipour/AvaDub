@@ -57,7 +57,7 @@ export class LinePlayer {
       cues: pack.cues.length,
       glossary: pack.glossary.slice(0, 5).join(', '),
     });
-    this.engine.applyDuckingVolume();
+    this.engine.tabSound.applyDuckingVolume();
 
     if (this.engine.loader.modelsReadyForRun) {
       this.engine.preparer.startLookAhead();
@@ -71,7 +71,7 @@ export class LinePlayer {
     this.engine.video.videoTimeSeenAt = performance.now();
     this.engine.video.currentPlaybackRate = Math.max(0.5, Math.min(2.5, sync.playbackRate || 1.0));
     this.engine.video.videoPausedByUser = sync.paused;
-    this.engine.applyDuckingVolume();
+    this.engine.tabSound.applyDuckingVolume();
 
     if (sync.event === 'navigate') {
       this.dropWaitingLines();
@@ -90,8 +90,8 @@ export class LinePlayer {
         this.engine.loader.modelsReadyForRun = false;
       }
       if (this.engine.settings.translationSourceMode !== 'live-audio') {
-        this.engine.captionsPending = true;
-        this.engine.prepareSourceInBackground(this.engine.loader.modelsReadyForRun);
+        this.engine.session.captionsPending = true;
+        this.engine.session.prepareSourceInBackground(this.engine.loader.modelsReadyForRun);
       }
       return;
     }
@@ -246,7 +246,7 @@ export class LinePlayer {
     const isDropped = () => token !== this.lineToken;
     const line = this.toHeardLine(item.cue);
     this.waitingCues.add(item.cue.index);
-    this.engine.applyDuckingVolume();
+    this.engine.tabSound.applyDuckingVolume();
     this.lineTurn = this.lineTurn
       .then(async () => {
         if (isDropped()) return;

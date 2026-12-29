@@ -30,7 +30,8 @@ export class LiveDub {
   constructor(private readonly engine: Engine) {}
 
   maybeEnqueueSegment(segment: Float32Array | null): void {
-    if (!segment || !this.engine.loader.modelsReadyForRun || this.engine.captionsPending) return;
+    if (!segment || !this.engine.loader.modelsReadyForRun || this.engine.session.captionsPending)
+      return;
     // When Hybrid YouTube Look-Ahead is active, pre-rendered full sentences handle dubbing with 0s lag
     if (this.engine.preparer.scheduler.isActive) return;
     // Tab capture never hears our offscreen dub playback; only gate mic mode to prevent echo
@@ -381,7 +382,7 @@ export class LiveDub {
       });
       this.engine.logs.recorder?.addSpoken();
       this.engine.report.log('info', 'pipeline', 'Utterance completed', {
-        vad: this.engine.vadMode,
+        vad: this.engine.tabSound.vadMode,
         asrMs,
         mtMs,
         ttsMs,

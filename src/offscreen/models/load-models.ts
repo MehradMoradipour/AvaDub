@@ -57,7 +57,7 @@ export class ModelLoader {
       !withListening ||
       (this.engine.isRunning &&
         settings.translationSourceMode !== 'live-audio' &&
-        (this.engine.preparer.scheduler.isActive || this.engine.captionsPending));
+        (this.engine.preparer.scheduler.isActive || this.engine.session.captionsPending));
     const sig = this.getModelSignature(settings, skipLocalAsr);
 
     // Instant return if these exact models are already warm in ai-worker RAM!

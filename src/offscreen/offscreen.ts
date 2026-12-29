@@ -63,7 +63,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
       return false;
     }
     case 'OFFSCREEN_START_CAPTURE': {
-      void engine
+      void engine.session
         .startCapture(
           message.streamId,
           message.tabId,
@@ -81,14 +81,14 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
       return true;
     }
     case 'OFFSCREEN_STOP_CAPTURE': {
-      void engine
+      void engine.session
         .stopCapture()
         .then(() => sendResponse({ ok: true }))
         .catch((err) => sendResponse({ ok: false, error: String(err) }));
       return true;
     }
     case 'OFFSCREEN_UPDATE_SETTINGS': {
-      engine.updateSettings(message.settings);
+      engine.session.updateSettings(message.settings);
       sendResponse({ ok: true });
       return false;
     }

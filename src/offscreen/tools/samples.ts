@@ -78,7 +78,7 @@ export class Samples {
   }
 
   async runBuiltInDemo(settings: AvaDubSettings): Promise<{ translatedText: string }> {
-    this.engine.useSettings({ ...settings });
+    this.engine.session.useSettings({ ...settings });
     const isFaTarget = isPersianLanguage(settings.targetLang);
     const persianDialect = settings.targetLang === 'prs' ? 'prs' : 'fa';
     const sampleEn =

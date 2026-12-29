@@ -34,7 +34,7 @@ export class Speech {
 
   private onSpeakingChange(speaking: boolean): void {
     this.isSpeakingDub = speaking;
-    this.engine.applyDuckingVolume();
+    this.engine.tabSound.applyDuckingVolume();
     if (this.engine.isRunning && this.engine.loader.modelsReadyForRun) {
       this.engine.report.setStatus(speaking ? 'speaking' : 'listening');
       this.engine.report.updateTelemetry({ step: speaking ? 'speaking' : 'hearing' });
