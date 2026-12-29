@@ -29,6 +29,7 @@ One file or one test: `npx playwright test e2e/dub/controls.spec.ts` or `npx pla
 
 Check these by hand before a release:
 
+- In a separate Chrome profile with an older unpacked build, turn on startup alerts in Help & About. Deny the permission once and confirm it stays off. Allow it, fully exit Chrome, then reopen the profile with a newer stable GitHub release available. Expect one quiet notification. Click it to open Help. Restart again and confirm that version does not alert a second time. Check OS notification settings if alerts are blocked. The Playwright fixture grants optional permissions in advance and uses a temporary installation.
 - models that need a graphics card (Gemma, Phi, Qwen, Llama and others in WebLLM)
 - the real YouTube, with advertisements, live streams and automatic captions
 - Brave, and Chrome on macOS and Windows

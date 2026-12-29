@@ -27,7 +27,7 @@ flowchart LR
 | `src/offscreen/offscreen.ts`, `engine.ts` | The dub engine in a hidden page. `offscreen.ts` only receives the messages of the extension itself. `engine.ts` creates the parts below and holds what all of them share: the settings, the tab and the number of the running dub |
 | `src/offscreen/session.ts`, `capture/tab-sound.ts` | Start and end of a dub, captions or listening, changed settings. `AudioContext`, `AudioWorklet`, Silero VAD v5, low original sound during the dub |
 | `src/offscreen/dub/` | With captions: `prepare-lines.ts` (45 s look-ahead, 5× batch Gemini MT, one clip per voice and line), `play-lines.ts` (every line on time, smart pause), `lookahead-scheduler.ts` (which line is next, what is ready). Without captions: `live-dub.ts`. For both: `translate.ts`, `speak.ts`, `phonemes.ts` (sounds for the Piper voices), `source-language.ts`, `watched-video.ts` (position and speed of the video) |
-| `src/offscreen/models/` | `worker-channel.ts` (connection to a worker), `load-models.ts` (load, download, cancel), `model-memory.ts` (hardware, stored models, release after 5 minutes, crash of a model), `online-limits.ts` (429 pause of Gemini, local voice at its daily limit) |
+| `src/offscreen/models/` | `worker-channel.ts` (connection to a worker), `load-models.ts` (load, download, cancel), `model-memory.ts` (hardware, stored models, release after 5 minutes, crash of a model), `online-limits.ts` (Gemini cooldown and fallback to an already installed voice at the daily limit) |
 | `src/offscreen/voices/` | `voice-director.ts` decides who speaks and which voice this person gets in the dub. `voice-choice.ts` gets these voices and the speaker model ready |
 | `src/offscreen/tools/` | The Auto setup (`auto-test.ts`, `auto-setup.ts`, `graphics-speed.ts`), the comparison of translation models, the voice sample and the example |
 | `src/offscreen/report.ts`, `logs.ts` | State, live numbers and log for the pages. Session log and translation log |
@@ -81,10 +81,18 @@ The video waits when the next line is not ready, or when the dub would run more 
 
 ## What the Video Page May Know
 The overlay runs in the process of a website, so it gets as little as possible.
+- `src/background/video-tab.ts` injects the overlay on demand. Only the passive YouTube bridge starts with a matching page, because the player can load captions before a dub starts. The content script accepts one matching response per request, checks the origin, video, language and payload, and ignores replies after a stop. A page can see the nonce. It correlates replies and cannot authenticate the caption text.
+- `src/background/video-messages.ts` checks the message type and payload from the top frame. After restoring the session, the service worker checks that the sender still owns the dub before allowing a settings change, stop, subtitle export or video event.
 - `src/shared/page-settings.ts` picks the eight settings that the overlay shows. The API keys are not among them.
 - The same file names the settings that the buttons on the video may change, and their values. The background worker leaves out the rest.
 - The background worker answers the messages of the settings page and the engine only if they come from the origin of the extension.
 - `chrome.storage.local` holds the keys. The background worker closes it to content scripts at every start.
+
+## Release checks and diagnostics
+The popup and settings share a 30-minute release cache. In Help & About, a user can grant the optional `notifications` permission. With that preference and permission, `src/background/update-notifications.ts` checks GitHub Releases afresh on profile startup. A successful notification or a dismissed update banner records the version locally. Clicking the notification opens Help. The extension never downloads a ZIP on startup. The GitHub issue button opens only the template. Copy Log is separate so users can review diagnostic text locally.
+
+## Recovery during a dub
+`worker-channel.ts` shares initialization across callers. A crash, unreadable response or timeout rejects pending work and terminates that worker. The next initialization creates a fresh worker. The limits are two minutes for inference and fifteen minutes for other tasks such as model downloads. Online requests have a 30-second limit including the response body. Caption preparation skips empty translations and backs off after a transient failure. A rejected key or model pauses preparation until the configuration changes. Queued and playing caption audio follow the video speed relative to the speed at which each clip was rendered.
 
 ## Local Storage Layout (Inside Browser Sandbox)
 - **English → Persian translator (Mozilla):** part of the extension, `dist/models/en-fa/`. Git ignores the files; `npm run dev` and `npm run build` download them once and check their SHA-256
