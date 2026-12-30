@@ -181,7 +181,10 @@ export class LinePlayer {
 
   /** Holds the video until the next lines are ready. */
   waitForLines(count: number): void {
-    if (this.engine.video.videoPausedByUser) return;
+    // The first timeupdate can report a stopped player even though Start owns the
+    // loading pause. An explicit pause event above gives that control back.
+    const { videoPausedByUser, pausedVideoForSync } = this.engine.video;
+    if (videoPausedByUser && !pausedVideoForSync) return;
     if (this.engine.video.currentVideoTimeMs < this.noHoldBeforeMs) return;
     if (
       this.engine.preparer.scheduler.hasInitialBufferReady(

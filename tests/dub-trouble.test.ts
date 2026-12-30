@@ -264,6 +264,27 @@ describe('The video sends its captions again', () => {
     expect(getRequests('TRANSLATE').filter(({ text }) => text === '0')).toHaveLength(1);
   });
 
+  it('starts a video that was already paused when the person clicked Start', async () => {
+    send({
+      type: 'OFFSCREEN_START_CAPTURE',
+      streamId: 's',
+      tabId: 1,
+      settings: { ...DEFAULT_SETTINGS, ...oneVoice, autoPauseVideo: true },
+      captionsPossible: true,
+      memory: null,
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    send({
+      type: 'OFFSCREEN_VIDEO_SYNC',
+      sync: { videoId: 'v', event: 'timeupdate', currentTimeMs: 0, paused: true, playbackRate: 1 },
+    });
+    send({ type: 'OFFSCREEN_VIDEO_TRANSCRIPT', pack: transcript(short) });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(replay.video.paused).toBe(false);
+    await playTo(short, 2000);
+    expect(getSubtitles()).toEqual(['0']);
+  });
+
   it('does not resume a manual pause during initial buffering', async () => {
     await start(short, oneVoice);
     sync('pause');
