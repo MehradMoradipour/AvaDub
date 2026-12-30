@@ -10,6 +10,19 @@ const OLD_DEFAULT_MT_MODEL_ID = NLLB_MODEL_ID;
 
 export let currentSettings: AvaDubSettings = { ...DEFAULT_SETTINGS };
 let settingsLoaded = false;
+let restricted: Promise<boolean> | undefined;
+
+/** Share one browser check per worker. A transient failure can be retried on the next save. */
+export function restrictLocalStorage(): Promise<boolean> {
+  restricted ??= Promise.resolve()
+    .then(() => chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }))
+    .then(() => true)
+    .catch(() => {
+      restricted = undefined;
+      return false;
+    });
+  return restricted;
+}
 
 /** Settings from an older version can name models that are gone. */
 function migrateSettings(stored: Partial<AvaDubSettings>): Partial<AvaDubSettings> {
@@ -67,6 +80,7 @@ export async function loadSettings(): Promise<AvaDubSettings> {
 }
 
 export async function saveSettings(patch: Partial<AvaDubSettings>): Promise<AvaDubSettings> {
+  if (!(await restrictLocalStorage())) throw new Error('Cannot restrict access to local settings.');
   if (!settingsLoaded) await loadSettings();
   currentSettings = { ...currentSettings, ...patch };
   // Disable obsolete legacy DOM CC scraper (replaced by 45s Look-Ahead Transcript Engine)

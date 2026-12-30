@@ -10,7 +10,7 @@ type StorageListener = (changes: Record<string, { newValue?: unknown }>, area: s
 
 describe('Settings in an open page', () => {
   let sent: RuntimeMessage[];
-  let answers: Array<() => void>;
+  let answers: Array<(response?: { ok: boolean }) => void>;
   let changeStorage: StorageListener;
   let store: typeof import('../src/pages/common/store');
 
@@ -25,7 +25,7 @@ describe('Settings in an open page', () => {
           if (message.type === 'AVADUB_GET_STATE') {
             return Promise.resolve({ settings: DEFAULT_SETTINGS, state: null });
           }
-          return new Promise<void>((resolve) => answers.push(resolve));
+          return new Promise<{ ok: boolean } | undefined>((resolve) => answers.push(resolve));
         },
       },
       storage: {
@@ -57,6 +57,18 @@ describe('Settings in an open page', () => {
     await Promise.resolve();
     saveElsewhere({ dubVolume: 0.9 });
     expect(store.store.settings.dubVolume).toBe(0.9);
+  });
+
+  it('restores saved settings after a rejected write without undoing a newer edit', async () => {
+    store.save({ subtitleFontSize: 25 });
+    store.save({ subtitleFontSize: 26 });
+    answers[0]({ ok: false });
+    await Promise.resolve();
+    expect(store.store.settings.subtitleFontSize).toBe(26);
+    answers[1]({ ok: false });
+    await vi.waitFor(() => {
+      expect(store.store.settings.subtitleFontSize).toBe(DEFAULT_SETTINGS.subtitleFontSize);
+    });
   });
 
   it('exchanges the languages and takes a voice for the new one', () => {

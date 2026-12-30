@@ -136,7 +136,7 @@ export function handleMessage(
         await saveSettings(message.settings);
         await chrome.storage.local.set({ [AUTO_RESULT_KEY]: message.result });
         sendResponse({ ok: true });
-      })();
+      })().catch(() => sendResponse({ ok: false, error: 'Could not save Auto settings.' }));
       return;
     }
     case 'AVADUB_PRELOAD_MODELS': {
@@ -245,10 +245,9 @@ export function handleMessage(
       return;
     }
     case 'AVADUB_UPDATE_SETTINGS': {
-      void (async () => {
-        await applySettings(message.settings);
-        sendResponse({ ok: true, settings: currentSettings });
-      })();
+      void applySettings(message.settings)
+        .then(() => sendResponse({ ok: true, settings: currentSettings }))
+        .catch(() => sendResponse({ ok: false, error: 'Could not save settings.' }));
       return;
     }
     case 'AVADUB_CLEAR_LOGS': {

@@ -5,11 +5,13 @@ import { stopDubbing } from './dub-session';
 import { syncStateFromOffscreen } from './engine-page';
 import { AUTO_RESULT_KEY, handleMessage } from './messages';
 import { restoreSubtitles, sessionSubtitles } from './save-logs';
-import { loadSettings } from './settings';
+import { loadSettings, restrictLocalStorage } from './settings';
 import { startingTabId, state, updateState } from './state';
 import { registerUpdateNotifications } from './update-notifications';
 import { isVideoMessage } from './video-messages';
 
+// Restrict content-script access on wake. Settings writes and new injections require success.
+void restrictLocalStorage();
 registerUpdateNotifications();
 
 let restorePromise: Promise<void> | null = null;
@@ -43,11 +45,6 @@ chrome.tabs.onRemoved.addListener((closedTabId) => {
     }
   });
 });
-
-// The API keys are in this storage. The browser lets the video page read it unless told otherwise
-void chrome.storage.local
-  .setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' })
-  .catch((err) => console.warn('[AvaDub] Could not close the storage to web pages', err));
 
 chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse) => {
   if (typeof message?.type !== 'string') return false;

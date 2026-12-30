@@ -36,7 +36,9 @@ const COMMON_TITLE_STOPWORDS = new Set([
 /** Only YouTube pages deliver captions to the app. */
 export function isYouTubeUrl(url: string | undefined): boolean {
   if (!url || !URL.canParse(url)) return false;
-  return /(^|\.)youtube\.com$/.test(new URL(url).hostname);
+  const { protocol, hostname, port, username, password } = new URL(url);
+  return protocol === 'https:' && !port && !username && !password &&
+    /(^|\.)youtube\.com$/.test(hostname);
 }
 
 /**

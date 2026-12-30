@@ -113,9 +113,15 @@ export function swapLanguages(): void {
 
 function flush(): void {
   const sent = unsaved;
-  void send({ type: 'AVADUB_UPDATE_SETTINGS', settings: sent }).then(() => {
-    if (unsaved === sent) unsaved = {};
-  });
+  void send<{ ok: boolean }>({ type: 'AVADUB_UPDATE_SETTINGS', settings: sent })
+    .then((response) => {
+      if (unsaved !== sent) return;
+      unsaved = {};
+      if (response?.ok === false) return sync();
+    })
+    .catch(() => {
+      // The worker may have restarted. Keep any pending edit for the next save.
+    });
 }
 
 /** Loads the state, then calls `render` after every change. */

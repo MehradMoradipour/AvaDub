@@ -37,14 +37,17 @@ const makeLoose = (wanted: object) =>
 async function wakeWorker(
   stores: { local: object; session: object },
   running = true,
-  startCapture = async (_tabId: number) => ({ ok: true })
+  startCapture = async (_tabId: number) => ({ ok: true }),
+  restrictStorage?: () => Promise<void>
 ) {
   let listener: Listener | undefined;
   const sent: RuntimeMessage[] = [];
   const toTab: RuntimeMessage[] = [];
+  const local = createStorageArea(stores.local as Record<string, unknown>);
+  if (restrictStorage) local.setAccessLevel.mockImplementation(restrictStorage);
   vi.stubGlobal('chrome', {
     storage: {
-      local: createStorageArea(stores.local as Record<string, unknown>),
+      local,
       session: createStorageArea(stores.session as Record<string, unknown>),
     },
     runtime: {
@@ -310,6 +313,47 @@ describe('Background worker after the browser stopped it', () => {
     }
   });
 
+  it('blocks settings and capture until storage is restricted, but still allows stop and retry', async () => {
+    let allowed = false;
+    stores.local.avadub_settings_v1 = { speakerCount: '2' };
+    const { dispatch, sent } = await wakeWorker(stores, true, undefined, async () => {
+      if (!allowed) throw new Error('test-only storage details');
+    });
+    const update = { type: 'AVADUB_UPDATE_SETTINGS', settings: { dubVolume: 0.25 } } as const;
+    const start = { type: 'AVADUB_START_TAB', tabId: TAB, settings: DEFAULT_SETTINGS } as const;
+    const failure = await dispatch(update);
+    expect(failure).toMatchObject({ ok: false });
+    expect(JSON.stringify(failure)).not.toContain('test-only');
+    expect(await dispatch(start)).toMatchObject({ ok: false });
+    expect(await dispatch({ type: 'CONTENT_UPDATE_SETTING_PATCH', settings: { subtitleFontSize: 24 } }, TAB))
+      .toEqual({ ok: false });
+    expect(stores.local).toEqual({ avadub_settings_v1: { speakerCount: '2' } });
+    expect(sent.some(m => m.type === 'OFFSCREEN_START_CAPTURE')).toBe(false);
+    expect(chrome.scripting.executeScript).not.toHaveBeenCalled();
+    chrome.tabs.sendMessage = vi.fn().mockRejectedValue(new Error('No listener'));
+    expect(await dispatch({ type: 'AVADUB_STOP' })).toMatchObject({ ok: true });
+    expect(chrome.scripting.executeScript).not.toHaveBeenCalled();
+    expect(sent.some(m => m.type === 'OFFSCREEN_STOP_CAPTURE')).toBe(true);
+    allowed = true;
+    expect(await dispatch(start)).toMatchObject({ ok: true });
+    expect(await dispatch(update)).toMatchObject({ ok: true, settings: { dubVolume: 0.25 } });
+  });
+
+  it('waits for one pending storage restriction and lets a stop cancel that start', async () => {
+    let unlock!: () => void;
+    const pending = new Promise<void>(resolve => { unlock = resolve; });
+    const { dispatch, sent } = await wakeWorker(stores, true, undefined, () => pending);
+    const start = dispatch({ type: 'AVADUB_START_TAB', tabId: TAB, settings: DEFAULT_SETTINGS });
+    await flush();
+    expect(stores.local).toEqual({});
+    expect(chrome.storage.local.setAccessLevel).toHaveBeenCalledOnce();
+    await dispatch({ type: 'AVADUB_STOP' });
+    unlock();
+    await start;
+    expect(sent.some(m => m.type === 'OFFSCREEN_START_CAPTURE')).toBe(false);
+    expect(chrome.scripting.executeScript).not.toHaveBeenCalled();
+  });
+
   it('never gives an API key to the video page', async () => {
     const keys = {
       geminiApiKey: 'secret-1',
@@ -361,7 +405,10 @@ describe('Background worker after the browser stopped it', () => {
       { type: 'CONTENT_VIDEO_TRANSCRIPT', pack: { ...pack, cues: [null] } },
       { type: 'CONTENT_VIDEO_TRANSCRIPT', pack: { ...pack, cues: [{ ...pack.cues[0], endMs: -1 }] } },
     ]) await dispatch(bad as RuntimeMessage, TAB);
-    await dispatch({ type: 'CONTENT_VIDEO_TRANSCRIPT', pack }, TAB, 'https://other.invalid');
+    for (const url of ['https://other.invalid', 'http://www.youtube.com/', 'ftp://youtube.com/',
+      'https://www.youtube.com:8443/', 'https://example.org@www.youtube.com/']) {
+      await dispatch({ type: 'CONTENT_VIDEO_TRANSCRIPT', pack }, TAB, url);
+    }
     await dispatch({ type: 'CONTENT_VIDEO_TRANSCRIPT', pack }, TAB);
     await flush();
     expect(sent.filter(m => m.type === 'OFFSCREEN_VIDEO_TRANSCRIPT')).toHaveLength(1);

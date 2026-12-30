@@ -187,5 +187,11 @@ export async function applySettings(patch: Partial<AvaDubSettings>): Promise<voi
 
 /** The number of speakers belongs to one video, so the next video starts with 'auto'. */
 export async function resetSpeakerCount(): Promise<void> {
-  if (currentSettings.speakerCount !== 'auto') await applySettings({ speakerCount: 'auto' });
+  if (currentSettings.speakerCount === 'auto') return;
+  // Stopping capture and navigating must still work if storage is unavailable.
+  try {
+    await applySettings({ speakerCount: 'auto' });
+  } catch {
+    console.warn('[AvaDub] Could not reset the speaker count');
+  }
 }

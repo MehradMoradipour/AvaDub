@@ -82,6 +82,10 @@ describe('Toolbar popup', () => {
 
   it('knows which pages can have captions', () => {
     expect(isYouTubeUrl('https://www.youtube.com/watch?v=abc')).toBe(true);
+    expect(isYouTubeUrl('https://m.youtube.com/watch?v=abc')).toBe(true);
+    expect(isYouTubeUrl('https://youtube.com:443/watch?v=abc')).toBe(true);
+    expect(isYouTubeUrl('https://youtube.com.example.org/')).toBe(false);
+    expect(isYouTubeUrl('http://www.youtube.com/watch?v=abc')).toBe(false);
     expect(isYouTubeUrl('https://example.com/?next=youtube.com')).toBe(false);
     expect(isYouTubeUrl('https://notyoutube.com/')).toBe(false);
     expect(isYouTubeUrl(undefined)).toBe(false);

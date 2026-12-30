@@ -9,6 +9,7 @@ import {
   type TranslationLog,
 } from '../shared/logs/translation-log';
 import type { SubtitlePayload } from '../shared/types';
+import { restrictLocalStorage } from './settings';
 
 const SUBTITLES_KEY = 'avadub_session_subtitles_v1';
 
@@ -30,6 +31,7 @@ let sessionLogWrite: Promise<void> = Promise.resolve();
 export function saveSessionRecord(record: SessionRecord): void {
   sessionLogWrite = sessionLogWrite
     .then(async () => {
+      if (!(await restrictLocalStorage())) return;
       const stored = await chrome.storage.local.get(SESSION_LOG_STORAGE_KEY);
       const list = (stored[SESSION_LOG_STORAGE_KEY] as SessionRecord[] | undefined) ?? [];
       await chrome.storage.local.set({
@@ -43,6 +45,7 @@ export function saveSessionRecord(record: SessionRecord): void {
 
 /** Keeps the last log for the model comparison and writes it to the download folder. */
 export async function saveTranslationLog(log: TranslationLog): Promise<void> {
+  if (!(await restrictLocalStorage())) return;
   await chrome.storage.local.set({ [TRANSLATION_LOG_STORAGE_KEY]: log });
   // The settings page asks for this permission when developer mode is switched on
   if (!(await chrome.permissions.contains({ permissions: ['downloads'] }))) return;

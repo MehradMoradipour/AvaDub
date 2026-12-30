@@ -1,6 +1,6 @@
 import { isYouTubeUrl } from '../shared/captions/transcript';
 import type { RuntimeMessage } from '../shared/messages';
-import { currentSettings } from './settings';
+import { currentSettings, restrictLocalStorage } from './settings';
 import { captureGeneration } from './state';
 
 export async function notifyContentTab(tabId: number, msg: RuntimeMessage): Promise<void> {
@@ -8,7 +8,7 @@ export async function notifyContentTab(tabId: number, msg: RuntimeMessage): Prom
   try {
     await chrome.tabs.sendMessage(tabId, msg);
   } catch {
-    if (generation !== captureGeneration) return;
+    if (!(await restrictLocalStorage()) || generation !== captureGeneration) return;
     try {
       await chrome.scripting.executeScript({
         target: { tabId },
