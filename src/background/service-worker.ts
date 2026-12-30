@@ -6,7 +6,7 @@ import { syncStateFromOffscreen } from './engine-page';
 import { AUTO_RESULT_KEY, handleMessage } from './messages';
 import { restoreSubtitles, sessionSubtitles } from './save-logs';
 import { loadSettings, restrictLocalStorage } from './settings';
-import { startingTabId, state, updateState } from './state';
+import { captureGeneration, startingTabId, state, updateState } from './state';
 import { registerUpdateNotifications } from './update-notifications';
 import { isVideoMessage } from './video-messages';
 
@@ -37,6 +37,18 @@ function whenRestored(): Promise<void> {
   });
   return restorePromise;
 }
+
+// A paused video sends no more time updates, and there may be no open extension page.
+chrome.tabCapture.onStatusChanged.addListener(({ tabId, status }) => {
+  if (status !== 'stopped' && status !== 'error') return;
+  const generation = captureGeneration;
+  void whenRestored().then(() => {
+    if (generation !== captureGeneration || startingTabId !== null) return;
+    const coldWake = generation === 0 && state.activeTabId === null;
+    if (!coldWake && state.activeTabId !== tabId) return;
+    return syncStateFromOffscreen(tabId);
+  });
+});
 
 chrome.tabs.onRemoved.addListener((closedTabId) => {
   void whenRestored().then(() => {

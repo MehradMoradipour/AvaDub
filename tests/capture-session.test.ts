@@ -132,6 +132,25 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it('retains the snapshot across a sleeping receiver without retrying silent meters', async () => {
+  const { report } = (globalThis as unknown as { __avadubEngine: Engine }).__avadubEngine;
+  const sent: RuntimeMessage[] = [];
+  chrome.runtime.sendMessage = (async (message: RuntimeMessage) => {
+    sent.push(message);
+    if (sent.length === 1) throw new Error('No receiver');
+  }) as typeof chrome.runtime.sendMessage;
+  report.setStatus('listening');
+  await flush();
+  expect(controller.getStateSnapshot().status).toBe('listening');
+  report.emitAudioLevel(0);
+  for (let i = 0; i < 50; i++) {
+    await vi.advanceTimersByTimeAsync(200);
+    report.emitAudioLevel(0);
+  }
+  expect(sent).toHaveLength(2);
+  expect(sent.at(-1)).toEqual({ type: 'OFFSCREEN_STATE_EVENT', state: { audioLevel: 0 } });
+});
+
 it('publishes the new owner before acknowledging capture, even with no popup', async () => {
   await start(11);
   messages.length = 0;

@@ -51,6 +51,12 @@ export function endStart(generation: number): void {
   if (generation === captureGeneration) startingTabId = null;
 }
 
+/** A cold worker discovers the owner. After a local Start or Stop, it already knows it. */
+export function isStaleCapture(snapshot: Partial<ExtensionStateSnapshot>): boolean {
+  if (captureGeneration === 0 || !snapshot.isRunning) return false;
+  return snapshot.activeTabId !== (startingTabId ?? state.activeTabId);
+}
+
 let lastBadgeKey = '';
 
 export function updateBadge(isRunning: boolean, isDownloading = false): void {

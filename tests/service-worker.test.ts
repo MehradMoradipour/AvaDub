@@ -41,6 +41,7 @@ async function wakeWorker(
   restrictStorage?: () => Promise<void>
 ) {
   let listener: Listener | undefined;
+  let onCapture: ((event: { tabId: number; status: string }) => void) | undefined;
   const sent: RuntimeMessage[] = [];
   const toTab: RuntimeMessage[] = [];
   const local = createStorageArea(stores.local as Record<string, unknown>);
@@ -65,6 +66,7 @@ async function wakeWorker(
       },
     },
     tabCapture: {
+      onStatusChanged: { addListener: (fn: typeof onCapture) => (onCapture = fn) },
       getMediaStreamId: (_options: unknown, reply: (id: string) => void) => reply('stream'),
     },
     tabs: {
@@ -87,7 +89,11 @@ async function wakeWorker(
       const waits = listener!(message, { id: 'avadub', frameId: 0, url, ...(tabId && { tab: { id: tabId } }) }, resolve);
       if (!waits) resolve(undefined);
     });
-  return { dispatch, sent, toTab };
+  const captureEnded = async (tabId: number) => {
+    onCapture?.({ tabId, status: 'stopped' });
+    await flush();
+  };
+  return { dispatch, sent, toTab, captureEnded };
 }
 
 const subtitle = (id: string) => ({
@@ -149,6 +155,132 @@ describe('Background worker after the browser stopped it', () => {
 
     answers.push(Promise.reject(new Error('The hidden page is gone')));
     expect(await start()).toMatchObject({ ok: false, error: 'The hidden page is gone' });
+  });
+
+  it('clears the starting overlay and badge when the capture channel rejects', async () => {
+    const { dispatch, toTab } = await wakeWorker(stores, true, async () => {
+      throw new Error('Channel closed');
+    });
+    const result = await dispatch({ type: 'AVADUB_START_TAB', tabId: TAB, settings: DEFAULT_SETTINGS });
+    expect(result).toEqual({ ok: false, error: 'Channel closed' });
+    expect(toTab.at(-1)?.type).toBe('CONTENT_CLEAR_SUBTITLE');
+    expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({ text: '' });
+    const { state } = await import('../src/background/state');
+    expect(state).toMatchObject({ status: 'error', activeTabId: null, isRunning: false });
+  });
+
+  it('clears a lost engine once, preserves the export and ignores another tab ending', async () => {
+    const { dispatch, toTab, captureEnded } = await wakeWorker(stores);
+    await dispatch({ type: 'AVADUB_GET_STATE' });
+    await dispatch(subtitle('saved'));
+    await dispatch({ type: 'OFFSCREEN_STATE_EVENT', state: { audioLevel: 0.8 } });
+    chrome.runtime.getContexts = vi.fn().mockResolvedValue([]);
+    await captureEnded(TAB + 1);
+    expect(toTab.at(-1)?.type).toBe('CONTENT_SHOW_SUBTITLE');
+    await captureEnded(TAB);
+    expect(toTab.at(-1)?.type).toBe('CONTENT_CLEAR_SUBTITLE');
+    expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({ text: '' });
+    expect(await dispatch({ type: 'AVADUB_GET_STATE' })).toMatchObject({
+      state: { isRunning: false, activeTabId: null, status: 'idle', audioLevel: 0 },
+    });
+    expect(await dispatch({ type: 'AVADUB_EXPORT_SUBTITLES' })).toMatchObject({
+      subtitles: [{ id: 'saved' }],
+    });
+    expect(toTab.filter(m => m.type === 'CONTENT_CLEAR_SUBTITLE')).toHaveLength(1);
+  });
+
+  it('removes a stale badge on cold wake without injecting a script into a missing tab', async () => {
+    const { captureEnded } = await wakeWorker(stores, false);
+    chrome.tabs.sendMessage = vi.fn().mockRejectedValue(new Error('Tab closed'));
+    await captureEnded(TAB);
+    expect(chrome.action.setBadgeText).toHaveBeenCalledWith({ text: '' });
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(TAB, { type: 'CONTENT_CLEAR_SUBTITLE' });
+    expect(chrome.scripting.executeScript).not.toHaveBeenCalled();
+  });
+
+  it('does not let a delayed engine snapshot undo Stop', async () => {
+    const { dispatch } = await wakeWorker(stores);
+    await dispatch({ type: 'AVADUB_GET_STATE' });
+    let reply!: (result: object) => void;
+    const held = new Promise<object>(resolve => { reply = resolve; });
+    chrome.runtime.sendMessage = vi.fn().mockReturnValueOnce(held).mockResolvedValue({ ok: true });
+    const pending = dispatch({ type: 'AVADUB_GET_STATE' });
+    await flush();
+    await dispatch({ type: 'AVADUB_STOP' });
+    reply({ ok: true, state: { isRunning: true, activeTabId: TAB } });
+    expect(await pending).toMatchObject({ state: { isRunning: false, activeTabId: null } });
+    expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({ text: '' });
+  });
+
+  it('ignores a delayed running event after Stop and after switching tabs', async () => {
+    const { dispatch, toTab } = await wakeWorker(stores);
+    const late = {
+      type: 'OFFSCREEN_STATE_EVENT',
+      state: { isRunning: true, activeTabId: TAB, lastError: null },
+    } as const;
+    await dispatch({ type: 'AVADUB_STOP' });
+    await dispatch(late);
+    await flush();
+    expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({ text: '' });
+    await dispatch({ type: 'AVADUB_START_TAB', tabId: TAB + 1, settings: DEFAULT_SETTINGS });
+    await dispatch(late);
+    await dispatch(subtitle('stale'));
+    await dispatch({ ...subtitle('fresh'), tabId: TAB + 1 });
+    const result = await dispatch({ type: 'AVADUB_EXPORT_SUBTITLES' });
+    expect(result).toMatchObject({ subtitles: [{ id: 'fresh' }] });
+    expect(toTab.filter(m => m.type === 'CONTENT_SHOW_SUBTITLE')).toHaveLength(1);
+  });
+
+  it('forwards playback controls only to the current session', async () => {
+    const { dispatch, toTab } = await wakeWorker(stores);
+    const control = { type: 'OFFSCREEN_VIDEO_CONTROL', action: 'play', tabId: TAB } as const;
+    await dispatch(control);
+    await dispatch({ ...control, tabId: TAB + 1 });
+    await dispatch({ type: 'AVADUB_STOP' });
+    await dispatch(control);
+    expect(toTab.filter(m => m.type === 'CONTENT_VIDEO_CONTROL')).toHaveLength(1);
+  });
+
+  it('keeps a live engine on a transient send failure and clears a missing one', async () => {
+    const { dispatch, toTab } = await wakeWorker(stores);
+    await dispatch({ type: 'AVADUB_GET_STATE' });
+    const sync = {
+      videoId: 'abc', currentTimeMs: 1000, paused: false, playbackRate: 1, event: 'timeupdate' as const,
+    };
+    chrome.runtime.sendMessage = vi.fn().mockRejectedValue(new Error('Channel closed'));
+    await dispatch({ type: 'CONTENT_VIDEO_SYNC', sync }, TAB);
+    await flush();
+    expect(toTab).toHaveLength(0);
+    chrome.runtime.getContexts = vi.fn().mockResolvedValue([]);
+    await dispatch({ type: 'CONTENT_VIDEO_SYNC', sync }, TAB);
+    await flush();
+    expect(toTab).toEqual([{ type: 'CONTENT_CLEAR_SUBTITLE' }]);
+  });
+
+  it('does not show Starting if Stop arrived while the content script was loading', async () => {
+    const { dispatch } = await wakeWorker(stores);
+    await dispatch({ type: 'AVADUB_GET_STATE' });
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const send = vi.fn().mockReturnValueOnce(pending).mockResolvedValue(undefined);
+    chrome.tabs.sendMessage = send;
+    const start = dispatch({ type: 'AVADUB_START_TAB', tabId: TAB, settings: DEFAULT_SETTINGS });
+    await flush();
+    expect(send).toHaveBeenCalledOnce();
+    await dispatch({ type: 'AVADUB_STOP' });
+    release();
+    await start;
+    expect(send).toHaveBeenLastCalledWith(TAB, { type: 'CONTENT_CLEAR_SUBTITLE' });
+  });
+
+  it('clears the previous overlay when a new tab starts without a separate Stop', async () => {
+    const { dispatch } = await wakeWorker(stores);
+    await dispatch({ type: 'AVADUB_GET_STATE' });
+    const send = vi.fn().mockResolvedValue(undefined);
+    chrome.tabs.sendMessage = send;
+    await dispatch({ type: 'AVADUB_START_TAB', tabId: TAB + 1, settings: DEFAULT_SETTINGS });
+    expect(send).toHaveBeenCalledWith(TAB, { type: 'CONTENT_CLEAR_SUBTITLE' });
+    expect(send).not.toHaveBeenCalledWith(TAB + 1, { type: 'CONTENT_CLEAR_SUBTITLE' });
   });
 
   it('still forwards the video position of the running tab', async () => {

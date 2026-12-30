@@ -8,6 +8,8 @@ export async function notifyContentTab(tabId: number, msg: RuntimeMessage): Prom
   try {
     await chrome.tabs.sendMessage(tabId, msg);
   } catch {
+    // A closed or navigated tab has no overlay left to remove.
+    if (msg.type === 'CONTENT_CLEAR_SUBTITLE') return;
     if (!(await restrictLocalStorage()) || generation !== captureGeneration) return;
     try {
       await chrome.scripting.executeScript({

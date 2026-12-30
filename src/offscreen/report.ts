@@ -45,7 +45,9 @@ export class Report {
     void chrome.runtime.sendMessage({
       type: 'OFFSCREEN_STATE_EVENT',
       state: partial,
-    } satisfies RuntimeMessage);
+    } satisfies RuntimeMessage).catch(() => {
+      // The worker can disconnect mid-update. On wake it reads the latest snapshot.
+    });
   }
 
   setStatus(status: SessionStatus, detail = ''): void {

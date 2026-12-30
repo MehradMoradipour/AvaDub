@@ -103,6 +103,51 @@ test('ends in the last state after many quick clicks on Stop and Start', async (
   expect((await app.getState()).state.isRunning).toBe(false);
 });
 
+test('cleans up a lost offscreen document without a popup and can start again', async ({ app }) => {
+  await app.openVideo();
+  await app.startDub(1);
+  const badge = () => app.browser.background.evaluate(() => chrome.action.getBadgeText({}));
+  // Chromium can retain a stopped entry even after the document is gone.
+  // Keep pending and error entries visible so neither can pass as a clean stop.
+  const captures = () => app.browser.background.evaluate(() =>
+    new Promise<string[]>(resolve =>
+      chrome.tabCapture.getCapturedTabs(tabs =>
+        resolve(tabs.map(tab => tab.status).filter(status => status !== 'stopped'))
+      )
+    )
+  );
+  expect(await captures()).toEqual(['active']);
+  expect(await badge()).toBe('LIVE');
+  expect((await app.getOverlay()).isBarVisible).toBe(true);
+  // Neither settings nor the popup should have to poll for the loss to be noticed.
+  await app.settings.goto('about:blank');
+  await app.video.evaluate(() => document.querySelector('video')!.pause());
+  await app.browser.background.evaluate(() => chrome.offscreen.closeDocument());
+  await expect.poll(badge).toBe('');
+  await expect.poll(captures).toEqual([]);
+  await expect.poll(() => app.getOverlay()).toMatchObject({
+    isBoxVisible: false,
+    isBarVisible: false,
+  });
+  expect(await app.isVideoPaused()).toBe(true);
+
+  await app.openSettings();
+  expect((await app.getState()).state).toMatchObject({
+    isRunning: false,
+    activeTabId: null,
+    audioLevel: 0,
+  });
+  await app.video.evaluate(() => document.querySelector('video')!.play());
+  await app.startDub(1);
+  await app.attachRecorder();
+  await app.waitForClips();
+  expect(await captures()).toEqual(['active']);
+  expect((await app.getOverlay()).translated).toMatch(/[\u0600-\u06FF]{3}/);
+  await app.send({ type: 'AVADUB_STOP' });
+  await expect.poll(captures).toEqual([]);
+  expect(await badge()).toBe('');
+});
+
 test('goes on after the browser stopped the background worker', async ({ app }) => {
   await app.openVideo();
   await app.startDub(1);

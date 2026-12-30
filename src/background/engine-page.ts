@@ -1,7 +1,16 @@
 import type { RuntimeMessage } from '../shared/messages';
 import { type ExtensionStateSnapshot, mergeAuto } from '../shared/types';
 import { loadSettings } from './settings';
-import { state, updateBadge, updateState } from './state';
+import {
+  beginGeneration,
+  captureGeneration,
+  isStaleCapture,
+  startingTabId,
+  state,
+  updateBadge,
+  updateState,
+} from './state';
+import { notifyContentTab } from './video-tab';
 
 const OFFSCREEN_PATH = 'offscreen.html';
 
@@ -45,29 +54,41 @@ async function createOffscreenDocument(): Promise<void> {
  * Syncs authoritative live state from the persistent Offscreen Document
  * in case the MV3 Service Worker woke up from idle sleep.
  */
-export async function syncStateFromOffscreen(): Promise<void> {
-  if (!(await hasOffscreenDocument())) {
-    if (state.isRunning || state.isDownloading) {
-      updateState({
-        isRunning: false,
-        isDownloading: false,
-        activeTabId: null,
-        status: 'idle',
-        statusDetail: '',
-      });
-      updateBadge(false, false);
-    }
-    return;
-  }
-
+export async function syncStateFromOffscreen(endedTabId?: number): Promise<void> {
+  const generation = captureGeneration;
+  // Start owns the state while it replaces the previous stream and possibly the document.
+  if (startingTabId !== null) return;
   try {
+    const exists = await hasOffscreenDocument();
+    if (generation !== captureGeneration) return;
+    if (!exists) {
+      // On a cold wake only the capture event still knows which tab has the overlay.
+      const tabId = state.activeTabId ?? endedTabId;
+      if (state.isRunning || state.isDownloading || tabId !== undefined) {
+        beginGeneration(null);
+        updateState({
+          isRunning: false,
+          isDownloading: false,
+          activeTabId: null,
+          status: 'idle',
+          statusDetail: '',
+          audioLevel: 0,
+          telemetry: { ...state.telemetry, step: 'idle', modelsMemoryState: 'unloaded' },
+        });
+      }
+      updateBadge(false, false);
+      if (tabId !== undefined) await notifyContentTab(tabId, { type: 'CONTENT_CLEAR_SUBTITLE' });
+      return;
+    }
+
     const res = (await chrome.runtime.sendMessage({
       type: 'OFFSCREEN_GET_STATE',
     } satisfies RuntimeMessage)) as {
       ok?: boolean;
       state?: Partial<ExtensionStateSnapshot>;
     };
-    if (res?.ok && res.state) {
+    if (generation !== captureGeneration) return;
+    if (res?.ok && res.state && !isStaleCapture(res.state)) {
       updateState({
         ...res.state,
         auto: mergeAuto(state.auto, res.state.auto),

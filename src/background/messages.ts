@@ -17,11 +17,28 @@ import {
   storeSubtitles,
 } from './save-logs';
 import { currentSettings, loadSettings, saveSettings } from './settings';
-import { startingTabId, state, updateBadge, updateState } from './state';
+import {
+  captureGeneration,
+  isStaleCapture,
+  startingTabId,
+  state,
+  updateBadge,
+  updateState,
+} from './state';
 import { notifyContentTab } from './video-tab';
 
 /** Last result of Auto, kept over a restart of the browser. */
 export const AUTO_RESULT_KEY = 'avadub_auto_result_v2';
+
+/** A closed message channel can be temporary. Confirm loss before clearing the video. */
+async function forwardToEngine(message: RuntimeMessage): Promise<void> {
+  const generation = captureGeneration;
+  try {
+    await chrome.runtime.sendMessage(message);
+  } catch {
+    if (generation === captureGeneration) await syncStateFromOffscreen();
+  }
+}
 
 export function handleMessage(
   message: RuntimeMessage,
@@ -276,6 +293,7 @@ export function handleMessage(
       return;
     }
     case 'OFFSCREEN_STATE_EVENT': {
+      if (isStaleCapture(message.state)) return;
       updateState({
         ...message.state,
         auto: mergeAuto(state.auto, message.state.auto),
@@ -301,6 +319,7 @@ export function handleMessage(
       return;
     }
     case 'OFFSCREEN_VIDEO_CONTROL': {
+      if (message.tabId !== (startingTabId ?? state.activeTabId)) return;
       void notifyContentTab(message.tabId, {
         type: 'CONTENT_VIDEO_CONTROL',
         action: message.action,
@@ -329,10 +348,10 @@ export function handleMessage(
     case 'CONTENT_VIDEO_TRANSCRIPT': {
       const senderTabId = sender.tab?.id;
       if (state.isRunning && senderTabId !== undefined && senderTabId === state.activeTabId) {
-        void chrome.runtime.sendMessage({
+        void forwardToEngine({
           type: 'OFFSCREEN_VIDEO_TRANSCRIPT',
           pack: message.pack,
-        } satisfies RuntimeMessage);
+        });
       }
       return;
     }
@@ -340,12 +359,14 @@ export function handleMessage(
       const senderTabId = sender.tab?.id;
       if (state.isRunning && senderTabId !== undefined && senderTabId === state.activeTabId) {
         void (async () => {
+          const generation = captureGeneration;
           const memory = message.sync.event === 'navigate' ? await readDeviceMemory() : undefined;
-          await chrome.runtime.sendMessage({
+          if (generation !== captureGeneration || senderTabId !== state.activeTabId) return;
+          await forwardToEngine({
             type: 'OFFSCREEN_VIDEO_SYNC',
             sync: message.sync,
             memory,
-          } satisfies RuntimeMessage);
+          });
         })();
         if (message.sync.event === 'navigate') void resetSpeakerCount();
       }
@@ -359,10 +380,10 @@ export function handleMessage(
         senderTabId !== undefined &&
         senderTabId === state.activeTabId
       ) {
-        void chrome.runtime.sendMessage({
+        void forwardToEngine({
           type: 'OFFSCREEN_YT_CAPTION',
           text: message.text,
-        } satisfies RuntimeMessage);
+        });
       }
       return;
     }

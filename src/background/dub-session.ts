@@ -17,6 +17,7 @@ import {
 import { getTabStreamId, isYouTubeTab, notifyContentTab, requestCaptions } from './video-tab';
 
 async function acquireCleanStreamId(tabId: number, generation: number): Promise<string | null> {
+  const previousTab = state.activeTabId;
   // Always stop any stale capture first so Chrome never throws "active stream"
   if (await hasOffscreenDocument()) {
     if (generation !== captureGeneration) return null;
@@ -29,6 +30,10 @@ async function acquireCleanStreamId(tabId: number, generation: number): Promise<
     }
   }
 
+  // Starting on another tab can replace the old stream without an explicit Stop.
+  if (previousTab !== null && previousTab !== tabId && generation === captureGeneration) {
+    await notifyContentTab(previousTab, { type: 'CONTENT_CLEAR_SUBTITLE' });
+  }
   if (generation !== captureGeneration) return null;
   try {
     return await getTabStreamId(tabId);
@@ -82,6 +87,7 @@ async function startTabDubbing(
     type: 'CONTENT_UPDATE_SETTINGS',
     settings: pickPageSettings(currentSettings),
   });
+  if (generation !== captureGeneration) return;
   await notifyContentTab(tabId, {
     type: 'CONTENT_SHOW_STATUS',
     status: 'starting',
@@ -92,26 +98,32 @@ async function startTabDubbing(
   // Returns immediately once capture starts; model loading streams progress via OFFSCREEN_STATE_EVENT
   const memory = await readDeviceMemory();
   if (generation !== captureGeneration) return;
-  const response = (await chrome.runtime.sendMessage({
+  const response: { ok?: boolean; error?: string } | undefined = await chrome.runtime.sendMessage({
     type: 'OFFSCREEN_START_CAPTURE',
     streamId,
     tabId,
     settings: currentSettings,
     captionsPossible,
     memory,
-  } satisfies RuntimeMessage)) as { ok?: boolean; error?: string };
+  } satisfies RuntimeMessage).catch((err: unknown) => ({
+    ok: false,
+    error: err instanceof Error ? err.message : String(err),
+  }));
 
   if (generation !== captureGeneration) return;
   if (!response?.ok) {
+    const error = response?.error || 'Failed to start local AI pipeline';
     updateState({
       isRunning: false,
       activeTabId: null,
       status: 'error',
-      lastError: response?.error || 'Failed to start local AI pipeline',
+      statusDetail: '',
+      audioLevel: 0,
+      lastError: error,
     });
-    updateBadge(false, false);
+    updateBadge(false, state.isDownloading);
     await notifyContentTab(tabId, { type: 'CONTENT_CLEAR_SUBTITLE' });
-    throw new Error(state.lastError ?? 'Start failed');
+    throw new Error(error);
   }
 
   await requestCaptions(tabId);
