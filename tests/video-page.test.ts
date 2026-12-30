@@ -70,6 +70,28 @@ describe('The page side on YouTube', () => {
     tell({ type: 'CONTENT_REQUEST_TRANSCRIPT', sourceLang: 'en' });
   };
 
+  it('only follows the current video after switching, removing and restoring players', async () => {
+    startDub();
+    const first = document.querySelector('video')!;
+    const second = document.createElement('video');
+    second.currentTime = 31;
+    first.replaceWith(second);
+    await vi.advanceTimersByTimeAsync(350);
+    first.dispatchEvent(new Event('seeked'));
+    second.dispatchEvent(new Event('seeked'));
+    second.remove();
+    await vi.advanceTimersByTimeAsync(350);
+    second.dispatchEvent(new Event('seeked'));
+    document.body.append(first);
+    await vi.advanceTimersByTimeAsync(350);
+    first.dispatchEvent(new Event('seeked'));
+    tell({ type: 'CONTENT_CLEAR_SUBTITLE' });
+    startDub();
+    first.dispatchEvent(new Event('seeked'));
+    expect(getSyncs().filter(s => s.event === 'seeked').map(s => s.currentTimeMs))
+      .toEqual([31000, 12000, 12000]);
+  });
+
   it('tells the engine about the next video once, and asks for its captions', async () => {
     const asked = vi.spyOn(window, 'postMessage');
     startDub();

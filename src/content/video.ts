@@ -8,26 +8,21 @@ export function setSessionActive(isActive: boolean): void {
 }
 
 let boundVideoEl: HTMLVideoElement | null = null;
+let videoListeners: AbortController | null = null;
 let lastSyncEmitAt = 0;
 let syncPollerId: number | null = null;
 
 export function safeSendMessage(msg: RuntimeMessage): void {
   try {
     if (typeof chrome === 'undefined' || !chrome.runtime?.id || !chrome.runtime?.sendMessage) {
-      if (syncPollerId !== null) {
-        window.clearInterval(syncPollerId);
-        syncPollerId = null;
-      }
+      stopVideoSyncPoller();
       isSessionActiveOnTab = false;
       return;
     }
     void chrome.runtime.sendMessage(msg).catch(() => {});
   } catch {
     // Extension was reloaded ("Extension context invalidated") — stop stale content timers cleanly
-    if (syncPollerId !== null) {
-      window.clearInterval(syncPollerId);
-      syncPollerId = null;
-    }
+    stopVideoSyncPoller();
     isSessionActiveOnTab = false;
   }
 }
@@ -71,26 +66,38 @@ export function emitVideoSync(video: HTMLVideoElement, event: VideoSyncPayload['
   });
 }
 
+function unbindVideo(): void {
+  videoListeners?.abort();
+  videoListeners = null;
+  boundVideoEl = null;
+}
+
 export function bindPrimaryVideoSync(): void {
   const video = getPrimaryVideo();
-  if (!video || video === boundVideoEl) return;
+  if (video === boundVideoEl) return;
+  unbindVideo();
+  if (!video) return;
   boundVideoEl = video;
+  videoListeners = new AbortController();
+  const { signal } = videoListeners;
 
-  video.addEventListener('timeupdate', () => emitVideoSync(video, 'timeupdate'));
+  video.addEventListener('timeupdate', () => emitVideoSync(video, 'timeupdate'), { signal });
   video.addEventListener('pause', () => {
     if (video.dataset.avadubPaused !== '1') {
       emitVideoSync(video, 'pause');
     }
-  });
+  }, { signal });
   video.addEventListener('play', () => {
     delete video.dataset.avadubPaused;
     emitVideoSync(video, 'play');
-  });
-  video.addEventListener('seeked', () => emitVideoSync(video, 'seeked'));
-  video.addEventListener('ratechange', () => emitVideoSync(video, 'ratechange'));
+  }, { signal });
+  video.addEventListener('seeked', () => emitVideoSync(video, 'seeked'), { signal });
+  video.addEventListener('ratechange', () => emitVideoSync(video, 'ratechange'), { signal });
 }
 
 export function stopVideoSyncPoller(): void {
+  unbindVideo();
+  lastSyncEmitAt = 0;
   if (syncPollerId !== null) {
     window.clearInterval(syncPollerId);
     syncPollerId = null;
