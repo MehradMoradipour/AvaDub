@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { sessionForExport } from '../src/shared/logs/support-report';
 import {
   describeBrowser,
   type SessionInfo,
@@ -17,6 +18,24 @@ const INFO: SessionInfo = {
 };
 
 describe('Session log', () => {
+  it('exports measurements without private fields from earlier sessions', () => {
+    const old = {
+      ...new SessionRecorder(INFO, 1000).toRecord(true, 4000),
+      id: 'private-video', title: 'private-title',
+      device: { ...INFO.device, userAgent: 'private-agent' },
+      models: { hearing: 'private-org/private-model', translation: 'firefox-en-fa', voice: 'off' },
+      errors: ['api: provider echoed private-speech', 'private-key'],
+      translationMs: { count: 2, p50: 300, p95: 800, extra: 'private-text' },
+    };
+    const exported = sessionForExport(old);
+    expect(JSON.stringify(exported)).not.toContain('private-');
+    expect(exported.errors).toEqual(['api', 'other']);
+    expect(exported.models).toEqual({ hearing: 'custom', translation: 'firefox-en-fa', voice: 'off' });
+    expect(exported.translationMs).toEqual({ count: 2, p50: 300, p95: 800 });
+    expect(exported.durationSec).toBe(3);
+    expect(old.errors[0]).toContain('private-speech');
+  });
+
   it('summarizes timings with the middle value and the slowest 5 percent', () => {
     expect(summarize([])).toEqual({ count: 0, p50: 0, p95: 0 });
     expect(summarize([30, 10, 20])).toEqual({ count: 3, p50: 20, p95: 30 });

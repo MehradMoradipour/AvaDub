@@ -1,6 +1,7 @@
 /** What the popup and the panes of the settings page share. */
 import { getTranslations, type Translations } from '../../shared/i18n';
-import { buildGitHubIssueUrl, formatLogsAsReport } from '../../shared/logs/logger';
+import { buildGitHubIssueUrl } from '../../shared/logs/logger';
+import { formatLogsAsReport } from '../../shared/logs/support-report';
 import type { RuntimeMessage } from '../../shared/messages';
 import { getAppVersion } from '../../shared/version';
 import { redraw, send, store, sync } from './store';
@@ -121,6 +122,7 @@ function getReport(): string {
   return formatLogsAsReport({
     version: getAppVersion(),
     browserUA: navigator.userAgent,
+    isBrave: 'brave' in navigator,
     webgpu: Boolean(state?.hardware?.hasWebGPU),
     autoMode: settings.autoMode,
     asrModel: settings.asrModelId,

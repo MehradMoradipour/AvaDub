@@ -1,5 +1,6 @@
 import { getTranslations } from '../../shared/i18n';
 import { SESSION_LOG_STORAGE_KEY, type SessionRecord } from '../../shared/logs/session-log';
+import { sessionForExport } from '../../shared/logs/support-report';
 import { describeStatus } from '../../shared/status-text';
 import { getToday, renderLive, saveFile } from '../common/live';
 import { element, hasChanged, onClick, run, showNote, text } from '../common/page';
@@ -74,7 +75,7 @@ async function saveSessions(): Promise<void> {
     showNote(text().noSessions);
     return;
   }
-  const content = JSON.stringify(sessions, null, 2);
+  const content = JSON.stringify(sessions.map(sessionForExport), null, 2);
   saveFile(content, 'application/json', `avadub-sessions-${getToday()}.json`);
 }
 

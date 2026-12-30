@@ -2,10 +2,10 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   buildGitHubIssueUrl,
-  formatLogsAsReport,
   RingLogger,
   sanitizeLogText,
 } from '../src/shared/logs/logger';
+import { formatLogsAsReport } from '../src/shared/logs/support-report';
 import { stripRepetitionLoops } from '../src/shared/persian/persian';
 
 describe('Diagnostic ring logger, redaction, and anti-loop filter', () => {
@@ -46,6 +46,27 @@ describe('Diagnostic ring logger, redaction, and anti-loop filter', () => {
     const form = readFileSync('.github/ISSUE_TEMPLATE/bug_report.yml', 'utf8');
     expect(form).toContain('id: logs');
     expect([...new URL(url).searchParams.keys()]).toEqual(['template']);
+  });
+
+  it('copies only public model names, fixed event categories and safe measurements', () => {
+    const logger = new RingLogger();
+    logger.push('error', 'pipeline', 'Provider rejected private-phrase at https://private-link', {
+      title: 'private-title', videoId: 'private-video', tabId: 81732, sourceText: 'private-speech',
+      'private-label': 42, asrMs: 'private-field', ttsMs: 370, rate: 1.2,
+    });
+    logger.push('warn', 'private-scope', 'private-message');
+    const report = formatLogsAsReport({
+      version: '0.3.0', browserUA: 'Chrome/159.0.0.0 private-device', webgpu: true, autoMode: false,
+      asrModel: 'onnx-community/whisper-base', mtModel: 'private-org/private-model',
+      ttsModel: 'ava-parisa', logs: logger.getAll(),
+    });
+    expect(report).not.toMatch(/private-|81732|https:|tabId/);
+    expect(report).toContain('Chrome 159');
+    expect(report).toContain('onnx-community/whisper-base');
+    expect(report).toContain('[ERROR] [pipeline]');
+    expect(report).toContain('ttsMs=370');
+    expect(report).toContain('rate=1.2');
+    expect(logger.getAll()[0].message).toContain('private-phrase');
   });
 
   it('strips NLLB/Whisper multi-word repetition loops cleanly', () => {

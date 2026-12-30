@@ -1,5 +1,5 @@
 import { formatBytes } from '../shared/format';
-import { RingLogger } from '../shared/logs/logger';
+import { reportScope, RingLogger } from '../shared/logs/logger';
 import type { RuntimeMessage } from '../shared/messages';
 import { isModelInstalled } from '../shared/models/model-needs';
 import type {
@@ -90,7 +90,7 @@ export class Report {
   ): void {
     this.logger.push(level, scope, message, data);
     if (level === 'error') {
-      this.engine.logs.recorder?.addError(`${scope}: ${message}`);
+      this.engine.logs.recorder?.addError(reportScope(scope));
       if (this.logsEmitTimer !== null) {
         clearTimeout(this.logsEmitTimer);
         this.logsEmitTimer = null;

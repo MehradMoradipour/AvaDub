@@ -65,38 +65,13 @@ export class RingLogger {
   }
 }
 
-export function formatLogsAsReport(params: {
-  version: string;
-  browserUA: string;
-  webgpu: boolean;
-  autoMode: boolean;
-  asrModel: string;
-  mtModel: string;
-  ttsModel: string;
-  logs: LogEntry[];
-}): string {
-  const header = [
-    `AvaDub Version: ${params.version}`,
-    `Browser: ${params.browserUA}`,
-    `WebGPU: ${params.webgpu ? 'Yes' : 'No'}`,
-    `Auto: ${params.autoMode ? 'on' : 'off'}`,
-    `Models: ASR=${params.asrModel} | MT=${params.mtModel} | TTS=${params.ttsModel}`,
-    '--- Recent Logs ---',
-  ];
+const REPORT_SCOPES = new Set([
+  'api', 'asr', 'auto', 'capture', 'comparison', 'demo', 'lookahead', 'models', 'mt',
+  'pipeline', 'session', 'storage', 'system', 'tts', 'video', 'voice',
+]);
 
-  const lines = params.logs.slice(-40).map((e) => {
-    const time = new Date(e.ts).toISOString().slice(11, 23);
-    const meta = e.data
-      ? ' ' +
-        Object.entries(e.data)
-          .filter(([, v]) => v !== undefined)
-          .map(([k, v]) => `${k}=${v}`)
-          .join(' ')
-      : '';
-    return `[${time}] [${e.level.toUpperCase()}] [${e.scope}] ${e.message}${meta}`;
-  });
-
-  return sanitizeLogText([...header, ...lines].join('\n'));
+export function reportScope(scope: string): string {
+  return REPORT_SCOPES.has(scope) ? scope : 'other';
 }
 
 /** Only the template travels to GitHub. Logs and error details can contain private text. */

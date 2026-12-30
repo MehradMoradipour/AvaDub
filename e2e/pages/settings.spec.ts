@@ -1,5 +1,7 @@
 /** The settings page without models: every control is stored, shown again and answers a click. */
+import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
+import { SESSION_LOG_STORAGE_KEY, SessionRecorder } from '../../src/shared/logs/session-log';
 import { GEMMA_2_MODEL_ID } from '../../src/shared/models/model-ids';
 import { type AvaDubSettings, DEFAULT_SETTINGS } from '../../src/shared/settings';
 import { expect, test } from '../fixtures';
@@ -245,17 +247,54 @@ test('logs, reports and notes answer the click', async ({ app }) => {
   expect(searchParams.get('template')).toBe('bug_report.yml');
 });
 
+test('session report omits private details from older records and leaves local history intact', async ({ app }) => {
+  const { settings } = app;
+  const log = new SessionRecorder({
+    appVersion: '0.3.0', preset: 'manual', sourceLang: 'en', targetLang: 'fa',
+    models: { hearing: 'onnx-community/whisper-base', translation: 'private-org/model', voice: 'off' },
+    device: { browser: 'Chrome 159', cores: 4, memoryGB: 8, webgpu: true, shaderF16: false },
+  }, 1000);
+  log.addError('mt: private-response with private-phrase');
+  const record = { ...log.toRecord(true, 4000), title: 'private-title' };
+  await settings.evaluate(data => chrome.storage.local.set(data), { [SESSION_LOG_STORAGE_KEY]: [record] });
+  await openPane(settings, 'help');
+  const download = settings.waitForEvent('download');
+  await settings.locator('#save-sessions').click();
+  const json = readFileSync(await (await download).path(), 'utf8');
+  expect(json).not.toContain('private-');
+  expect(JSON.parse(json)[0]).toMatchObject({
+    durationSec: 3, errors: ['mt'], models: { translation: 'custom', voice: 'off' },
+  });
+  expect(await settings.evaluate(async key =>
+    (await chrome.storage.local.get(key))[key][0].title === 'private-title', SESSION_LOG_STORAGE_KEY
+  )).toBe(true);
+});
+
 test('keys never leave the storage of the browser', async ({ app }) => {
   const { settings } = app;
   await app.openSettings('keys');
   await settings.locator('[data-setting="geminiApiKey"]').fill('secret-test-key');
   await expect(settings.locator('[data-key-status="gemini"]')).toHaveText('Saved in this browser');
+  await expect.poll(async () => (await app.getState()).settings.geminiApiKey === 'secret-test-key').toBe(true);
   await openPane(settings, 'help');
   await settings.locator('#copy-log').click();
   await expect(settings.locator('#copy-log')).toHaveText('Copied');
   expect(await settings.evaluate(() => navigator.clipboard.readText())).not.toContain('secret-test');
   const { state } = await app.getState();
   expect(JSON.stringify(state)).not.toContain('secret-test');
+
+  await openPane(settings, 'keys');
+  await settings.locator('[data-setting="geminiApiKey"]').fill('');
+  await expect.poll(async () => (await app.getState()).settings.geminiApiKey === '').toBe(true);
+  const cdp = await app.browser.context.newCDPSession(settings);
+  await cdp.send('ServiceWorker.enable');
+  await cdp.send('ServiceWorker.stopAllWorkers');
+  await app.openSettings('keys');
+  await expect(settings.locator('[data-setting="geminiApiKey"]')).toHaveValue('');
+  expect((await app.getState()).settings.geminiApiKey === '').toBe(true);
+  expect(await settings.evaluate(async () =>
+    JSON.stringify(await chrome.storage.local.get(null)).includes('secret-test-key')
+  )).toBe(false);
 });
 
 test('a new user starts with the defaults', async ({ app }) => {

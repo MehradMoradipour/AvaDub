@@ -20,6 +20,14 @@ const STAGE_OPTIONS: Record<PipelineStage, SelectableModelOption[]> = {
 
 let customModels: CustomModel[] = [];
 
+/** Custom model IDs can contain a private account or repository name. */
+export function publicModelId(id: string): string {
+  if (['off', 'local', 'azure', 'gemini', 'openai', 'elevenlabs'].includes(id)) return id;
+  return Object.values(STAGE_OPTIONS).some(options => options.some(option => option.id === id))
+    ? id
+    : 'custom';
+}
+
 /** Every page and worker calls this with the settings, so the lookups below know the models. */
 export function setCustomModels(models: CustomModel[]): void {
   customModels = models;

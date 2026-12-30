@@ -64,7 +64,7 @@ Independently combine **Local** and **Cloud API** engines for Speech (ASR), Tran
 ### Performance, UX & Cross-OS Polish
 - **Simple Toolbar Popup:** One screen with languages, output mode, a large Start/Stop button and two volume sliders (`FA` RTL & `EN` LTR).
 - **Full-Tab Settings Dashboard:** Click **Settings** in the popup (or Chrome Extension Options) to open a settings page with a sidebar: general options, sound and voice, models, API keys, word list, activity and help. It follows the light or dark mode of the computer.
-- **Local Session Report:** Each session records timings, model names and errors on your computer only. Save them as a JSON file under **Help & About** in the settings.
+- **Local Session Report:** AvaDub keeps up to 50 sessions on your computer. **Help & About → Save Session Report** exports timing, device details, language settings, public model names and error categories. The export replaces private model names with `custom` and omits error messages, including those from older sessions. Review the file before sharing.
 - **Fast & Lightweight Architecture:** Dual isolated Web Workers (`asr-worker` + `mt-worker` with clean heap reset on LLM switch), cached `18.3 MB` Piper phonemizer WASM/data (`~7 ms` warm per sentence), **0 background timers on idle browser tabs**, **0 idle popup polling** (push-driven state), and **VAD bypass during SRT dubbing**.
 - **Cross-OS & Mobile Ready:** Tested automatically via GitHub Actions on **macOS, Windows, and Linux**, with mobile YouTube (`m.youtube.com`) and touch Pointer Events support.
 
@@ -91,6 +91,8 @@ Then load the generated `dist/` folder via **Load unpacked**.
 ## Privacy & Security
 - **Local-first by design:** In local mode, zero audio or subtitles ever leave your browser.
 - **Direct BYOK only:** Optional API keys are stored strictly in `chrome.storage.local` and sent directly from your browser to the provider you chose (no proxy or telemetry server).
+- **Remove a key** by clearing its field in **Settings → API Keys** and leaving the field to save. Reopen Settings to confirm the field is empty.
+- **Support reports** open a blank GitHub issue. **Copy Log** copies a technical summary with event categories and measurements. The detailed log stays in the extension. **Clear Log** clears that log only. Session history and developer-mode translation files are separate. Translation files can contain video titles and dialogue.
 - **No external CDN scripts:** Complies strictly with Chrome Manifest V3 CSP (`script-src 'self' 'wasm-unsafe-eval'`).
 
 ---
