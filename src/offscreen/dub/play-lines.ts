@@ -32,22 +32,15 @@ export class LinePlayer {
     if (!this.engine.isRunning) return;
     // Respect explicit user choice: if user selected Live Audio mode, ignore SRT transcript!
     if (this.engine.settings.translationSourceMode === 'live-audio') return;
-    const prev = this.engine.preparer.scheduler.getPack();
-    if (
-      prev &&
-      prev.videoId === pack.videoId &&
-      prev.lang === pack.lang &&
-      prev.cues.length === pack.cues.length
-    ) {
-      return;
-    }
+    const { scheduler } = this.engine.preparer;
+    const prev = scheduler.getPack();
+    const change = scheduler.updatePack(pack, this.engine.video.currentVideoTimeMs);
+    if (change === 'same') return;
 
-    if (prev) this.silence();
-    this.engine.logs.recorder?.addLate(this.engine.preparer.scheduler.takeMissedCount());
+    if (prev && change === 'replace') this.silence();
+    this.engine.logs.recorder?.addLate(scheduler.takeMissedCount());
     this.engine.logs.beginTranslationLog(pack);
-    this.engine.preparer.scheduler.setPack(pack);
     this.engine.preparer.dropLinesInWork();
-    this.engine.preparer.scheduler.handleSeek(this.engine.video.currentVideoTimeMs);
     this.engine.liveDub.pendingAudioSegments = [];
     this.engine.liveDub.pendingTranslations = [];
     this.engine.report.log('info', 'lookahead', 'YouTube full-sentence transcript loaded', {
@@ -57,7 +50,8 @@ export class LinePlayer {
     this.engine.tabSound.applyDuckingVolume();
 
     if (this.engine.loader.modelsReadyForRun) {
-      this.engine.preparer.startLookAhead();
+      if (change === 'refresh') void this.engine.preparer.lookAheadLoop(this.engine.activeSessionToken);
+      else this.engine.preparer.startLookAhead();
     }
   }
 
@@ -97,6 +91,8 @@ export class LinePlayer {
     }
 
     if (sync.event === 'pause') {
+      this.engine.preparer.waitingForInitialBuffer = false;
+      this.engine.video.pausedVideoForSync = false;
       this.dropWaitingLines();
       this.engine.speech.playbackQueue.clear();
       this.engine.voices.director.forgetSound();
@@ -185,6 +181,7 @@ export class LinePlayer {
 
   /** Holds the video until the next lines are ready. */
   waitForLines(count: number): void {
+    if (this.engine.video.videoPausedByUser) return;
     if (this.engine.video.currentVideoTimeMs < this.noHoldBeforeMs) return;
     if (
       this.engine.preparer.scheduler.hasInitialBufferReady(

@@ -22,6 +22,11 @@ export interface RenderedLookAheadCue {
 
 const MAX_RENDER_ATTEMPTS = 2;
 
+function sameCue(a: TimedSentenceCue, b: TimedSentenceCue | undefined): boolean {
+  return !!b && a.index === b.index && a.startMs === b.startMs && a.endMs === b.endMs &&
+    a.text === b.text && !!a.newSpeaker === !!b.newSpeaker;
+}
+
 /**
  * Manages the 30–60s Look-Ahead pre-buffering window, RAM rewind cache,
  * and exact-timestamp cue scheduling for zero-lag video dubbing.
@@ -51,6 +56,36 @@ export class LookAheadScheduler {
     this.pack = pack;
   }
 
+  /** Keep completed work on an updated track. A new pack identity cancels pending renders. */
+  updatePack(pack: VideoContextPack, nowMs: number): 'same' | 'refresh' | 'replace' {
+    const old = this.pack;
+    if (!old || old.videoId !== pack.videoId || old.lang !== pack.lang) {
+      this.setPack(pack);
+      this.handleSeek(nowMs);
+      return 'replace';
+    }
+
+    const sameContext = old.title === pack.title && old.glossary.length === pack.glossary.length &&
+      old.glossary.every((term, i) => term === pack.glossary[i]);
+    let changed = old.cues.length !== pack.cues.length;
+    let interrupt = false;
+    for (const cue of old.cues) {
+      const { index } = cue;
+      if (sameContext && sameCue(cue, pack.cues[index])) continue;
+      changed = true;
+      if (this.playedIndices.delete(index) && cue.endMs >= nowMs - 400) interrupt = true;
+      this.rendered.delete(index);
+      this.outdatedIndices.delete(index);
+      this.skippedIndices.delete(index);
+      this.failedAttempts.delete(index);
+    }
+    if (!changed) return 'same';
+    this.pack = pack;
+    this.inFlightIndices.clear();
+    this.markPastCues(nowMs);
+    return interrupt ? 'replace' : 'refresh';
+  }
+
   clear(): void {
     this.pack = null;
     this.rendered.clear();
@@ -75,8 +110,12 @@ export class LookAheadScheduler {
    * preserving already-rendered clips in RAM so rewinding is instant.
    */
   handleSeek(currentTimeMs: number): void {
-    if (!this.pack) return;
     this.playedIndices.clear();
+    this.markPastCues(currentTimeMs);
+  }
+
+  private markPastCues(currentTimeMs: number): void {
+    if (!this.pack) return;
     // Mark cues strictly before the seek target as already passed
     for (const cue of this.pack.cues) {
       if (cue.endMs < currentTimeMs - 400) {

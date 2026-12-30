@@ -12,6 +12,7 @@ import {
   start,
   step,
   sync,
+  transcript,
   useReplay,
   voiceOf,
 } from './helpers/replay';
@@ -209,6 +210,82 @@ describe('A video in an unknown language without captions', () => {
     await playTo(many, 52000);
     const asked = getRequests('TRANSLATE').map(({ text, sourceLang }) => [text, sourceLang]);
     expect(Object.fromEntries(asked)).toEqual(heard);
+  });
+});
+
+describe('The video sends its captions again', () => {
+  useReplay();
+  const short = makeLines([MAN, MAN, MAN]);
+
+  it('uses corrected text even while the old translation is still in flight', async () => {
+    await start(short, oneVoice);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(getRequests('TRANSLATE').map(({ text }) => text)).toEqual(['0']);
+    const pack = transcript(short);
+    pack.cues[0].text = '77';
+    send({ type: 'OFFSCREEN_VIDEO_TRANSCRIPT', pack });
+    await playTo(short, 10000);
+    expect(getSubtitles()).toEqual(['77', '1', '2']);
+    expect(replay.played.map(({ line }) => line)).toEqual([77, 1, 2]);
+  });
+
+  it('waits for the corrected start time even when all words are unchanged', async () => {
+    await start(short, oneVoice);
+    await playTo(short, 500);
+    const pack = transcript(short);
+    pack.cues[0].startMs = 2500;
+    send({ type: 'OFFSCREEN_VIDEO_TRANSCRIPT', pack });
+    await playTo(short, 2000);
+    expect(getSubtitles()).toEqual([]);
+    expect(replay.played).toEqual([]);
+    await playTo(short, 3000);
+    expect(getSubtitles()).toEqual(['0']);
+    expect(replay.played[0].atMs).toBeGreaterThanOrEqual(2300);
+  });
+
+  it('does not retranslate or replay an identical copy', async () => {
+    await start(short, oneVoice);
+    await playTo(short, 2000);
+    send({ type: 'OFFSCREEN_VIDEO_TRANSCRIPT', pack: transcript(short) });
+    await playTo(short, 10000);
+    expect(getRequests('TRANSLATE')).toHaveLength(3);
+    expect(replay.played.map(({ line }) => line)).toEqual([0, 1, 2]);
+  });
+
+  it('keeps the current line when only a later line changes', async () => {
+    await start(short, oneVoice);
+    await playTo(short, 2000);
+    const pack = transcript(short);
+    pack.cues[1].text = '88';
+    send({ type: 'OFFSCREEN_VIDEO_TRANSCRIPT', pack });
+    await playTo(short, 10000);
+    expect(getSubtitles()).toEqual(['0', '88', '2']);
+    expect(replay.played.map(({ line }) => line)).toEqual([0, 88, 2]);
+    expect(getRequests('TRANSLATE').filter(({ text }) => text === '0')).toHaveLength(1);
+  });
+
+  it('does not resume a manual pause during initial buffering', async () => {
+    await start(short, oneVoice);
+    sync('pause');
+    const before = replay.sent.length;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(replay.sent.slice(before).filter(m => m.type === 'OFFSCREEN_VIDEO_CONTROL')).toEqual([]);
+    expect(replay.played).toEqual([]);
+  });
+
+  it('does not resume a manually paused video when captions are corrected', async () => {
+    await start(short, oneVoice);
+    await playTo(short, 2000);
+    sync('pause');
+    const before = replay.sent.length;
+    const pack = transcript(short);
+    pack.cues[0].text = '77';
+    send({ type: 'OFFSCREEN_VIDEO_TRANSCRIPT', pack });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(replay.sent.slice(before).filter(m => m.type === 'OFFSCREEN_VIDEO_CONTROL')).toEqual([]);
+    sync('play');
+    await playTo(short, 10000);
+    expect(getSubtitles()).toEqual(['0', '77', '1', '2']);
   });
 });
 

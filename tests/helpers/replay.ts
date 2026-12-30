@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 import { detectSpeakerGender } from '../../src/audio/voice-gender';
 import { pcmToWavBuffer } from '../../src/audio/wav';
+import type { VideoContextPack } from '../../src/shared/captions/transcript';
 import type { RuntimeMessage, VideoSyncPayload } from '../../src/shared/messages';
 import { type AvaDubSettings, DEFAULT_SETTINGS } from '../../src/shared/settings';
 import type {
@@ -253,16 +254,17 @@ export async function start(
   });
   await vi.advanceTimersByTimeAsync(300);
   if (!hasCaptions) return;
-  send({
-    type: 'OFFSCREEN_VIDEO_TRANSCRIPT',
-    pack: {
-      videoId: 'v',
-      title: 'Test',
-      lang: 'en',
-      glossary: [],
-      cues: lines.map(({ startMs, endMs }, index) => ({ index, startMs, endMs, text: `${index}` })),
-    },
-  });
+  send({ type: 'OFFSCREEN_VIDEO_TRANSCRIPT', pack: transcript(lines) });
+}
+
+export function transcript(lines: Line[]): VideoContextPack {
+  return {
+    videoId: 'v',
+    title: 'Test',
+    lang: 'en',
+    glossary: [],
+    cues: lines.map(({ startMs, endMs }, index) => ({ index, startMs, endMs, text: `${index}` })),
+  };
 }
 
 export async function step(lines: Line[]) {

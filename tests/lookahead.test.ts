@@ -112,6 +112,31 @@ describe('YouTube transcript parser, sentence merger, glossary & look-ahead sche
     expect(scheduler.popDueCue(0)?.cue.index).toBe(0);
   });
 
+  it('refreshes changed speaker, timing and translation context without bypassing backoff', () => {
+    const scheduler = new LookAheadScheduler();
+    const cue = { index: 0, text: 'Hello', startMs: 0, endMs: 3000 };
+    const pack = { videoId: 'v', title: 'Video', lang: 'en', glossary: ['Alice'], cues: [cue] };
+    scheduler.setPack(pack);
+    scheduler.markInFlight(0);
+    expect(scheduler.updatePack(structuredClone(pack), 0)).toBe('same');
+    expect(scheduler.getPack()).toBe(pack);
+    expect(scheduler.pickNextCueToRender(0)).toBeNull();
+    const timing = { ...pack, cues: [{ ...cue, endMs: 2900 }] };
+    expect(scheduler.updatePack(timing, 0)).toBe('refresh');
+    expect(scheduler.pickNextCueToRender(0)).toEqual(timing.cues[0]);
+    scheduler.markSkipped(0);
+    const speaker = { ...pack, cues: [{ ...timing.cues[0], newSpeaker: true }] };
+    expect(scheduler.updatePack(speaker, 0)).toBe('refresh');
+    expect(scheduler.pickNextCueToRender(0)?.newSpeaker).toBe(true);
+    scheduler.markFailed(0, 10000);
+    const glossary = { ...speaker, glossary: ['Bob'] };
+    expect(scheduler.updatePack(glossary, 0)).toBe('refresh');
+    expect(scheduler.updatePack({ ...glossary, title: 'Updated' }, 0)).toBe('refresh');
+    expect(scheduler.waitingToRetry).toBe(true);
+    expect(scheduler.updatePack({ ...pack, videoId: 'other' }, 0)).toBe('replace');
+    expect(scheduler.waitingToRetry).toBe(false);
+  });
+
   it('prepares all lines again after a change, but keeps the old ones until then', () => {
     const scheduler = new LookAheadScheduler();
     const cues = [0, 1].map((index) => ({
