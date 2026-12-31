@@ -1,0 +1,94 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { LocalWhisperASR } from '../src/engines/local/local-asr';
+import { LocalTranslator } from '../src/engines/local/local-translator';
+import {
+  FIREFOX_MODEL_ID, GEMMA_MODEL_ID, LISTENING_MODEL_ID, NLLB_MODEL_ID,
+} from '../src/shared/models/model-ids';
+
+const mocks = vi.hoisted(() => ({
+  pipeline: vi.fn(),
+  create: vi.fn(),
+  load: vi.fn(),
+}));
+vi.mock('@huggingface/transformers', () => ({
+  env: { fetch: vi.fn() },
+  pipeline: mocks.pipeline,
+}));
+vi.mock('@mlc-ai/web-llm', () => ({ CreateMLCEngine: mocks.create, prebuiltAppConfig: {} }));
+vi.mock('../src/engines/local/firefox-translator', () => ({
+  FirefoxTranslator: class {
+    load = mocks.load;
+  },
+}));
+
+afterEach(() => {
+  vi.resetAllMocks();
+  vi.restoreAllMocks();
+});
+
+describe('Local engine selection with simulated devices', () => {
+  it('reuses the working CPU fallback on repeated GPU requests until disposal', async () => {
+    const asr = new LocalWhisperASR();
+    const progress = vi.fn();
+    const recognize = vi.fn().mockResolvedValue({ text: 'Hello world' });
+    mocks.pipeline.mockRejectedValueOnce(new Error('Device unavailable')).mockResolvedValue(recognize);
+    await asr.init(LISTENING_MODEL_ID, true, progress);
+    await asr.init(LISTENING_MODEL_ID, true, progress);
+    await asr.init(LISTENING_MODEL_ID, false, progress);
+    expect(mocks.pipeline.mock.calls.map(call => call[2].device)).toEqual(['webgpu', 'wasm']);
+    expect(progress).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'ready', device: 'wasm' }));
+    await asr.transcribe(new Float32Array(1600), 'en');
+    expect(recognize).toHaveBeenCalledOnce();
+    await asr.dispose();
+    await asr.init(LISTENING_MODEL_ID, true, progress);
+    expect(mocks.pipeline).toHaveBeenCalledTimes(3);
+    expect(progress).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'ready', device: 'webgpu' }));
+  });
+
+  it('allows a GPU upgrade after an ordinary CPU load', async () => {
+    const asr = new LocalWhisperASR();
+    const progress = vi.fn();
+    mocks.pipeline.mockResolvedValue(vi.fn());
+    await asr.init(LISTENING_MODEL_ID, false, progress);
+    await asr.init(LISTENING_MODEL_ID, true, progress);
+    expect(mocks.pipeline.mock.calls.map(call => call[2].device)).toEqual(['wasm', 'webgpu']);
+    expect(progress).toHaveBeenLastCalledWith(expect.objectContaining({ device: 'webgpu' }));
+  });
+
+  it('does not mark either backend ready when both fail', async () => {
+    const asr = new LocalWhisperASR();
+    const progress = vi.fn();
+    mocks.pipeline.mockRejectedValue(new Error('Load failed'));
+    await expect(asr.init(LISTENING_MODEL_ID, true, progress)).rejects.toThrow('Load failed');
+    expect(progress).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'error' }));
+    expect(progress).not.toHaveBeenCalledWith(expect.objectContaining({ status: 'ready' }));
+    mocks.pipeline.mockResolvedValue(vi.fn());
+    await asr.init(LISTENING_MODEL_ID, true, progress);
+    expect(mocks.pipeline).toHaveBeenCalledTimes(3);
+  });
+
+  it('reports the translator that loaded, even if a graphics card was detected', async () => {
+    const mt = new LocalTranslator('chrome-extension://test/');
+    const progress = vi.fn();
+    const pair = { source: 'en', target: 'fa' } as const;
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mocks.create.mockRejectedValueOnce(new Error('GPU out of memory'));
+    await mt.init(GEMMA_MODEL_ID, true, pair, progress);
+    expect(mocks.load).toHaveBeenCalledOnce();
+    expect(progress).toHaveBeenLastCalledWith(expect.objectContaining({
+      modelId: FIREFOX_MODEL_ID, status: 'ready', device: 'wasm',
+    }));
+    mocks.create.mockResolvedValue({ unload: vi.fn() });
+    await mt.init(GEMMA_MODEL_ID, true, pair, progress);
+    await mt.init(GEMMA_MODEL_ID, true, pair, progress);
+    expect(mocks.create).toHaveBeenCalledTimes(2);
+    expect(progress).toHaveBeenLastCalledWith(expect.objectContaining({
+      modelId: GEMMA_MODEL_ID, device: 'webgpu',
+    }));
+    mocks.pipeline.mockResolvedValue(vi.fn());
+    await mt.init(NLLB_MODEL_ID, true, pair, progress);
+    expect(progress).toHaveBeenLastCalledWith(expect.objectContaining({
+      modelId: NLLB_MODEL_ID, device: 'wasm',
+    }));
+  });
+});

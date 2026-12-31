@@ -47,6 +47,8 @@ test('listens to the video when it has no captions', async ({ app }) => {
   await app.startDub(1);
   expect((await app.getCalls('TRANSCRIBE')).length).toBeGreaterThan(0);
   const { state } = await app.getState();
+  expect(['wasm', 'webgpu']).toContain(state.models.asr.device);
+  expect(state.models.mt).toMatchObject({ modelId: 'firefox-en-fa', device: 'wasm' });
   expect(state.recentSubtitles.map(({ sourceText }) => sourceText).join(' ')).toMatch(
     /americans|country/i
   );

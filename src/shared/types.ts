@@ -1,5 +1,6 @@
 import type { LogEntry } from './logs/logger';
 import type { ComparisonState } from './logs/translation-log';
+import type { ComputeDevice } from './models/model-option';
 import type { Setup, UiLanguage } from './settings';
 
 export type PipelineStage = 'asr' | 'mt' | 'tts';
@@ -115,6 +116,8 @@ export function mergeAuto(current: AutoState, next: AutoState | undefined): Auto
 export interface ModelProgress {
   stage: PipelineStage;
   modelId: string;
+  /** Backend selected by the local engine when ready, including any fallback. */
+  device?: ComputeDevice;
   status: ModelStatus;
   progress: number; // 0 to 100
   loadedBytes?: number;

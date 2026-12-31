@@ -125,6 +125,8 @@ export class LocalWhisperASR implements ASREngine {
 
   private transcriber: AsrPipelineFn | null = null;
   private loadedKey: string | null = null;
+  // Keep the successful WASM pipeline warm for the request that triggered fallback.
+  private fallbackFor: string | null = null;
   private loadedModelId = '';
 
   async init(
@@ -139,10 +141,11 @@ export class LocalWhisperASR implements ASREngine {
     const device = resolveEffectiveDevice(option?.preferredDevice ?? 'webgpu', hasWebGPU);
     const cacheKey = `${modelId}:${device}:${dtype}`;
 
-    if (this.transcriber && this.loadedKey === cacheKey) {
+    if (this.transcriber && (this.loadedKey === cacheKey || this.fallbackFor === cacheKey)) {
       onProgress?.({
         stage: 'asr',
         modelId,
+        device: this.fallbackFor ? 'wasm' : device,
         status: 'ready',
         progress: 100,
       });
@@ -177,12 +180,14 @@ export class LocalWhisperASR implements ASREngine {
       const targetDtype = targetDtypeForAsr(modelId, device, dtype);
       this.transcriber = await loadWithConfig(device, targetDtype);
       this.loadedKey = cacheKey;
+      this.fallbackFor = null;
       this.loadedModelId = modelId;
     } catch (firstErr) {
       try {
         // Fallback to universally available WASM q8/fp32 combination
         this.transcriber = await loadWithConfig('wasm', 'q8');
         this.loadedKey = `${modelId}:wasm:q8`;
+        this.fallbackFor = cacheKey;
         this.loadedModelId = modelId;
       } catch (err) {
         const message =
@@ -205,6 +210,7 @@ export class LocalWhisperASR implements ASREngine {
     onProgress?.({
       stage: 'asr',
       modelId,
+      device: this.fallbackFor ? 'wasm' : device,
       status: 'ready',
       progress: 100,
     });
@@ -250,6 +256,8 @@ export class LocalWhisperASR implements ASREngine {
   async dispose(): Promise<void> {
     this.transcriber = null;
     this.loadedKey = null;
+    this.fallbackFor = null;
+    this.loadedModelId = '';
   }
 }
 

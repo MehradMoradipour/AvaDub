@@ -143,7 +143,7 @@ export class LocalTranslator implements TranslatorEngine {
     this.targetModelId = FIREFOX_MODEL_ID;
     this.onProgress?.({ stage: 'mt', modelId: FIREFOX_MODEL_ID, status: 'loading', progress: 0 });
     await this.loadFirefox(source, target);
-    this.onProgress?.({ stage: 'mt', modelId: FIREFOX_MODEL_ID, status: 'ready', progress: 100 });
+    this.onProgress?.({ stage: 'mt', modelId: FIREFOX_MODEL_ID, device: 'wasm', status: 'ready', progress: 100 });
   }
 
   /** Languages other than English need one more download, on their first use. */
@@ -164,7 +164,7 @@ export class LocalTranslator implements TranslatorEngine {
       });
     });
     if (downloaded) {
-      this.onProgress?.({ stage: 'mt', modelId: FIREFOX_MODEL_ID, status: 'ready', progress: 100 });
+      this.onProgress?.({ stage: 'mt', modelId: FIREFOX_MODEL_ID, device: 'wasm', status: 'ready', progress: 100 });
     }
   }
 
@@ -183,7 +183,7 @@ export class LocalTranslator implements TranslatorEngine {
   ): Promise<void> {
     const cacheKey = `webllm:${modelId}`;
     if (this.webllmEngine && this.loadedKey === cacheKey) {
-      onProgress?.({ stage: 'mt', modelId, status: 'ready', progress: 100 });
+      onProgress?.({ stage: 'mt', modelId, device: 'webgpu', status: 'ready', progress: 100 });
       return;
     }
 
@@ -235,7 +235,7 @@ export class LocalTranslator implements TranslatorEngine {
       throw new Error(`WebLLM (${modelId}): ${msg}`);
     }
 
-    onProgress?.({ stage: 'mt', modelId, status: 'ready', progress: 100 });
+    onProgress?.({ stage: 'mt', modelId, device: 'webgpu', status: 'ready', progress: 100 });
   }
 
   private async ensureNllb(onProgress?: ProgressCallback): Promise<void> {
@@ -244,7 +244,7 @@ export class LocalTranslator implements TranslatorEngine {
     const cacheKey = `nllb:${modelId}:wasm:q8`;
 
     if (this.nllbPipeline && this.loadedKey === cacheKey) {
-      onProgress?.({ stage: 'mt', modelId, status: 'ready', progress: 100 });
+      onProgress?.({ stage: 'mt', modelId, device: 'wasm', status: 'ready', progress: 100 });
       return;
     }
 
@@ -276,7 +276,7 @@ export class LocalTranslator implements TranslatorEngine {
       throw new Error(`Translator (${modelId}): ${msg}`);
     }
 
-    onProgress?.({ stage: 'mt', modelId, status: 'ready', progress: 100 });
+    onProgress?.({ stage: 'mt', modelId, device: 'wasm', status: 'ready', progress: 100 });
   }
 
   async translate(
