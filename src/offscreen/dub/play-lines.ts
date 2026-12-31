@@ -186,13 +186,7 @@ export class LinePlayer {
     const { videoPausedByUser, pausedVideoForSync } = this.engine.video;
     if (videoPausedByUser && !pausedVideoForSync) return;
     if (this.engine.video.currentVideoTimeMs < this.noHoldBeforeMs) return;
-    if (
-      this.engine.preparer.scheduler.hasInitialBufferReady(
-        this.engine.video.currentVideoTimeMs,
-        count
-      )
-    )
-      return;
+    if (this.engine.preparer.hasInitialLines(count)) return;
     this.engine.preparer.waitingForInitialBuffer = true;
     this.engine.preparer.linesToWaitFor = count;
     this.engine.video.controlVideo('pause');

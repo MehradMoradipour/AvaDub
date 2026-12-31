@@ -21,6 +21,10 @@ export interface RenderedLookAheadCue {
 }
 
 const MAX_RENDER_ATTEMPTS = 2;
+const RENDER_GRACE_MS = 300;
+const PLAYBACK_GRACE_MS = 1800;
+/** Keep distant lines in the background when starting or catching up. */
+export const SAFE_BUFFER_MS = 12000;
 
 function sameCue(a: TimedSentenceCue, b: TimedSentenceCue | undefined): boolean {
   return !!b && a.index === b.index && a.startMs === b.startMs && a.endMs === b.endMs &&
@@ -48,7 +52,7 @@ export class LookAheadScheduler {
 
   constructor(options?: { lookAheadMs?: number; maxCachedClips?: number }) {
     this.lookAheadMs = options?.lookAheadMs ?? 45000;
-    this.maxCachedClips = options?.maxCachedClips ?? 60;
+    this.maxCachedClips = Math.max(1, options?.maxCachedClips ?? 60);
   }
 
   setPack(pack: VideoContextPack): void {
@@ -130,7 +134,7 @@ export class LookAheadScheduler {
    */
   pickNextCueToRender(currentTimeMs: number): TimedSentenceCue | null {
     if (!this.pack || this.waitingToRetry) return null;
-    const windowStart = Math.max(0, currentTimeMs - 300);
+    const windowStart = Math.max(0, currentTimeMs - RENDER_GRACE_MS);
     const windowEnd = currentTimeMs + this.lookAheadMs;
 
     for (const cue of this.pack.cues) {
@@ -142,6 +146,10 @@ export class LookAheadScheduler {
         !this.playedIndices.has(cue.index) &&
         !this.skippedIndices.has(cue.index)
       ) {
+        // A dense window may already be full of nearer, unplayed cues.
+        // Do not repeatedly render a line that would immediately evict itself.
+        if (this.rendered.size >= this.maxCachedClips && !this.rendered.has(cue.index) &&
+            this.evictionCandidate(cue.index) === cue.index) return null;
         return cue;
       }
     }
@@ -236,6 +244,16 @@ export class LookAheadScheduler {
     return count;
   }
 
+  /** Prefer played clips. After rewinding, every cached cue may be in the future. */
+  private evictionCandidate(incoming: number): number {
+    let furthest = incoming;
+    for (const index of this.rendered.keys()) {
+      if (this.playedIndices.has(index)) return index;
+      furthest = Math.max(furthest, index);
+    }
+    return furthest;
+  }
+
   storeRendered(item: RenderedLookAheadCue): void {
     this.resumeRendering();
     this.inFlightIndices.delete(item.cue.index);
@@ -243,14 +261,10 @@ export class LookAheadScheduler {
     this.outdatedIndices.delete(item.cue.index);
     this.rendered.set(item.cue.index, item);
 
-    // Evict oldest played entries beyond maxCachedClips to keep RAM bounded
     if (this.rendered.size > this.maxCachedClips) {
-      for (const key of this.rendered.keys()) {
-        if (this.playedIndices.has(key)) {
-          this.rendered.delete(key);
-          if (this.rendered.size <= this.maxCachedClips) break;
-        }
-      }
+      const evicted = this.evictionCandidate(item.cue.index);
+      this.rendered.delete(evicted);
+      this.outdatedIndices.delete(evicted);
     }
   }
 
@@ -271,21 +285,19 @@ export class LookAheadScheduler {
     return Math.max(0, furthestEnd - currentTimeMs);
   }
 
-  /**
-   * Returns true once at least the next 2 cues (or all remaining cues) are pre-rendered,
-   * so the video can begin playing smoothly with zero wait.
-   */
-  hasInitialBufferReady(currentTimeMs: number, minReadyCues = 2): boolean {
+  /** Wait for the first line and nearby cues. Longer pauses give the renderer time to catch up. */
+  hasInitialBufferReady(currentTimeMs: number, minReadyCues = 2, playbackRate = 1): boolean {
     if (!this.pack) return false;
+    const horizon = currentTimeMs + Math.min(this.lookAheadMs, SAFE_BUFFER_MS * playbackRate);
+    const limit = Math.min(minReadyCues, this.maxCachedClips);
     let upcoming = 0;
-    let ready = 0;
     for (const cue of this.pack.cues) {
-      if (cue.endMs < currentTimeMs - 300) continue;
-      upcoming++;
-      if (this.rendered.has(cue.index) || this.skippedIndices.has(cue.index)) ready++;
-      if (upcoming >= minReadyCues) break;
+      if (cue.endMs < currentTimeMs - RENDER_GRACE_MS) continue;
+      if (upcoming > 0 && cue.startMs > horizon) break;
+      if (!this.rendered.has(cue.index) && !this.skippedIndices.has(cue.index)) return false;
+      if (++upcoming >= limit) break;
     }
-    return upcoming > 0 && ready >= Math.min(minReadyCues, upcoming);
+    return upcoming > 0;
   }
 
   /**
@@ -320,8 +332,10 @@ export class LookAheadScheduler {
     if (!this.pack) return null;
     for (const cue of this.pack.cues) {
       if (this.playedIndices.has(cue.index) || this.skippedIndices.has(cue.index)) continue;
-      // Skip stale cues that ended more than 1.8s ago
-      if (cue.endMs < currentTimeMs - 1800) {
+      // Only a cached or in-flight line can still play after the render window closes.
+      const canFinish = this.rendered.has(cue.index) || this.inFlightIndices.has(cue.index);
+      const grace = canFinish ? PLAYBACK_GRACE_MS : RENDER_GRACE_MS;
+      if (cue.endMs < currentTimeMs - grace) {
         this.playedIndices.add(cue.index);
         this.missed += 1;
         continue;

@@ -7,13 +7,13 @@ import { stripPersianDiacritics } from '../../shared/persian/persian-g2p';
 import type { Engine } from '../engine';
 import { isWasmCrash } from '../models/model-memory';
 import { WorkerResetError } from '../models/worker-channel';
-import { type DubClip, LookAheadScheduler, type RenderedLookAheadCue } from './lookahead-scheduler';
+import {
+  type DubClip, LookAheadScheduler, type RenderedLookAheadCue, SAFE_BUFFER_MS,
+} from './lookahead-scheduler';
 import { resolveCaptionLang } from './source-language';
 
 /** Extra clips and clips at a new speed are made for lines that start this soon. */
 const CLIP_WINDOW_MS = 20000;
-/** Untranslated lines that start sooner than this go before extra clips. */
-const SAFE_BUFFER_MS = 12000;
 /** A waiting video starts when the lines of its next seconds have all likely voices. */
 const FIRST_CLIPS_MS = 6000;
 
@@ -178,6 +178,7 @@ export class LinePreparer {
             this.scheduler.markSkipped(nextCue.index);
             this.engine.logs.recorder?.addSkipped();
             this.engine.report.log('warn', 'lookahead', `Line #${nextCue.index} skipped: empty translation`);
+            if (this.waitingForInitialBuffer) this.finishInitialBuffer(this.getBufferedSec());
           }
         } catch (err) {
           if (!isCurrent()) return;
@@ -206,6 +207,12 @@ export class LinePreparer {
     }
   }
 
+  /** Use the same playback clock to start a wait, prioritize work and release the pause. */
+  hasInitialLines(count = this.linesToWaitFor): boolean {
+    const { currentVideoTimeMs, currentPlaybackRate } = this.engine.video;
+    return this.scheduler.hasInitialBufferReady(currentVideoTimeMs, count, currentPlaybackRate);
+  }
+
   /** The next thing to prepare: a new line, or another clip of a line that starts soon. */
   private pickRenderJob():
     { cue: TimedSentenceCue } | { item: RenderedLookAheadCue; voiceId: string } | null {
@@ -214,7 +221,7 @@ export class LinePreparer {
     const isUrgent =
       cue &&
       (this.waitingForInitialBuffer
-        ? !this.scheduler.hasInitialBufferReady(now, this.linesToWaitFor)
+        ? !this.hasInitialLines()
         : cue.startMs < now + SAFE_BUFFER_MS);
     const clip =
       isUrgent || this.engine.voices.voiceProvider !== 'local'
@@ -336,7 +343,7 @@ export class LinePreparer {
   private finishInitialBuffer(bufferedSec: number): void {
     const now = this.engine.video.currentVideoTimeMs;
     const isReady =
-      this.scheduler.hasInitialBufferReady(now, this.linesToWaitFor) &&
+      this.hasInitialLines() &&
       (this.engine.voices.voiceProvider !== 'local' ||
         !this.scheduler.pickNextClip(
           now,
@@ -345,7 +352,7 @@ export class LinePreparer {
           this.engine.voices.getClipRate()
         ));
     if (!isReady) {
-      this.engine.report.setStatus('processing', `Preparing Persian dub (+${bufferedSec}s)...`);
+      this.engine.report.setStatus('processing', `Preparing dub (+${bufferedSec}s)...`);
       return;
     }
     this.waitingForInitialBuffer = false;

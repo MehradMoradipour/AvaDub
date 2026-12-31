@@ -246,6 +246,24 @@ it.each(['success', '429'])('isolates overlapping Gemini batches on %s', async o
 });
 
 const captions = { ...live, translationSourceMode: 'srt-lookahead' } as const;
+
+it('resumes before a distant translation completes and keeps rendering in the background', async () => {
+  const later = deferred<string>();
+  ai.openaiTranslateText.mockResolvedValueOnce('first').mockReturnValueOnce(later.promise);
+  await start(11, { ...captions, outputMode: 'subtitles', autoPauseVideo: true });
+  const video = pack('A');
+  video.cues[1] = { ...video.cues[1], startMs: 28000, endMs: 29600 };
+  controller.handleVideoTranscript(video);
+  await flush();
+  expect(ai.openaiTranslateText).toHaveBeenCalledTimes(2);
+  expect(subtitles()).toEqual([[11, 'A0', 'first']]);
+  expect(messages.filter(m => m.type === 'OFFSCREEN_VIDEO_CONTROL').map(m => m.action))
+    .toEqual(['pause', 'play']);
+  later.resolve('second');
+  await tick(28000);
+  expect(subtitles()).toEqual([[11, 'A0', 'first'], [11, 'A1', 'second']]);
+});
+
 function tick(currentTimeMs = 0, playbackRate = 1) {
   controller.handleVideoSync({
     videoId: 'A', currentTimeMs, playbackRate, paused: false, event: 'timeupdate',

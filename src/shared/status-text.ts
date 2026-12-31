@@ -6,7 +6,7 @@ import type { ExtensionStateSnapshot } from './types';
 export const STATUS_DETAIL = {
   checkingCaptions: 'Checking for video transcript...',
   noCaptions: 'This video has no captions. Loading the listening model...',
-  preparing: 'Preparing first 30s of Persian dub...',
+  preparing: 'Preparing the first lines...',
   paused: 'Paused',
 } as const;
 

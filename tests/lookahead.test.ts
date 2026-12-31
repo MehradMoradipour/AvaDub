@@ -12,6 +12,88 @@ const clip = (baseRate = 1): DubClip => ({
   baseRate,
 });
 
+function captions(starts: number[], maxCachedClips = 60) {
+  const scheduler = new LookAheadScheduler({ maxCachedClips });
+  const cues = starts.map((startMs, index) => ({
+    index, startMs, endMs: startMs + 1500, text: `Line ${index}`,
+  }));
+  scheduler.setPack({ videoId: 'v', title: 'Test', lang: 'en', glossary: [], cues });
+  const store = (index: number) => scheduler.storeRendered({
+    cue: cues[index], spokenText: 'x', translatedText: 'x',
+    clips: new Map([['voice', clip()]]), latencyMs: 1,
+  });
+  return { scheduler, cues, store };
+}
+
+describe('Look-ahead timing and cache limits', () => {
+  it('starts on the first prepared line when the next one is much later', () => {
+    const { scheduler, store } = captions([0, 28000, 40500]);
+    expect(scheduler.hasInitialBufferReady(0, 3)).toBe(false);
+    store(0);
+    expect(scheduler.hasInitialBufferReady(0, 3)).toBe(true);
+    expect(scheduler.pickNextCueToRender(0)?.index).toBe(1);
+    expect(scheduler.hasInitialBufferReady(27000, 3)).toBe(false);
+  });
+
+  it('still buffers nearby lines and waits for the first line after a long intro', () => {
+    const { scheduler, store } = captions([15000, 17000, 20000]);
+    expect(scheduler.hasInitialBufferReady(0, 3)).toBe(false);
+    store(0);
+    store(1);
+    expect(scheduler.hasInitialBufferReady(15000, 3)).toBe(false);
+    store(2);
+    expect(scheduler.hasInitialBufferReady(15000, 3)).toBe(true);
+  });
+
+  it('uses playback time when deciding whether another line can wait', () => {
+    const { scheduler, store } = captions([0, 17000]);
+    store(0);
+    expect(scheduler.hasInitialBufferReady(0, 2, 1)).toBe(true);
+    expect(scheduler.hasInitialBufferReady(0, 2, 2)).toBe(false);
+    store(1);
+    expect(scheduler.hasInitialBufferReady(0, 2, 2)).toBe(true);
+  });
+
+  it('does not hold a ready line behind a cue that can no longer be prepared', () => {
+    const { scheduler, store } = captions([0, 2000]);
+    store(1);
+    expect(scheduler.pickNextCueToRender(2000)).toBeNull();
+    expect(scheduler.popDueCue(2000)?.cue.index).toBe(1);
+    expect(scheduler.takeMissedCount()).toBe(1);
+    expect(scheduler.popDueCue(2010)).toBeNull();
+    expect(scheduler.takeMissedCount()).toBe(0);
+  });
+
+  it('preserves the grace period for a slow render and a playable clip', () => {
+    const { scheduler, store } = captions([0, 2000]);
+    scheduler.markInFlight(0);
+    store(1);
+    expect(scheduler.popDueCue(2000)).toBeNull();
+    store(0);
+    expect(scheduler.popDueCue(2100)?.cue.index).toBe(0);
+    expect(scheduler.takeMissedCount()).toBe(0);
+  });
+
+  it('evicts the most distant future work on rewind without a render loop', () => {
+    const { scheduler, cues, store } = captions([0, 2000, 4000, 6000, 8000], 2);
+    scheduler.handleSeek(6000);
+    store(3);
+    store(4);
+    scheduler.handleSeek(0);
+    store(0);
+    store(1);
+    expect(cues.filter(cue => scheduler.isReady(cue))).toEqual(cues.slice(0, 2));
+    expect(scheduler.pickNextCueToRender(0)).toBeNull();
+    expect(scheduler.hasInitialBufferReady(0, 3)).toBe(true);
+    expect(scheduler.popDueCue(0)?.cue.index).toBe(0);
+    expect(scheduler.pickNextCueToRender(100)).toEqual(cues[2]);
+    store(2);
+    expect(cues.filter(cue => scheduler.isReady(cue))).toEqual(cues.slice(1, 3));
+    scheduler.markOutdated();
+    expect(scheduler.pickNextCueToRender(100)).toEqual(cues[1]);
+  });
+});
+
 describe('YouTube transcript parser, sentence merger, glossary & look-ahead scheduler', () => {
   afterEach(() => {
     vi.useRealTimers();
