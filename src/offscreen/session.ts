@@ -79,7 +79,6 @@ export class DubSession {
     this.engine.report.lastError = null;
     // The background worker sends captions and the video position only while it knows this tab
     this.engine.report.emitState({ isRunning: true, activeTabId: tabId, lastError: null });
-    this.engine.liveDub.recentSpoken = [];
     this.engine.report.updateTelemetry({
       heardText: '',
       translatedText: '',
@@ -150,15 +149,17 @@ export class DubSession {
       sourceToken === this.sourceToken;
     const captionDeadline = Date.now() + CAPTION_WAIT_MS;
 
-    if (!modelsLoaded) {
+    const loadForSource = async () => {
       await this.engine.loader.preloadModels(this.engine.settings);
-      if (!isCurrent()) return;
-      if (!this.engine.loader.modelsReadyForRun) {
-        // The download was cancelled, so there is nothing to run
-        await this.stopCapture();
-        return;
-      }
-    }
+      if (!isCurrent()) return false;
+      if (this.engine.loader.modelsReadyForRun) return true;
+      // Cancellation of either preload must also end the tab capture and release the pause.
+      await this.stopCapture();
+      return false;
+    };
+
+    if (!modelsLoaded && !(await loadForSource())) return;
+    if (!isCurrent()) return;
     this.engine.tabSound.chunker.reset();
     this.engine.tabSound.applyDuckingVolume();
 
@@ -182,8 +183,7 @@ export class DubSession {
         'No captions on this video, listening to the audio instead'
       );
       this.engine.report.setStatus('processing', STATUS_DETAIL.noCaptions);
-      await this.engine.loader.preloadModels(this.engine.settings);
-      if (!isCurrent()) return;
+      if (!(await loadForSource()) || !isCurrent()) return;
     }
     this.captionsPending = false;
 
@@ -239,18 +239,13 @@ export class DubSession {
     this.engine.logs.finishTranslationLog();
 
     this.engine.isRunning = false;
-    this.engine.loader.asrWorker.finishLineFirst();
-    this.engine.liveDub.isAsrBusy = false;
-    this.engine.liveDub.isMtBusy = false;
-    this.engine.liveDub.pendingAudioSegments = [];
-    this.engine.liveDub.pendingTranslations = [];
+    this.engine.liveDub.reset();
     this.engine.preparer.dropCaptions();
     this.engine.player.dropWaitingLines();
     this.engine.preparer.waitingForInitialBuffer = false;
     this.engine.video.videoPausedByUser = false;
     this.engine.voices.director.reset();
     this.engine.voices.unloadSpeakerModel();
-    this.engine.tabSound.resetSpeechDetection();
     this.engine.speech.playbackQueue.clear();
     if (typeof speechSynthesis !== 'undefined') {
       speechSynthesis.cancel();
@@ -329,8 +324,7 @@ export class DubSession {
     this.engine.player.silence();
     this.engine.preparer.dropCaptions();
     this.engine.preparer.waitingForInitialBuffer = false;
-    this.engine.liveDub.pendingAudioSegments = [];
-    this.engine.liveDub.pendingTranslations = [];
+    this.engine.liveDub.reset();
     if (!this.engine.settings.autoPauseVideo) this.engine.video.controlVideo('play');
     this.captionsPending =
       this.captionsPossible && this.engine.settings.translationSourceMode !== 'live-audio';

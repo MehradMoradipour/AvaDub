@@ -23,12 +23,28 @@ export class LiveDub {
     asrMs: number;
     voice?: Promise<string | null>;
   }> = [];
-  isAsrBusy = false;
+  private isAsrBusy = false;
   isMtBusy = false;
+  private turn = 0;
   private lastYtCaptionAt = 0;
-  recentSpoken: Array<{ text: string; ts: number }> = [];
+  private recentSpoken: Array<{ text: string; ts: number }> = [];
 
   constructor(private readonly engine: Engine) {}
+
+  /** Retire pending speech even if the same tab and capture session stay open. */
+  reset(): void {
+    // Old loops must not clear the busy flags of the new ones in their finally blocks.
+    this.turn++;
+    this.engine.preparer.preparedVersion++;
+    this.engine.loader.asrWorker.finishLineFirst();
+    if (this.isMtBusy) this.engine.loader.mtWorker.finishLineFirst();
+    this.isAsrBusy = false;
+    this.isMtBusy = false;
+    this.pendingAudioSegments = [];
+    this.pendingTranslations = [];
+    this.recentSpoken = [];
+    this.engine.tabSound.resetSpeechDetection();
+  }
 
   maybeEnqueueSegment(segment: Float32Array | null): void {
     if (!segment || !this.engine.loader.modelsReadyForRun || this.engine.session.captionsPending)
@@ -71,13 +87,13 @@ export class LiveDub {
    */
   private async asrLoop(): Promise<void> {
     if (this.isAsrBusy) return;
-    const sessionToken = this.engine.activeSessionToken;
+    const turn = this.turn;
     this.isAsrBusy = true;
 
     try {
       while (
         this.engine.isRunning &&
-        sessionToken === this.engine.activeSessionToken &&
+        turn === this.turn &&
         this.engine.loader.modelsReadyForRun &&
         this.pendingAudioSegments.length > 0
       ) {
@@ -86,7 +102,7 @@ export class LiveDub {
         await this.transcribeSegment(next.pcm16k, next.durationMs, next.voice);
       }
     } finally {
-      if (sessionToken === this.engine.activeSessionToken) {
+      if (turn === this.turn) {
         this.isAsrBusy = false;
         this.syncIdleState();
       }
@@ -98,7 +114,7 @@ export class LiveDub {
     sourceDurationMs: number,
     voice?: Promise<string | null>
   ): Promise<void> {
-    const sessionToken = this.engine.activeSessionToken;
+    const hasEnded = this.engine.preparer.watchLine();
     const startedAt = performance.now();
     if (!this.engine.speech.isSpeakingDub) {
       this.engine.report.setStatus('processing');
@@ -122,7 +138,7 @@ export class LiveDub {
             model
           );
         } catch (asrErr) {
-          if (sessionToken !== this.engine.activeSessionToken) return;
+          if (hasEnded()) return;
           const asrMsg = asrErr instanceof Error ? asrErr.message : String(asrErr);
           if (this.engine.limits.handleGeminiFailure('asr', asrMsg)) return;
           throw asrErr;
@@ -148,7 +164,7 @@ export class LiveDub {
       }
       const asrMs = Math.round(performance.now() - asrStart);
 
-      if (!heard || !this.engine.isRunning || sessionToken !== this.engine.activeSessionToken)
+      if (!heard || !this.engine.isRunning || hasEnded())
         return;
       if (this.isDuplicateRecentPhrase(heard)) {
         this.engine.report.log('info', 'pipeline', 'Skipped duplicate phrase', { asrMs });
@@ -168,7 +184,7 @@ export class LiveDub {
         voice,
       });
     } catch (err) {
-      if (err instanceof WorkerResetError || sessionToken !== this.engine.activeSessionToken)
+      if (err instanceof WorkerResetError || hasEnded())
         return;
       const msg = err instanceof Error ? err.message : String(err);
       this.engine.report.lastError = msg;
@@ -220,13 +236,13 @@ export class LiveDub {
    */
   private async mtLoop(): Promise<void> {
     if (this.isMtBusy) return;
-    const sessionToken = this.engine.activeSessionToken;
+    const turn = this.turn;
     this.isMtBusy = true;
 
     try {
       while (
         this.engine.isRunning &&
-        sessionToken === this.engine.activeSessionToken &&
+        turn === this.turn &&
         this.engine.loader.modelsReadyForRun &&
         this.pendingTranslations.length > 0
       ) {
@@ -241,7 +257,7 @@ export class LiveDub {
         );
       }
     } finally {
-      if (sessionToken === this.engine.activeSessionToken) {
+      if (turn === this.turn) {
         this.isMtBusy = false;
         this.syncIdleState();
       }
@@ -255,7 +271,7 @@ export class LiveDub {
     sourceDurationMs = 0,
     voice?: Promise<string | null>
   ): Promise<{ translatedText: string; audioBytes: number; effectiveRate: number } | null> {
-    const sessionToken = this.engine.activeSessionToken;
+    const hasEnded = this.engine.preparer.watchLine();
     if (!this.engine.speech.isSpeakingDub) {
       this.engine.report.setStatus('processing');
     }
@@ -266,7 +282,7 @@ export class LiveDub {
         this.engine.settings.ttsProvider === 'local'
       ) {
         await this.engine.loader.mtWorker.ensure();
-        if (sessionToken !== this.engine.activeSessionToken) return null;
+        if (hasEnded()) return null;
       }
       const effectiveSource: Exclude<LanguageCode, 'auto'> =
         this.engine.settings.sourceLang === 'auto'
@@ -284,7 +300,7 @@ export class LiveDub {
       );
       const mtMs = Math.round(performance.now() - mtStart);
 
-      if (!translatedText || sessionToken !== this.engine.activeSessionToken) return null;
+      if (!translatedText || hasEnded()) return null;
 
       const displayText = isPersianLanguage(this.engine.settings.targetLang)
         ? stripPersianDiacritics(translatedText)
@@ -321,7 +337,7 @@ export class LiveDub {
         this.engine.report.updateTelemetry({ step: 'speaking' });
         const ttsStart = performance.now();
         const speakerVoice = (await voice) ?? null;
-        if (sessionToken !== this.engine.activeSessionToken) return null;
+        if (hasEnded()) return null;
         const synth = await this.engine.speech.runSynthesizeWav(
           translatedText,
           this.engine.settings.targetLang,
@@ -332,7 +348,7 @@ export class LiveDub {
             this.pendingTranslations.length +
             (this.engine.speech.isSpeakingDub ? 1 : 0)
         );
-        if (sessionToken !== this.engine.activeSessionToken) return null;
+        if (hasEnded()) return null;
         effectiveRate = synth.effectiveRate;
 
         if (synth.wavBuffer && synth.wavBuffer.byteLength > 44) {
@@ -372,7 +388,7 @@ export class LiveDub {
         }
       }
 
-      if (sessionToken !== this.engine.activeSessionToken) return null;
+      if (hasEnded()) return null;
       this.engine.report.updateTelemetry({ lastTtsMs: ttsMs });
       this.engine.logs.recorder?.addLine({
         hearingMs: asrMs,
@@ -394,7 +410,7 @@ export class LiveDub {
 
       return { translatedText, audioBytes, effectiveRate };
     } catch (err) {
-      if (err instanceof WorkerResetError || sessionToken !== this.engine.activeSessionToken)
+      if (err instanceof WorkerResetError || hasEnded())
         return null;
       const msg = err instanceof Error ? err.message : String(err);
       this.engine.report.lastError = msg;

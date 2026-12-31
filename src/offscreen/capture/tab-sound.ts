@@ -192,6 +192,7 @@ export class TabSound {
   private async drainVadQueue(sessionToken: number): Promise<void> {
     if (this.isRunningVad) return;
     this.isRunningVad = true;
+    const queue = this.vadFrameQueue;
 
     try {
       while (
@@ -209,7 +210,7 @@ export class TabSound {
             speechProb = undefined;
           }
         }
-        if (sessionToken !== this.engine.activeSessionToken) {
+        if (sessionToken !== this.engine.activeSessionToken || queue !== this.vadFrameQueue) {
           // Silero updates its recurrent state asynchronously. Never overlap two runs.
           this.sileroVad.resetState();
           break;

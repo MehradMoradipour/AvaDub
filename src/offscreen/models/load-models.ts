@@ -405,6 +405,12 @@ export class ModelLoader {
     if (this.loadedSignature === this.getModelSignature(this.engine.settings)) {
       this.loadedSignature = this.getModelSignature(this.engine.settings, true);
     }
+    if (this.engine.preparer.scheduler.isActive) {
+      this.engine.report.models.asr = {
+        stage: 'asr', modelId: 'youtube-srt', status: 'ready', progress: 100,
+      };
+      this.engine.report.emitState({ models: { ...this.engine.report.models } });
+    }
     this.engine.report.log('info', 'models', 'Freed ASR worker RAM (YouTube SRT mode active)');
   }
 

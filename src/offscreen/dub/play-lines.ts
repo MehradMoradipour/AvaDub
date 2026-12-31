@@ -37,12 +37,17 @@ export class LinePlayer {
     const change = scheduler.updatePack(pack, this.engine.video.currentVideoTimeMs);
     if (change === 'same') return;
 
-    if (prev && change === 'replace') this.silence();
+    if (!prev) {
+      // A late transcript can take over from a live dub on the same tab.
+      this.engine.liveDub.reset();
+      if (this.engine.loader.modelsReadyForRun && !this.engine.loader.isDownloading) {
+        this.engine.loader.releaseAsrForCaptions();
+      }
+    }
+    if (change === 'replace') this.silence();
     this.engine.logs.recorder?.addLate(scheduler.takeMissedCount());
     this.engine.logs.beginTranslationLog(pack);
     this.engine.preparer.dropLinesInWork();
-    this.engine.liveDub.pendingAudioSegments = [];
-    this.engine.liveDub.pendingTranslations = [];
     this.engine.report.log('info', 'lookahead', 'YouTube full-sentence transcript loaded', {
       cues: pack.cues.length,
       glossaryTerms: pack.glossary.length,
@@ -68,8 +73,10 @@ export class LinePlayer {
     this.engine.tabSound.applyDuckingVolume();
 
     if (sync.event === 'navigate') {
+      this.engine.liveDub.reset();
       this.dropWaitingLines();
       this.engine.speech.playbackQueue.clear();
+      if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
       this.engine.preparer.dropCaptions();
       this.engine.voices.director.reset();
       this.engine.voices.emitSpeakers();
@@ -91,6 +98,7 @@ export class LinePlayer {
     }
 
     if (sync.event === 'pause') {
+      if (!this.engine.preparer.scheduler.isActive) this.engine.liveDub.reset();
       this.engine.preparer.waitingForInitialBuffer = false;
       this.engine.video.pausedVideoForSync = false;
       this.dropWaitingLines();
@@ -110,6 +118,9 @@ export class LinePlayer {
     }
 
     if (sync.event === 'seeked' || Math.abs(sync.currentTimeMs - prevTime) > 2500) {
+      if (sync.event === 'seeked' && !this.engine.preparer.scheduler.isActive) {
+        this.engine.liveDub.reset();
+      }
       this.silence();
       this.engine.voices.director.forgetSound();
       this.engine.preparer.scheduler.handleSeek(sync.currentTimeMs);

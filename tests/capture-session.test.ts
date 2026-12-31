@@ -14,6 +14,7 @@ const ai = vi.hoisted(() => ({
   geminiTranslateBatch: vi.fn(),
   geminiTranslateText: vi.fn(),
   geminiSynthesizeSpeech: vi.fn(),
+  detectFrame: vi.fn(),
 }));
 vi.mock('../src/engines/online/cloud-providers', () => ai);
 vi.mock('../src/engines/online/gemini-engine', async (importOriginal) => ({
@@ -26,8 +27,11 @@ vi.mock('../src/engines/files/model-cache', () => ({
   inspectModelCache: ai.inspectModelCache,
 }));
 vi.mock('../src/audio/silero-vad', () => ({
+  SILERO_FRAME_SAMPLES: 512,
   SileroVadEngine: class {
     async init() { return false; }
+    get isReady() { return ai.detectFrame.getMockImplementation() !== undefined; }
+    detectFrame = ai.detectFrame;
     resetState() {}
   },
 }));
@@ -101,6 +105,7 @@ beforeEach(async () => {
   } });
   vi.stubGlobal('AudioWorkletNode', class { port = {}; disconnect() {} });
   vi.stubGlobal('AudioContext', class {
+    sampleRate = 16000;
     audioWorklet = { addModule: async () => {} };
     createGain() { return { connect() {}, disconnect() {}, gain: { setTargetAtTime() {} } }; }
     createMediaStreamSource() { return { connect() {} }; }
@@ -189,6 +194,85 @@ it.each(['ASR', 'MT', 'TTS', 'ASR error', 'MT error', 'TTS error'])('discards la
   await controller.stopCapture();
   const report = messages.find(m => m.type === 'OFFSCREEN_SESSION_RECORD');
   expect(report?.record.lines.spoken).toBe(1);
+});
+
+it.each(['ASR', 'MT', 'TTS', 'ASR error', 'MT error', 'TTS error'])(
+  'discards late %s after navigating to a new video on the same tab',
+  async stage => {
+    const old = deferred<string | ArrayBuffer>();
+    const pending = stage.startsWith('ASR') ? ai.openaiTranscribeAudio
+      : stage.startsWith('MT') ? ai.openaiTranslateText : ai.openaiSynthesizeSpeech;
+    pending.mockReturnValueOnce(old.promise);
+    await start(11);
+    speak();
+    await flush();
+    expect(pending).toHaveBeenCalledOnce();
+    controller.handleVideoSync({
+      videoId: 'B', currentTimeMs: 0, paused: false, playbackRate: 1, event: 'navigate',
+    });
+    messages.length = 0;
+    // Both videos can start with the same phrase. Never suppress the new one as a duplicate.
+    speak();
+    await flush();
+    expect(subtitles()).toEqual([[11, 'speech', 'current']]);
+    const before = controller.getStateSnapshot();
+    if (stage.endsWith('error')) old.reject(new Error('old video failure'));
+    else old.resolve(stage === 'TTS' ? new ArrayBuffer(100) : 'stale');
+    await flush();
+    expect(subtitles()).toEqual([[11, 'speech', 'current']]);
+    expect(decode).toHaveBeenCalledOnce();
+    expect(controller.getStateSnapshot()).toEqual(before);
+  }
+);
+
+it.each(['seeked', 'pause'] as const)('drops an unfinished translation on %s', async event => {
+  const pending = deferred<string>();
+  ai.openaiTranslateText.mockReturnValueOnce(pending.promise);
+  await start(11);
+  speak();
+  await flush();
+  controller.handleVideoSync({
+    videoId: 'A', currentTimeMs: 800, paused: event === 'pause', playbackRate: 1, event,
+  });
+  pending.resolve('too late');
+  await flush();
+  expect(subtitles()).toEqual([]);
+  expect(ai.openaiSynthesizeSpeech).not.toHaveBeenCalled();
+});
+
+it('drops a VAD result across a seek and processes the next frame in order', async () => {
+  const first = deferred<number>();
+  ai.detectFrame.mockReturnValueOnce(first.promise).mockResolvedValue(0.9);
+  const port = { onmessage: null as ((event: { data: Float32Array }) => void) | null };
+  vi.stubGlobal('AudioWorkletNode', class { port = port; disconnect() {} });
+  await start(11);
+  const { tabSound } = (globalThis as unknown as { __avadubEngine: Engine }).__avadubEngine;
+  const push = vi.spyOn(tabSound.chunker, 'push');
+  port.onmessage!({ data: new Float32Array(512).fill(0.1) });
+  controller.handleVideoSync({
+    videoId: 'A', currentTimeMs: 20000, paused: false, playbackRate: 1, event: 'seeked',
+  });
+  port.onmessage!({ data: new Float32Array(512).fill(0.5) });
+  expect(ai.detectFrame).toHaveBeenCalledOnce();
+  first.resolve(0.8);
+  await flush();
+  expect(ai.detectFrame).toHaveBeenCalledTimes(2);
+  expect(push).toHaveBeenCalledOnce();
+  expect(push.mock.calls[0][0][0]).toBe(0.5);
+});
+
+it('does not send an old transcript to translation after switching to captions', async () => {
+  const pending = deferred<string>();
+  ai.openaiTranscribeAudio.mockReturnValueOnce(pending.promise);
+  await start(11);
+  speak();
+  await flush();
+  controller.updateSettings({ ...live, translationSourceMode: 'srt-lookahead' });
+  await flush();
+  pending.resolve('obsolete');
+  await flush();
+  expect(ai.openaiTranslateText).not.toHaveBeenCalled();
+  expect(subtitles()).toEqual([]);
 });
 
 it.each(['resolve', 'reject'])('releases only A after late getUserMedia %s', async outcome => {
@@ -438,6 +522,50 @@ it('releases the track and automatic pause when cancelling a capture preload', a
   expect(controller.getStateSnapshot()).toMatchObject({ isRunning: false, isDownloading: false });
   expect(messages.filter(m => m.type === 'OFFSCREEN_VIDEO_CONTROL').map(m => m.action))
     .toEqual(['pause', 'resume']);
+});
+
+it('ends capture if the user cancels Whisper after the caption deadline', async () => {
+  const track = stream();
+  const workers = holdAsrPreload();
+  getUserMedia.mockResolvedValueOnce(track);
+  await start(11, { ...captions, asrProvider: 'local', autoPauseVideo: true });
+  expect(workers).toHaveLength(0);
+  await vi.advanceTimersByTimeAsync(6100);
+  expect(workers[0].preloadId).toBeGreaterThan(0);
+  await controller.cancelDownload();
+  await flush();
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(controller.getStateSnapshot()).toMatchObject({
+    isRunning: false, isDownloading: false, activeTabId: null,
+  });
+  expect(messages.filter(m => m.type === 'OFFSCREEN_VIDEO_CONTROL').map(m => m.action))
+    .toEqual(['pause', 'resume']);
+});
+
+it('releases a loaded recognizer on late captions and loads it again for live audio', async () => {
+  const workers = holdAsrPreload();
+  const local = { ...captions, asrProvider: 'local', outputMode: 'subtitles' } as const;
+  await start(11, local);
+  await vi.advanceTimersByTimeAsync(6100);
+  const [worker] = workers;
+  worker.onmessage({ data: { type: 'PROGRESS', progress: {
+    stage: 'asr', modelId: local.asrModelId, device: 'webgpu', status: 'ready', progress: 100,
+  } } });
+  worker.onmessage({ data: { type: 'RESULT', id: worker.preloadId, ok: true, data: true } });
+  await flush();
+  expect(controller.getStateSnapshot().status).toBe('listening');
+  controller.handleVideoTranscript(pack('A'));
+  await flush();
+  expect(worker.terminate).toHaveBeenCalledOnce();
+  expect(controller.getStateSnapshot().models?.asr).toEqual({
+    stage: 'asr', modelId: 'youtube-srt', status: 'ready', progress: 100,
+  });
+  controller.updateSettings({ ...local, translationSourceMode: 'live-audio' });
+  await flush();
+  expect(workers[1].preloadId).toBeGreaterThan(0);
+  workers[1].onmessage({ data: { type: 'RESULT', id: workers[1].preloadId, ok: true, data: true } });
+  await flush();
+  expect(controller.getStateSnapshot()).toMatchObject({ status: 'listening', lastError: null });
 });
 
 it('leaves a standalone download and its warm worker intact across start and stop', async () => {
