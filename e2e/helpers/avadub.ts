@@ -6,6 +6,8 @@ import { EXTENSION_ID, openBrowser, type Browser } from './browser';
 import { Target } from './target';
 import { YOUTUBE } from './video-page';
 
+const extensionUrl = `chrome-extension://${EXTENSION_ID}`;
+
 interface Clip {
   /** Length in seconds as the person hears it. */
   seconds: number;
@@ -96,14 +98,14 @@ export class AvaDub {
   /** Attach to the current engine. An existing recorder keeps its entire history. */
   async attachRecorder(): Promise<void> {
     this.engine?.close();
-    this.engine = await Target.attach(this.browser.debugUrl, '/offscreen.html');
+    this.engine = await Target.attach(this.browser.debugUrl, `${extensionUrl}/offscreen.html`);
     await this.engine.evaluate(installRecorder);
   }
 
   async openSettings(pane = 'general'): Promise<void> {
     await this.settings.goto('about:blank');
     await this.settings.goto(
-      `chrome-extension://${EXTENSION_ID}/popup.html?page=settings#${pane}`
+      `${extensionUrl}/popup.html?page=settings#${pane}`
     );
     await expect(this.settings.locator('#pane-title')).not.toBeEmpty();
   }
@@ -120,7 +122,7 @@ export class AvaDub {
       (await chrome.runtime.getContexts({ contextTypes: [chrome.runtime.ContextType.POPUP] })).length
     )).toBe(0);
     await this.browser.background.evaluate(() => chrome.action.openPopup());
-    const popup = await Target.attach(this.browser.debugUrl, '/quick.html');
+    const popup = await Target.attach(this.browser.debugUrl, `${extensionUrl}/quick.html`);
     await expect
       .poll(() => popup.evaluate(() => {
         const toggle = document.querySelector<HTMLButtonElement>('#toggle');
