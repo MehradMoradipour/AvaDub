@@ -48,6 +48,28 @@ export function splitSentences(text: string, language: string): string[] {
   return Array.from(segmenter.segment(text), (part) => part.segment.trim()).filter(Boolean);
 }
 
+// The bundled model sometimes reads an academic major as a military rank and a
+// course paper as a newspaper. Only rephrase complete, unambiguous noun phrases.
+const SUBJECT = 'history|economics|physics|biology|chemistry|math|mathematics|computer science|political science';
+const STUDENT = new RegExp(
+  "(\\b(?:am|is|was)|['’][ms])\\s+an?\\s+(" + SUBJECT + '|government)\\s+major' +
+    '(?=$|[.,?!;:…]|\\s+(?:at\\b|in (?:college|university)\\b))',
+  'gi'
+);
+const ASSIGNMENT = new RegExp(
+  '\\b(my|our|your|his|her|their)\\s+(' + SUBJECT + ')\\s+paper(?=\\s+(?:is|was) due\\b)',
+  'gi'
+);
+
+export function clarifyAcademicTerms(sentence: string): string {
+  return sentence
+    .replace(STUDENT, (_, verb: string, subject: string) => {
+      const field = subject.toLowerCase() === 'government' ? 'political science' : subject;
+      return verb + ' a student of ' + field;
+    })
+    .replace(ASSIGNMENT, '$1 paper on $2');
+}
+
 async function gunzip(data: ArrayBuffer): Promise<Uint8Array> {
   const stream = (new Response(data).body as ReadableStream).pipeThrough(
     new DecompressionStream('gzip')
@@ -81,7 +103,7 @@ export class FirefoxTranslator {
     source: Exclude<LanguageCode, 'auto'>,
     target: Exclude<LanguageCode, 'auto'>
   ): Promise<string> {
-    let result = text;
+    let result = source === 'en' && target === 'fa' ? clarifyAcademicTerms(text) : text;
     for (const pair of getTranslationRoute(source, target)) {
       const engine = await this.getEngine(pair);
       const runtime = await this.getRuntime();
