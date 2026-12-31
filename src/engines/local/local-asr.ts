@@ -76,8 +76,8 @@ export function createAggregateProgressTracker(
     total?: number;
     progress?: number;
   }) => {
-    // The sum over all files, which are counted one by one below
-    if (info.status === 'progress_total') return;
+    // Files are counted individually. Only the engine knows which backend finished loading.
+    if (info.status === 'progress_total' || info.status === 'ready') return;
     const key = info.file || 'model';
     if (typeof info.total === 'number' && info.total > 0) {
       files.set(key, {
@@ -97,20 +97,18 @@ export function createAggregateProgressTracker(
     }
 
     const pct =
-      info.status === 'ready'
-        ? 100
-        : totalBytes > 0
-          ? Math.round(Math.min(99, (loadedBytes * 100) / totalBytes))
-          : typeof info.progress === 'number'
-            ? Math.round(Math.min(99, Math.max(0, info.progress)))
-            : 0;
+      totalBytes > 0
+        ? Math.round(Math.min(99, (loadedBytes * 100) / totalBytes))
+        : typeof info.progress === 'number'
+          ? Math.round(Math.min(99, Math.max(0, info.progress)))
+          : 0;
 
     const isCompiling = info.status === 'done' && totalBytes > 0 && loadedBytes >= totalBytes;
 
     onProgress?.({
       stage,
       modelId,
-      status: info.status === 'ready' ? 'ready' : isCompiling ? 'loading' : 'downloading',
+      status: isCompiling ? 'loading' : 'downloading',
       progress: pct,
       loadedBytes: loadedBytes || undefined,
       totalBytes: totalBytes || undefined,

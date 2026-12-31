@@ -27,6 +27,18 @@ afterEach(() => {
 });
 
 describe('Local engine selection with simulated devices', () => {
+  it('only reports ready once the pipeline has returned its selected backend', async () => {
+    const asr = new LocalWhisperASR();
+    const progress = vi.fn();
+    mocks.pipeline.mockImplementationOnce(async (_task, _model, options) => {
+      options.progress_callback({ status: 'ready' });
+      return vi.fn();
+    });
+    await asr.init(LISTENING_MODEL_ID, true, progress);
+    const ready = progress.mock.calls.filter(([event]) => event.status === 'ready');
+    expect(ready).toEqual([[expect.objectContaining({ device: 'webgpu', progress: 100 })]]);
+  });
+
   it('reuses the working CPU fallback on repeated GPU requests until disposal', async () => {
     const asr = new LocalWhisperASR();
     const progress = vi.fn();
