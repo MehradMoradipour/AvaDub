@@ -50,6 +50,24 @@ async function createOffscreenDocument(): Promise<void> {
   } satisfies RuntimeMessage);
 }
 
+/** Either a snapshot or an event may be first to report an engine-side stop. */
+export function applyEngineState(snapshot: Partial<ExtensionStateSnapshot>): boolean {
+  if (isStaleCapture(snapshot)) return false;
+  const previous = state.activeTabId;
+  updateState({
+    ...snapshot,
+    auto: mergeAuto(state.auto, snapshot.auto),
+    models: snapshot.models ? { ...state.models, ...snapshot.models } : state.models,
+  });
+  updateBadge(state.isRunning, state.isDownloading);
+  if (previous !== null && startingTabId === null && !state.isRunning && state.activeTabId === null) {
+    // Invalidate outstanding polls before clearing the old page, as an explicit Stop does.
+    beginGeneration(null);
+    void notifyContentTab(previous, { type: 'CONTENT_CLEAR_SUBTITLE' });
+  }
+  return true;
+}
+
 /**
  * Syncs authoritative live state from the persistent Offscreen Document
  * in case the MV3 Service Worker woke up from idle sleep.
@@ -88,14 +106,7 @@ export async function syncStateFromOffscreen(endedTabId?: number): Promise<void>
       state?: Partial<ExtensionStateSnapshot>;
     };
     if (generation !== captureGeneration) return;
-    if (res?.ok && res.state && !isStaleCapture(res.state)) {
-      updateState({
-        ...res.state,
-        auto: mergeAuto(state.auto, res.state.auto),
-        models: res.state.models ? { ...state.models, ...res.state.models } : state.models,
-      });
-      updateBadge(state.isRunning, state.isDownloading);
-    }
+    if (res?.ok && res.state) applyEngineState(res.state);
   } catch {
     // Ignore transient wakeup race
   }

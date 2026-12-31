@@ -55,6 +55,46 @@ test('listens to the video when it has no captions', async ({ app }) => {
   await app.waitForClips();
 });
 
+// Chromium may keep stopped entries. Pending and error entries still matter.
+function capturedTabs(): Promise<string[]> {
+  return new Promise(resolve =>
+    chrome.tabCapture.getCapturedTabs(tabs =>
+      resolve(tabs.map(tab => tab.status).filter(status => status !== 'stopped'))
+    )
+  );
+}
+
+test('cancelling the fallback listening model releases the tab and the automatic pause', async ({ app }) => {
+  await app.openVideo('no-captions');
+  await app.video.evaluate(() => document.querySelector('video')!.play());
+  // Hold just this request so the test is independent of model cache and GPU speed.
+  await app.engine.evaluate(() => {
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, message, ...rest: unknown[]) {
+      if (message?.type === 'PRELOAD_ASR') {
+        Worker.prototype.postMessage = send;
+        Object.assign(globalThis, { listeningHeld: true });
+        return;
+      }
+      (send as (...args: unknown[]) => void).call(this, message, ...rest);
+    };
+  });
+  await app.startDub(0);
+  await expect.poll(() => app.engine.evaluate(() => Reflect.get(globalThis, 'listeningHeld')),
+    { timeout: 40_000 }).toBe(true);
+  expect(await app.isVideoPaused()).toBe(true);
+  await app.send({ type: 'AVADUB_CANCEL_DOWNLOAD' });
+  await expect.poll(async () => (await app.getState()).state).toMatchObject({
+    isRunning: false, isDownloading: false, activeTabId: null,
+  });
+  await expect.poll(() => app.browser.background.evaluate(capturedTabs)).toEqual([]);
+  await expect.poll(() => app.isVideoPaused()).toBe(false);
+  await expect.poll(() => app.browser.background.evaluate(() => chrome.action.getBadgeText({}))).toBe('');
+  await expect.poll(() => app.getOverlay()).toMatchObject({
+    isBoxVisible: false, isBarVisible: false,
+  });
+});
+
 test('a quick change to another tab brings no line of the last dub and keeps the models', async ({ app }) => {
   // Without captions, a line is nearly always in work when the dub stops
   await app.openVideo('no-captions');
@@ -109,15 +149,7 @@ test('cleans up a lost offscreen document without a popup and can start again', 
   await app.openVideo();
   await app.startDub(1);
   const badge = () => app.browser.background.evaluate(() => chrome.action.getBadgeText({}));
-  // Chromium can retain a stopped entry even after the document is gone.
-  // Keep pending and error entries visible so neither can pass as a clean stop.
-  const captures = () => app.browser.background.evaluate(() =>
-    new Promise<string[]>(resolve =>
-      chrome.tabCapture.getCapturedTabs(tabs =>
-        resolve(tabs.map(tab => tab.status).filter(status => status !== 'stopped'))
-      )
-    )
-  );
+  const captures = () => app.browser.background.evaluate(capturedTabs);
   expect(await captures()).toEqual(['active']);
   expect(await badge()).toBe('LIVE');
   expect((await app.getOverlay()).isBarVisible).toBe(true);

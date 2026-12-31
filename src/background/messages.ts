@@ -3,9 +3,10 @@ import { TRANSLATION_LOG_STORAGE_KEY, type TranslationLog } from '../shared/logs
 import type { RuntimeMessage } from '../shared/messages';
 import { checkPageChange, pickPageSettings } from '../shared/page-settings';
 import { pickSetup } from '../shared/settings';
-import { mergeAuto, type SubtitlePayload } from '../shared/types';
+import type { SubtitlePayload } from '../shared/types';
 import { applySettings, resetSpeakerCount, startDubbing, stopDubbing } from './dub-session';
 import {
+  applyEngineState,
   ensureOffscreenDocument,
   hasOffscreenDocument,
   syncStateFromOffscreen,
@@ -19,10 +20,8 @@ import {
 import { currentSettings, loadSettings, saveSettings } from './settings';
 import {
   captureGeneration,
-  isStaleCapture,
   startingTabId,
   state,
-  updateBadge,
   updateState,
 } from './state';
 import { notifyContentTab } from './video-tab';
@@ -293,13 +292,7 @@ export function handleMessage(
       return;
     }
     case 'OFFSCREEN_STATE_EVENT': {
-      if (isStaleCapture(message.state)) return;
-      updateState({
-        ...message.state,
-        auto: mergeAuto(state.auto, message.state.auto),
-        models: message.state.models ? { ...state.models, ...message.state.models } : state.models,
-      });
-      updateBadge(state.isRunning, state.isDownloading);
+      if (!applyEngineState(message.state)) return;
 
       if (
         state.activeTabId !== null &&

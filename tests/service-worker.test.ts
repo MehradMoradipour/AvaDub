@@ -169,6 +169,23 @@ describe('Background worker after the browser stopped it', () => {
     expect(state).toMatchObject({ status: 'error', activeTabId: null, isRunning: false });
   });
 
+  it.each(['event', 'snapshot'])('clears the video once after the engine stops itself via %s', async via => {
+    const { dispatch, toTab } = await wakeWorker(stores);
+    await dispatch({ type: 'AVADUB_GET_STATE' });
+    await dispatch(subtitle('saved'));
+    const stopped = { isRunning: false, activeTabId: null, isDownloading: false, audioLevel: 0 };
+    chrome.runtime.sendMessage = vi.fn().mockResolvedValue({ ok: true, state: stopped });
+    if (via === 'event') await dispatch({ type: 'OFFSCREEN_STATE_EVENT', state: stopped });
+    else await dispatch({ type: 'AVADUB_GET_STATE' });
+    expect(toTab.at(-1)?.type).toBe('CONTENT_CLEAR_SUBTITLE');
+    await dispatch({ type: 'OFFSCREEN_STATE_EVENT', state: stopped });
+    await dispatch({ type: 'AVADUB_GET_STATE' });
+    expect(toTab.filter(m => m.type === 'CONTENT_CLEAR_SUBTITLE')).toHaveLength(1);
+    expect(await dispatch({ type: 'AVADUB_EXPORT_SUBTITLES' })).toMatchObject({
+      subtitles: [{ id: 'saved' }],
+    });
+  });
+
   it('clears a lost engine once, preserves the export and ignores another tab ending', async () => {
     const { dispatch, toTab, captureEnded } = await wakeWorker(stores);
     await dispatch({ type: 'AVADUB_GET_STATE' });
