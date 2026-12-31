@@ -1,9 +1,19 @@
 import { inspectModelCache } from '../../engines/files/model-cache';
+import { isAvaVoice } from '../../shared/models/find-model';
+import { FIREFOX_MODEL_ID, LISTENING_MODEL_ID } from '../../shared/models/model-ids';
 import { isModelInstalled } from '../../shared/models/model-needs';
 import { getVoicePool } from '../../shared/models/speaker-voices';
 import type { AvaDubSettings } from '../../shared/settings';
 import type { Engine } from '../engine';
 import { WorkerChannel } from './worker-channel';
+
+// Keep initialization sequential when free memory is scarce or unknown.
+const MIN_FREE_MB_FOR_PARALLEL_LOAD = 4096;
+
+interface LoadedVoice {
+  espeakVoice: string;
+  neuralEzafeReady?: boolean;
+}
 
 /** Loads and downloads the models in their workers, and stops when nobody needs them any more. */
 export class ModelLoader {
@@ -219,14 +229,42 @@ export class ModelLoader {
           : `${settings.ttsProvider}-api`,
     });
 
+    // The small bundled translator and the cached Persian voice run in a separate
+    // worker from Whisper. Only overlap their first load on the tested live path.
+    const parallel =
+      this.engine.isRunning && settings.translationSourceMode === 'live-audio' &&
+      needLocalAsr && needLocalMt && needLocalTts &&
+      !this.lastLoadedAsrId && !this.lastLoadedMtId &&
+      settings.asrModelId === LISTENING_MODEL_ID &&
+      settings.mtModelId === FIREFOX_MODEL_ID && isAvaVoice(settings.ttsModelId) &&
+      settings.sourceLang === 'en' && settings.targetLang === 'fa' &&
+      hw.hasWebGPU && !anyUncached && this.engine.modelMemory.storage !== null &&
+      (this.engine.modelMemory.memory?.freeMB ?? 0) >= MIN_FREE_MB_FOR_PARALLEL_LOAD;
+
+    const loadAsr = () => this.asrWorker.call({
+      type: 'PRELOAD_ASR',
+      hasWebGPU: hw.hasWebGPU,
+      asrModelId: settings.asrModelId,
+    });
+    const loadTranslation = () => this.mtWorker.call<LoadedVoice>({
+      type: 'PRELOAD_MT_TTS',
+      hasWebGPU: hw.hasWebGPU,
+      mtModelId: settings.mtModelId,
+      ttsModelId: settings.ttsModelId,
+      sourceLang: settings.sourceLang,
+      targetLang: settings.targetLang,
+      needMt: needLocalMt,
+      needTts: needLocalTts,
+    });
     try {
+      let loaded: LoadedVoice | undefined;
+      if (parallel) {
+        [, loaded] = await Promise.all([loadAsr(), loadTranslation()]);
+      } else if (needLocalAsr) {
+        await loadAsr();
+      }
+      if (myDownloadToken !== this.downloadToken) return;
       if (needLocalAsr) {
-        await this.asrWorker.call({
-          type: 'PRELOAD_ASR',
-          hasWebGPU: hw.hasWebGPU,
-          asrModelId: settings.asrModelId,
-        });
-        if (myDownloadToken !== this.downloadToken) return;
         this.lastLoadedAsrId = settings.asrModelId;
       } else {
         this.engine.report.models.asr = {
@@ -238,19 +276,7 @@ export class ModelLoader {
       }
 
       if (needLocalMt || needLocalTts) {
-        const info = await this.mtWorker.call<{
-          espeakVoice: string;
-          neuralEzafeReady?: boolean;
-        }>({
-          type: 'PRELOAD_MT_TTS',
-          hasWebGPU: hw.hasWebGPU,
-          mtModelId: settings.mtModelId,
-          ttsModelId: settings.ttsModelId,
-          sourceLang: settings.sourceLang,
-          targetLang: settings.targetLang,
-          needMt: needLocalMt,
-          needTts: needLocalTts,
-        });
+        const info = loaded ?? (await loadTranslation());
         if (myDownloadToken !== this.downloadToken) return;
         if (needLocalMt) {
           this.lastLoadedMtId = settings.mtModelId;
@@ -305,6 +331,8 @@ export class ModelLoader {
       if (myDownloadToken !== this.downloadToken) {
         return;
       }
+      // Stop the sibling immediately. Its late progress cannot revive a failed start.
+      if (parallel) this.discardWorkers();
       const msg = err instanceof Error ? err.message : String(err);
       this.engine.report.lastError = msg;
       this.modelsReadyForRun = false;
@@ -316,6 +344,7 @@ export class ModelLoader {
       this.engine.report.statusDetail = msg;
       this.engine.report.emitState({
         storage: this.engine.modelMemory.storage,
+        models: { ...this.engine.report.models },
         lastError: msg,
         status: 'error',
         statusDetail: msg,
@@ -362,6 +391,10 @@ export class ModelLoader {
     this.downloadToken += 1;
     this.isDownloading = false;
     this.activePreloadPromise = null;
+    this.discardWorkers();
+  }
+
+  private discardWorkers(): void {
     this.modelsReadyForRun = false;
     this.loadedSignature = null;
     this.lastLoadedAsrId = '';
@@ -375,7 +408,8 @@ export class ModelLoader {
     for (const stage of ['asr', 'mt', 'tts'] as const) {
       if (
         this.engine.report.models[stage].status === 'downloading' ||
-        this.engine.report.models[stage].status === 'loading'
+        this.engine.report.models[stage].status === 'loading' ||
+        this.engine.report.models[stage].status === 'ready'
       ) {
         this.engine.report.models[stage] = {
           stage,

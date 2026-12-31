@@ -50,7 +50,7 @@ let controller: {
     tab: number,
     settings: AvaDubSettings,
     captionsPossible: boolean,
-    memory: null
+    memory: { totalMB: number; freeMB: number } | null
   ): Promise<void>;
   stopCapture(): Promise<number>;
   cancelDownload(): Promise<void>;
@@ -491,6 +491,78 @@ it('stops cleanly during worker initialization for a settings change', async () 
   await start(22);
   expect(terminate).toHaveBeenCalledOnce();
   expect(controller.getStateSnapshot()).toMatchObject({ status: 'listening', lastError: null });
+});
+
+async function startLocalAudio(freeMB: number | null, cached = true, gpu = true) {
+  const pending = new Map<string, (error?: string) => void>();
+  const terminate = vi.fn();
+  vi.stubGlobal('Worker', class {
+    onmessage!: (event: { data: WorkerResponse }) => void;
+    terminate = terminate;
+    postMessage(req: WorkerRequest) {
+      const finish = (error?: string) => this.onmessage({ data: error
+        ? { type: 'RESULT', id: req.id, ok: false, error }
+        : { type: 'RESULT', id: req.id, ok: true, data: { espeakVoice: 'fa' } }
+      });
+      if (req.type === 'PRELOAD_ASR' || req.type === 'PRELOAD_MT_TTS') pending.set(req.type, finish);
+      else finish();
+    }
+  });
+  vi.stubGlobal('navigator', {
+    userAgent: 'Chrome/159', mediaDevices: { getUserMedia },
+    gpu: { requestAdapter: async () => gpu ? { info: {}, features: new Set() } : null },
+  });
+  ai.inspectModelCache.mockResolvedValue({
+    models: { [DEFAULT_SETTINGS.asrModelId]: { cached }, 'tiny-ava-v2': { cached: true } },
+    totalCachedBytes: 123,
+  });
+  const settings = { ...DEFAULT_SETTINGS, translationSourceMode: 'live-audio' } as const;
+  await controller.startCapture('stream', 11, settings, false,
+    freeMB === null ? null : { totalMB: 16000, freeMB });
+  await flush();
+  return { pending, terminate };
+}
+
+it.each(['PRELOAD_ASR', 'PRELOAD_MT_TTS'])('waits for both cached workers when %s finishes first', async first => {
+  const { pending } = await startLocalAudio(8192);
+  expect([...pending.keys()]).toEqual(['PRELOAD_ASR', 'PRELOAD_MT_TTS']);
+  pending.get(first)!();
+  await flush();
+  expect(controller.getStateSnapshot().isDownloading).toBe(true);
+  expect(controller.getStateSnapshot().status).not.toBe('listening');
+  pending.get(first === 'PRELOAD_ASR' ? 'PRELOAD_MT_TTS' : 'PRELOAD_ASR')!();
+  await flush();
+  expect(controller.getStateSnapshot()).toMatchObject({
+    status: 'listening', isDownloading: false, lastError: null,
+  });
+});
+
+it.each([
+  [512, true, true], [null, true, true], [8192, false, true], [8192, true, false],
+] as const)('loads in sequence with freeMB=%s, cached=%s and WebGPU=%s', async (freeMB, cached, gpu) => {
+  const { pending } = await startLocalAudio(freeMB, cached, gpu);
+  expect([...pending.keys()]).toEqual(['PRELOAD_ASR']);
+  pending.get('PRELOAD_ASR')!();
+  await flush();
+  pending.get('PRELOAD_MT_TTS')!();
+  await flush();
+  expect(controller.getStateSnapshot().status).toBe('listening');
+});
+
+it.each(['cancel', 'PRELOAD_ASR', 'PRELOAD_MT_TTS'])('retires both startup workers on %s', async action => {
+  const { pending, terminate } = await startLocalAudio(8192);
+  expect(pending.size).toBe(2);
+  if (action === 'cancel') await controller.cancelDownload();
+  else pending.get(action)!('load failed');
+  await flush();
+  expect(terminate).toHaveBeenCalledTimes(2);
+  expect(controller.getStateSnapshot()).toMatchObject({
+    isRunning: false, isDownloading: false, lastError: action === 'cancel' ? null : 'load failed',
+  });
+  const snapshot = controller.getStateSnapshot();
+  for (const complete of pending.values()) complete();
+  await flush();
+  expect(controller.getStateSnapshot()).toEqual(snapshot);
 });
 
 function holdAsrPreload() {
