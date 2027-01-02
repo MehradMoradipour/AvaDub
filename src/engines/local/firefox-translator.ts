@@ -56,18 +56,25 @@ const STUDENT = new RegExp(
     '(?=$|[.,?!;:…]|\\s+(?:at\\b|in (?:college|university)\\b))',
   'gi'
 );
-const ASSIGNMENT = new RegExp(
-  '\\b(my|our|your|his|her|their)\\s+(' + SUBJECT + ')\\s+paper(?=\\s+(?:is|was) due\\b)',
-  'gi'
+// "Due to" can give a reason. Only move a deadline when the entire sentence fits.
+const DEADLINE = new RegExp(
+  '^(my|our|your|his|her|their)\\s+(' + SUBJECT + ')\\s+paper\\s+(is|was)\\s+due\\s+' +
+    '(?:on\\s+)?(today|tomorrow|yesterday|(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?=[.!…]?$)',
+  'i'
 );
+// Capitalization cues the rank in the bundled model. Leave "major general issue" alone.
+const RANK = /(\b(?:(?:am|is|was|became) a|promoted to) )major general(?=[.!?…]?$)/i;
 
-export function clarifyAcademicTerms(sentence: string): string {
+export function prepareEnglishForPersian(sentence: string): string {
   return sentence
     .replace(STUDENT, (_, verb: string, subject: string) => {
       const field = subject.toLowerCase() === 'government' ? 'political science' : subject;
       return verb + ' a student of ' + field;
     })
-    .replace(ASSIGNMENT, '$1 paper on $2');
+    .replace(RANK, '$1Major General')
+    .replace(DEADLINE, (_, owner: string, subject: string, tense: string, date: string) =>
+      'The deadline for ' + owner.toLowerCase() + ' paper on ' + subject + ' ' + tense + ' ' + date
+    );
 }
 
 async function gunzip(data: ArrayBuffer): Promise<Uint8Array> {
@@ -103,14 +110,17 @@ export class FirefoxTranslator {
     source: Exclude<LanguageCode, 'auto'>,
     target: Exclude<LanguageCode, 'auto'>
   ): Promise<string> {
-    let result = source === 'en' && target === 'fa' ? clarifyAcademicTerms(text) : text;
+    const directEnFa = source === 'en' && target === 'fa';
+    let result = text;
     for (const pair of getTranslationRoute(source, target)) {
       const engine = await this.getEngine(pair);
       const runtime = await this.getRuntime();
       const [from] = pair.split('-');
       try {
         result = splitSentences(result, from)
-          .map((sentence) => this.translateSentence(runtime, engine, sentence))
+          .map((sentence) => this.translateSentence(
+            runtime, engine, directEnFa ? prepareEnglishForPersian(sentence) : sentence
+          ))
           .join(' ');
       } catch (err) {
         // A crash leaves the memory of the runtime in an unknown state, so start a new one

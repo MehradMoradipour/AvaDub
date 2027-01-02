@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  clarifyAcademicTerms,
+  prepareEnglishForPersian,
   decodeByteTokens,
   FirefoxTranslator,
   splitSentences,
@@ -40,22 +40,41 @@ describe('Small translator', () => {
     expect(getModelFiles('de-en', BASE_URL).model).toMatch(/^https:.*\/de-en\/.*deen/);
   });
 
-  it('only rephrases academic uses of major and a paper with a deadline', () => {
-    expect(clarifyAcademicTerms('I’m a physics major. He was an economics major in college.'))
+  it('only rephrases academic majors in a student context', () => {
+    expect(prepareEnglishForPersian('I’m a physics major. He was an economics major in college.'))
       .toBe('I’m a student of physics. He was a student of economics in college.');
-    expect(clarifyAcademicTerms('She is a computer science major at Yale.'))
+    expect(prepareEnglishForPersian('She is a computer science major at Yale.'))
       .toBe('She is a student of computer science at Yale.');
-    expect(clarifyAcademicTerms('My history paper is due tomorrow.'))
-      .toBe('My paper on history is due tomorrow.');
     for (const line of [
       'The major asked the soldiers to wait.',
-      'She is a major general.',
       'It is a government major project.',
       'It is a major change in our plan.',
       'He reads his paper every morning.',
       'We printed our notes on white paper.',
       'My history paper is on the table.',
-    ]) expect(clarifyAcademicTerms(line)).toBe(line);
+    ]) expect(prepareEnglishForPersian(line)).toBe(line);
+  });
+
+  it('preserves the date and tense of an academic deadline', () => {
+    expect(prepareEnglishForPersian('My history paper is due tomorrow.'))
+      .toBe('The deadline for my paper on history is tomorrow.');
+    expect(prepareEnglishForPersian('Our biology paper was due on Friday!'))
+      .toBe('The deadline for our paper on biology was Friday!');
+    for (const text of [
+      'My paper is due tomorrow.', 'My history paper is due to a misunderstanding.',
+      'Is my history paper due tomorrow?', 'Our history paper is not due today.',
+      'My history paper is due tomorrow or Friday.',
+    ]) expect(prepareEnglishForPersian(text)).toBe(text);
+  });
+
+  it('recognizes a rank without changing a pair of adjectives', () => {
+    expect(prepareEnglishForPersian('She is a major general.')).toBe('She is a Major General.');
+    expect(prepareEnglishForPersian('He was promoted to major general.'))
+      .toBe('He was promoted to Major General.');
+    for (const text of [
+      'This is a major general issue.', 'He is a major general practitioner.',
+      'It is a major general-purpose tool.', 'The major asked the soldiers to wait.',
+    ]) expect(prepareEnglishForPersian(text)).toBe(text);
   });
 
   // The build downloads the model, so it can be missing in a fresh copy of the code
@@ -74,7 +93,11 @@ describe('Small translator', () => {
       const government = await translate('At university I was a government major.');
       expect(government).toContain('علوم سیاسی');
       expect(government).not.toContain('سرگرد');
-      expect(await translate('My history paper is due tomorrow.')).toContain('مقاله');
+      const deadline = await translate('My history paper is due tomorrow.');
+      for (const term of ['مقاله', 'مهلت', 'فردا']) expect(deadline).toContain(term);
+      expect(await translate('She is a major general.')).toContain('سرلشکر');
+      const combined = await translate('He was promoted to major general. My history paper is due tomorrow.');
+      for (const term of ['سرلشکر', 'مهلت', 'فردا']) expect(combined).toContain(term);
       expect(await translate('He reads the paper every morning before breakfast.')).toContain('روزنامه');
       expect(await translate('We printed the map on white paper.')).toContain('کاغذ');
     } finally {
