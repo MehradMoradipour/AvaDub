@@ -1,7 +1,9 @@
 /** Below this similarity, the first second of a line belongs to somebody new. */
 const NEW_VOICE_SIMILARITY = 0.25;
-/** Longer audio is more reliable, so a new speaker is only remembered below this one. */
+/** A print below this similarity is different enough to keep immediately. */
 const NEW_SPEAKER_SIMILARITY = 0.35;
+/** When the user expects another speaker, confirm an uncertain match with a second line. */
+const CONFIDENT_MATCH = 0.55;
 /** Somebody heard once and not again for this many lines was laughter, music or a mistake. */
 const FORGET_AFTER_LINES = 10;
 
@@ -38,6 +40,8 @@ export class SpeakerTracker {
   private nextId = 1;
   private heardLines = 0;
   private limit: number;
+  private fixedCount = false;
+  private possible: { unit: Float32Array; line: number } | null = null;
 
   constructor(limit: number) {
     this.limit = limit;
@@ -51,6 +55,7 @@ export class SpeakerTracker {
     this.list = [];
     this.nextId = 1;
     this.heardLines = 0;
+    this.possible = null;
   }
 
   /** The most similar speaker, or null when it sounds like somebody new. */
@@ -65,19 +70,40 @@ export class SpeakerTracker {
     this.list = this.list.filter(
       ({ lines, lastLine }) => lines > 1 || this.heardLines - lastLine <= FORGET_AFTER_LINES
     );
+    if (this.possible && this.heardLines - this.possible.line > FORGET_AFTER_LINES) {
+      this.possible = null;
+    }
     let speaker = this.match(unit, NEW_SPEAKER_SIMILARITY);
+    if (this.fixedCount && this.list.length < this.limit && !this.match(unit, CONFIDENT_MATCH)) {
+      // Do not blend an ambiguous voice into the known one. Two similar lines
+      // can establish a separate speaker, but a single noisy line cannot.
+      if (this.possible && similarity(this.possible.unit, unit) >= CONFIDENT_MATCH) {
+        speaker = this.addSpeaker(this.possible.unit);
+        this.possible = null;
+      } else if (speaker) {
+        this.possible = { unit, line: this.heardLines };
+        return speaker;
+      }
+    }
     if (speaker) {
       const closest = speaker.prints.reduce((best, entry) =>
         similarity(entry.sum, unit) > similarity(best.sum, unit) ? entry : best
       );
       for (let i = 0; i < unit.length; i++) closest.sum[i] += unit[i];
       closest.lines += 1;
-    } else {
-      speaker = { id: this.nextId++, prints: [{ sum: unit, lines: 1 }], lines: 0, lastLine: 0 };
-      this.list.push(speaker);
+      speaker.lines += 1;
+      speaker.lastLine = this.heardLines;
+      return speaker;
     }
-    speaker.lines += 1;
-    speaker.lastLine = this.heardLines;
+    return this.addSpeaker(unit);
+  }
+
+  private addSpeaker(unit: Float32Array): TrackedSpeaker {
+    const speaker = {
+      id: this.nextId++, prints: [{ sum: unit, lines: 1 }], lines: 1, lastLine: this.heardLines,
+    };
+    this.list.push(speaker);
+    if (this.list.length === this.limit) this.possible = null;
     return speaker;
   }
 
@@ -86,6 +112,7 @@ export class SpeakerTracker {
     const keep = this.list.find(({ id }) => id === Math.min(a, b));
     const drop = this.list.find(({ id }) => id === Math.max(a, b));
     if (!keep || !drop || keep === drop) return false;
+    this.possible = null;
     keep.prints.push(...drop.prints);
     keep.lines += drop.lines;
     keep.lastLine = Math.max(keep.lastLine, drop.lastLine);
@@ -94,7 +121,9 @@ export class SpeakerTracker {
   }
 
   /** Joins the most similar speakers until no more than `limit` are left. */
-  setLimit(limit: number): void {
+  setLimit(limit: number, fixedCount = false): void {
+    if (this.limit !== limit || this.fixedCount !== fixedCount) this.possible = null;
+    this.fixedCount = fixedCount;
     this.limit = limit;
     while (this.list.length > limit) {
       let closest: [number, number] = [this.list[0].id, this.list[1].id];

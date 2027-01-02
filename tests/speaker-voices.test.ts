@@ -120,6 +120,55 @@ describe('Voices for the people in a video', () => {
     return { director, say };
   }
 
+  // Two voices with similar pitch and a moderate CAM++ similarity to each other.
+  const dana = Float32Array.from([0.4, 0, 0, 0.9, 0, 0, 0, 0]);
+  const danaAgain = Float32Array.from([0.43, 0, 0, 0.8, 0.25, 0, 0, 0]);
+
+  it('uses the requested third voice only after a similar speaker returns', async () => {
+    const { director, say } = createDirector();
+    director.configure(pool, '3');
+    const anna = await say(ANNA, 210);
+    const ben = await say(BEN, 110);
+    expect(await say(dana, 205)).toBe(anna);
+    expect(await say(ANNA, 210)).toBe(anna);
+    expect(await say(BEN, 110)).toBe(ben);
+    expect(director.getSpeakers()).toHaveLength(2);
+    const third = await say(danaAgain, 205);
+    expect(new Set([anna, ben, third]).size).toBe(3);
+    expect(director.getSpeakers()).toHaveLength(3);
+    expect(await say(ANNA, 210)).toBe(anna);
+    expect(await say(dana, 205)).toBe(third);
+    const [first, , last] = director.getSpeakers();
+    expect(director.merge(first.id, last.id)).toBe(true);
+    expect(await say(dana, 205)).toBe(anna);
+    expect(await say(danaAgain, 205)).toBe(anna);
+  });
+
+  it.each(['auto', '1', '2'] as const)('does not split similar voices when count is %s and no slot was requested', async count => {
+    const { director, say } = createDirector();
+    director.configure(pool, count);
+    const anna = await say(ANNA, 210);
+    if (count !== '1') await say(BEN, 110);
+    expect(await say(dana, 205)).toBe(anna);
+    expect(await say(danaAgain, 205)).toBe(anna);
+  });
+
+  it.each(['new video', 'old sample', 'count change'] as const)('forgets a possible new speaker after a %s', async reason => {
+    const { director, say } = createDirector();
+    director.configure(pool, '2');
+    const anna = await say(ANNA, 210);
+    await say(dana, 205);
+    if (reason === 'new video') director.reset();
+    if (reason === 'old sample') for (let i = 0; i < 10; i++) await say(ANNA, 210);
+    if (reason === 'count change') {
+      director.configure(pool, 'auto');
+      director.configure(pool, '2');
+    }
+    await say(ANNA, 210);
+    expect(await say(danaAgain, 205)).toBe(anna);
+    expect(await say(dana, 205)).not.toBe(anna);
+  });
+
   it('gives every person a voice of their own that fits their pitch', async () => {
     const { say } = createDirector();
     const anna = await say(ANNA, 210);

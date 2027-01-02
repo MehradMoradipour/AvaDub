@@ -90,7 +90,7 @@ export class VoiceDirector {
 
   configure(pool: VoicePool, count: SpeakerCount): void {
     this.count = count;
-    this.tracker.setLimit(count === 'auto' ? MAX_SPEAKERS : Number(count));
+    this.tracker.setLimit(count === 'auto' ? MAX_SPEAKERS : Number(count), count !== 'auto');
     this.dropMissing();
     if (JSON.stringify(pool) === JSON.stringify(this.pool)) return;
     this.pool = pool;
