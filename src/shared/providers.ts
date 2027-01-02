@@ -1,10 +1,6 @@
+import type { LanguageCode, TargetLanguageCode } from './languages';
 import type { TranslationPromptContext } from './prompts';
-import type {
-  HardwareTierId,
-  LanguageCode,
-  ModelProgress,
-  TargetLanguageCode,
-} from './types';
+import type { ModelProgress } from './types';
 export { buildTtsTranslationSystemPrompt } from './prompts';
 export type { TranslationPromptContext } from './prompts';
 
@@ -20,7 +16,6 @@ export interface ASREngine {
   readonly isLocal: boolean;
   init(
     modelId: string,
-    tier: HardwareTierId,
     hasWebGPU: boolean,
     onProgress?: ProgressCallback
   ): Promise<void>;
@@ -31,13 +26,18 @@ export interface ASREngine {
   dispose(): Promise<void>;
 }
 
+export interface TranslationLanguages {
+  source: Exclude<LanguageCode, 'auto'>;
+  target: TargetLanguageCode;
+}
+
 export interface TranslatorEngine {
   readonly id: string;
   readonly isLocal: boolean;
   init(
     modelId: string,
-    tier: HardwareTierId,
     hasWebGPU: boolean,
+    languages: TranslationLanguages,
     onProgress?: ProgressCallback
   ): Promise<void>;
   translate(

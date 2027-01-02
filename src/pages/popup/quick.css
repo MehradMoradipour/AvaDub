@@ -1,0 +1,148 @@
+body {
+  width: 480px;
+  padding: 12px 16px 14px;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+h1 {
+  flex: 1;
+  min-width: 0;
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+
+main {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Long words of a wide font may use a second line */
+.segmented label {
+  min-width: 0;
+}
+
+.segmented span {
+  min-height: 2.1rem;
+  padding-inline: 6px;
+  line-height: 1.25;
+}
+
+/* Lower rows: a popup can be 600 px high, also with large text */
+#speakers .row {
+  min-height: 2.6rem;
+  padding-block: 4px;
+}
+
+/* The short choices keep their words whole */
+#speakers .segmented label {
+  min-width: max-content;
+}
+
+#speakers .segmented span {
+  min-width: 2.6rem;
+  padding-inline: 10px;
+}
+
+#toggle {
+  min-height: 3.1rem;
+  border-radius: 12px;
+  font-size: 1.15rem;
+}
+
+#toggle.running {
+  background: var(--red-fill);
+}
+
+/* Two lines are always reserved, so the popup does not jump when the text changes */
+#status {
+  display: grid;
+  gap: 8px;
+  align-content: center;
+  justify-items: center;
+  min-height: 2.8rem;
+  color: var(--label-2);
+  text-align: center;
+  text-wrap: balance;
+}
+
+#problem-detail {
+  max-height: 9rem;
+  overflow-y: auto;
+}
+
+/* The swap button stands next to both languages */
+#languages {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+#languages .row {
+  grid-column: 1;
+}
+
+#swap {
+  grid-area: 1 / 2 / 3 / 3;
+  margin-inline: 2px 12px;
+  padding: 5px;
+}
+
+#swap svg {
+  width: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#start {
+  display: flex;
+  gap: 8px;
+}
+
+#start #toggle {
+  flex: 1;
+}
+
+#play-example {
+  min-height: 3.1rem;
+  padding-inline: 16px;
+  border-radius: 12px;
+}
+
+#status p {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+#report {
+  margin-top: 8px;
+}
+
+details > :not(summary) {
+  margin-top: 10px;
+}
+
+h2 {
+  padding-inline: 14px;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+/* Two choices with longer names go below their title */
+#options .row:has(.segmented) {
+  flex-wrap: wrap;
+}
+
+#options .segmented {
+  flex: 1 1 100%;
+}

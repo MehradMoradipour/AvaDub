@@ -5,19 +5,20 @@ import {
   isRtlLanguage,
   normalizePersianText,
   preparePersianForTts,
-} from '../src/shared/persian';
+} from '../src/shared/persian/persian';
 import {
-  colloquializeIranianPersian,
+  appendEzafe,
   numberToPersianWords,
   stripPersianDiacritics,
   transliterateLatinToPersianPhonetic,
   vocalizePersianForTts,
-} from '../src/shared/persian-g2p';
+} from '../src/shared/persian/persian-g2p';
+import { colloquializeIranianPersian } from '../src/shared/persian/spoken-persian';
 import { buildTtsTranslationSystemPrompt } from '../src/shared/prompts';
 import {
   exportSubtitlesToSrt,
   exportSubtitlesToVtt,
-} from '../src/shared/subtitles-export';
+} from '../src/shared/captions/subtitles-export';
 
 describe('Persian text normalization & ASR transcript cleaning', () => {
   it('converts Arabic Yeh and Kaf to standard Persian characters', () => {
@@ -135,7 +136,6 @@ describe('Persian text normalization & ASR transcript cleaning', () => {
         sourceLang: 'en',
         targetLang: 'fa',
         latencyMs: 900,
-        tier: 'balanced' as const,
       },
       {
         id: '1',
@@ -145,7 +145,6 @@ describe('Persian text normalization & ASR transcript cleaning', () => {
         sourceLang: 'en',
         targetLang: 'fa',
         latencyMs: 800,
-        tier: 'balanced' as const,
       },
     ];
     const srt = exportSubtitlesToSrt(sample, true);
@@ -155,5 +154,36 @@ describe('Persian text normalization & ASR transcript cleaning', () => {
     const vtt = exportSubtitlesToVtt(sample, false);
     expect(vtt.startsWith('WEBVTT\n\n')).toBe(true);
     expect(vtt).toContain('00:00:00.000 --> 00:00:02.900\nخط اول');
+  });
+
+  it('reads نه as "no" and the digit 9 as نُه', () => {
+    expect(vocalizePersianForTts('نه، ممنون')).toContain('نَه');
+    expect(preparePersianForTts('9 نفر')).toContain('نُه');
+  });
+
+  it('reads یک as yek inside a sentence', () => {
+    expect(vocalizePersianForTts('این یک کتاب است')).toContain(' یِک ');
+  });
+
+  it('adds the Ezafe after به نظر only when a person or thing follows', () => {
+    const withEzafe = 'نَظَرِ';
+    for (const text of ['به نظر من خوب است', 'به نظر من خوب میاد', 'به نظر کارشناس این درست است']) {
+      expect(vocalizePersianForTts(text)).toContain(withEzafe);
+    }
+    for (const text of ['به نظر می‌رسد', 'به نظر می‌رسه', 'به نظر خوب میاد', 'به نظر نمی‌آید']) {
+      const spoken = vocalizePersianForTts(text);
+      expect(spoken).toContain('نَظَر ');
+      expect(spoken).not.toContain(withEzafe);
+    }
+  });
+
+  it('keeps the short vowels of words that the neural model marked with an Ezafe', () => {
+    for (const [word, vowels] of [
+      ['مشکل', 'مُشکِل'],
+      ['صفحه', 'صَفحه'],
+    ]) {
+      const marked = appendEzafe(word, word);
+      expect(vocalizePersianForTts(marked)).toBe(appendEzafe(vowels, word));
+    }
   });
 });

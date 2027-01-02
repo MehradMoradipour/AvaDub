@@ -1,4 +1,5 @@
 import type { SpeakerGender } from '../shared/types';
+import { computeRms } from './vad-chunker';
 
 export interface GenderDetectionResult {
   gender: SpeakerGender;
@@ -29,6 +30,8 @@ export function detectSpeakerGender(
   const minLag = Math.max(20, Math.floor(sampleRate / 300)); // ~300 Hz max F0
   const maxLag = Math.min(frameSize - 1, Math.ceil(sampleRate / 75)); // ~75 Hz min F0
 
+  // Relative to the whole piece, so a video with low volume works too
+  const minRms = Math.max(0.001, computeRms(pcm) * 0.6);
   const pitches: number[] = [];
   const confidences: number[] = [];
 
@@ -53,7 +56,7 @@ export function detectSpeakerGender(
       energy += v * v;
     }
     const rms = Math.sqrt(energy / frameSize);
-    if (rms < 0.015 || energy <= 1e-8) continue;
+    if (rms < minRms) continue;
 
     corrs.fill(0);
     let globalMaxCorr = 0;

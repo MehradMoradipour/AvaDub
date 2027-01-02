@@ -6,14 +6,16 @@
   "description": "Free, open-source, local-first real-time audio translation & dubbing for Chrome with scalable AI models and first-class Persian (Farsi) support.",
   "icons": {
     "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
     "48": "icons/icon-48.png",
     "128": "icons/icon-128.png"
   },
   "action": {
-    "default_popup": "popup.html",
+    "default_popup": "quick.html",
     "default_title": "AvaDub — Real-Time Local Dubbing",
     "default_icon": {
       "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
       "48": "icons/icon-48.png"
     }
   },
@@ -26,12 +28,18 @@
     "offscreen",
     "storage",
     "activeTab",
-    "scripting"
+    "scripting",
+    "system.memory"
+  ],
+  "optional_permissions": [
+    "downloads",
+    "notifications"
   ],
   "host_permissions": [
     "https://huggingface.co/*",
     "https://*.hf.co/*",
     "https://raw.githubusercontent.com/*",
+    "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/*",
     "https://api.github.com/*",
     "https://generativelanguage.googleapis.com/*",
     "https://api.openai.com/*",
@@ -53,30 +61,9 @@
       ],
       "run_at": "document_start",
       "world": "MAIN"
-    },
-    {
-      "matches": [
-        "http://*/*",
-        "https://*/*"
-      ],
-      "js": [
-        "content.js"
-      ],
-      "run_at": "document_idle"
     }
   ],
   "content_security_policy": {
-    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
-  },
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "audio-processor.js",
-        "wasm/*"
-      ],
-      "matches": [
-        "<all_urls>"
-      ]
-    }
-  ]
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; connect-src 'self' blob: data: https://huggingface.co https://*.hf.co https://raw.githubusercontent.com https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/ https://api.github.com https://generativelanguage.googleapis.com https://api.openai.com https://api.elevenlabs.io https://*.tts.speech.microsoft.com"
+  }
 }

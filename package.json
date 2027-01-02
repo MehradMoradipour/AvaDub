@@ -6,26 +6,31 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "dev": "vite build --watch",
-    "build": "tsc --noEmit && vite build && vite build --config vite.content.config.ts && node scripts/verify-dist.mjs",
+    "models": "node scripts/fetch-translation-model.mjs",
+    "dev": "npm run models && vite build --watch",
+    "build": "tsc --noEmit && npm run models && vite build && vite build --config vite.content.config.ts && node scripts/verify-dist.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:e2e": "npm run build && playwright test",
+    "test:e2e:models": "npm run build && playwright test --config playwright.models.config.ts",
     "package": "npm run build && node scripts/zip-dist.mjs",
     "version:bump": "node scripts/bump-version.mjs"
   },
   "dependencies": {
-    "@diffusionstudio/piper-wasm": "^1.0.0",
-    "@huggingface/transformers": "^3.4.0",
-    "@mlc-ai/web-llm": "^0.2.89",
-    "onnxruntime-web": "^1.21.0"
+    "@diffusionstudio/piper-wasm": "1.0.0",
+    "@huggingface/transformers": "4.4.0",
+    "@mlc-ai/web-llm": "0.2.89",
+    "onnxruntime-web": "1.31.1"
   },
   "devDependencies": {
-    "@types/chrome": "^0.0.310",
-    "@types/node": "^22.13.0",
-    "jsdom": "^26.0.0",
-    "typescript": "^5.7.3",
-    "vite": "^6.2.0",
-    "vitest": "^3.0.7"
+    "@playwright/test": "1.63.0",
+    "@types/chrome": "0.0.310",
+    "@types/node": "22.20.8",
+    "@webgpu/types": "0.1.74",
+    "jsdom": "27.4.0",
+    "typescript": "5.9.3",
+    "vite": "6.4.6",
+    "vitest": "5.1.2"
   }
 }

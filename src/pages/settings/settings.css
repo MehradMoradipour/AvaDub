@@ -1,0 +1,343 @@
+/* Settings page: panes on one side, the open pane next to it */
+
+body {
+  display: grid;
+  grid-template-columns: 15.5rem minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+nav {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  height: 100vh;
+  padding: 22px 12px;
+  overflow-y: auto;
+  border-inline-end: 1px solid var(--separator);
+  background: var(--sidebar);
+}
+
+nav a {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 2.3rem;
+  padding: 4px 9px;
+  border-radius: 8px;
+  color: var(--label);
+  cursor: default;
+}
+
+nav a:hover {
+  background: var(--fill);
+  text-decoration: none;
+}
+
+nav a[aria-current] {
+  background: var(--accent-fill);
+  color: #ffffff;
+}
+
+nav svg {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--tint);
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.badge {
+  min-width: 1.35rem;
+  margin-inline-start: auto;
+  padding: 0 5px;
+  border-radius: 1rem;
+  background: var(--red-fill);
+  color: #ffffff;
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.35rem;
+  text-align: center;
+}
+
+main {
+  width: 100%;
+  max-width: 47rem;
+  margin-inline: auto;
+  padding: 20px 24px 60px;
+}
+
+h1 {
+  margin-bottom: 6px;
+  padding-inline: 14px;
+  font-size: 1.55rem;
+  font-weight: 700;
+}
+
+h2 {
+  margin: 24px 0 7px;
+  padding-inline: 14px;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+a.hint {
+  width: fit-content;
+  color: var(--link);
+}
+
+.warning,
+.status.warning {
+  color: var(--red);
+}
+
+.status.good::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-inline-end: 7px;
+  border-radius: 50%;
+  background: var(--green);
+}
+
+#problem,
+.banner + .banner {
+  margin-top: 12px;
+}
+
+.banner:not([hidden]) ~ h1 {
+  margin-top: 16px;
+}
+
+#auto-result .row {
+  border-top: 1px solid var(--separator);
+}
+
+#auto-result .row::before {
+  content: none;
+}
+
+/* Each step stands in its own line */
+#auto-result small {
+  white-space: pre-line;
+}
+
+/* The advice is the part to act on */
+#auto-result .next .text > span {
+  font-weight: 600;
+}
+
+section .group > #steps,
+section .group > #last-line {
+  border-top: 1px solid var(--separator);
+}
+
+/* Setup list with a check mark in front of the chosen row */
+.preset input {
+  flex: none;
+  align-self: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  appearance: none;
+}
+
+.preset input:checked {
+  background: var(--link);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.5 8.7 3.7 3.8 7.3-9'/%3E%3C/svg%3E")
+    center / contain;
+}
+
+.preset:not(:has(:disabled)):hover {
+  border-radius: 12px;
+  background: var(--fill);
+}
+
+.preset:has(:focus-visible) {
+  border-radius: 12px;
+  outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.preset:has(:disabled),
+.choice:has(:disabled) {
+  opacity: 0.55;
+}
+
+/* A box that belongs to the one above it */
+.group + .group,
+.group.single {
+  margin-top: 10px;
+}
+
+#own-link {
+  flex: 1 1 0;
+}
+
+main > details,
+section > details {
+  margin-top: 10px;
+  padding-inline: 14px;
+}
+
+details .group {
+  margin-inline: -14px;
+}
+
+details .hint {
+  padding-inline: 0;
+}
+
+#own-guide ol {
+  margin: 8px 0 12px;
+  padding-inline-start: 1.3rem;
+}
+
+:lang(fa) ol {
+  list-style: persian;
+}
+
+.tag {
+  display: inline-block;
+  margin-inline-start: 8px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: var(--fill);
+  color: var(--label-2);
+  font-size: 0.82rem;
+}
+
+.model-label {
+  flex-basis: 4rem;
+}
+
+input[type='password'],
+input[type='text'] {
+  flex: 0 1 21rem;
+  min-width: 0;
+  min-height: 2rem;
+  padding: 3px 9px;
+  border: 1px solid var(--separator);
+  border-radius: 7px;
+  background: var(--page);
+}
+
+::placeholder {
+  color: var(--label-2);
+  opacity: 1;
+}
+
+#word-list {
+  display: block;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--separator);
+  resize: vertical;
+}
+
+.about {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 18px 0 4px;
+  text-align: center;
+}
+
+.about strong {
+  margin-top: 6px;
+  font-size: 1.5rem;
+}
+
+#update-steps {
+  margin-top: 14px;
+}
+
+#log {
+  max-height: 20rem;
+  padding: 10px 14px;
+  overflow: auto;
+  font: 0.86rem / 1.6 ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+#log .warn {
+  color: var(--orange);
+}
+
+#log .error {
+  color: var(--red);
+}
+
+dialog {
+  width: min(20rem, 90vw);
+  margin: auto;
+  padding: 20px;
+  border: none;
+  border-radius: 16px;
+  background: var(--group);
+  color: var(--label);
+  text-align: center;
+  box-shadow: 0 12px 50px rgb(0 0 0 / 0.35);
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.3);
+}
+
+dialog p {
+  margin: 6px 0 16px;
+  color: var(--label-2);
+}
+
+dialog form > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+/* Narrow window: the panes move to a row of icons at the top */
+@media (max-width: 720px) {
+  body {
+    display: block;
+  }
+
+  nav {
+    z-index: 1;
+    flex-direction: row;
+    justify-content: center;
+    height: auto;
+    padding: 8px;
+    border-block-end: 1px solid var(--separator);
+    border-inline-end: none;
+  }
+
+  nav a {
+    position: relative;
+  }
+
+  nav span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .badge {
+    position: absolute;
+    inset-block-start: -3px;
+    inset-inline-end: -3px;
+  }
+
+  main {
+    padding-inline: 14px;
+  }
+}

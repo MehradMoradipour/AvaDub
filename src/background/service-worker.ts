@@ -1,597 +1,80 @@
-import type {
-  AvaDubSettings,
-  ExtensionStateSnapshot,
-  RuntimeMessage,
-  SubtitlePayload,
-} from '../shared/types';
-import { DEFAULT_SETTINGS } from '../shared/types';
+import type { RuntimeMessage } from '../shared/messages';
+import { isOwnPage } from '../shared/own-page';
+import type { AutoResult } from '../shared/types';
+import { stopDubbing } from './dub-session';
+import { syncStateFromOffscreen } from './engine-page';
+import { AUTO_RESULT_KEY, handleMessage } from './messages';
+import { restoreSubtitles, sessionSubtitles } from './save-logs';
+import { loadSettings, restrictLocalStorage } from './settings';
+import { captureGeneration, startingTabId, state, updateState } from './state';
+import { registerUpdateNotifications } from './update-notifications';
+import { isVideoMessage } from './video-messages';
 
-const STORAGE_KEY = 'avadub_settings_v1';
-const OFFSCREEN_PATH = 'offscreen.html';
+// Restrict content-script access on wake. Settings writes and new injections require success.
+void restrictLocalStorage();
+registerUpdateNotifications();
 
-let currentSettings: AvaDubSettings = { ...DEFAULT_SETTINGS };
-let settingsLoaded = false;
-let lastBadgeKey = '';
-let sessionSubtitles: SubtitlePayload[] = [];
-
-let state: ExtensionStateSnapshot = {
-  isRunning: false,
-  isDownloading: false,
-  activeTabId: null,
-  status: 'idle',
-  statusDetail: '',
-  lastError: null,
-  hardware: null,
-  storage: null,
-  models: {
-    asr: { stage: 'asr', modelId: '', status: 'idle', progress: 0 },
-    mt: { stage: 'mt', modelId: '', status: 'idle', progress: 0 },
-    tts: { stage: 'tts', modelId: '', status: 'idle', progress: 0 },
-  },
-  recentSubtitles: [],
-  logs: [],
-  telemetry: {
-    step: 'idle',
-    heardText: '',
-    translatedText: '',
-    lastAsrMs: 0,
-    lastMtMs: 0,
-    lastTtsMs: 0,
-    modelsMemoryState: 'unloaded',
-  },
-  audioLevel: 0,
-};
-
-async function loadSettings(): Promise<AvaDubSettings> {
-  if (settingsLoaded) return currentSettings;
-  const stored = await chrome.storage.local.get(STORAGE_KEY);
-  const raw = stored[STORAGE_KEY] as Partial<AvaDubSettings> | undefined;
-  currentSettings = { ...DEFAULT_SETTINGS, ...(raw ?? {}) };
-  // Migrate removed/experimental legacy non-MLC models back to verified local translators
-  // (Preserve verified sharded WebLLM models such as Qwen2.5-*-Instruct-*-MLC!)
-  const mtId = currentSettings.mtModelId;
-  const isLegacyRemovedMt =
-    mtId.startsWith('onnx-community/Qwen') ||
-    mtId.startsWith('onnx-community/gemma') ||
-    mtId.startsWith('ollama:') ||
-    (mtId.startsWith('Qwen2.5-') && !mtId.includes('-MLC'));
-  if (isLegacyRemovedMt) {
-    currentSettings.mtModelId = 'Xenova/nllb-200-distilled-600M';
-  }
-  // Disable obsolete legacy DOM CC scraper (replaced by 45s Look-Ahead Transcript Engine)
-  currentSettings.useYoutubeCaptions = false;
-  settingsLoaded = true;
-  return currentSettings;
-}
-
-async function saveSettings(patch: Partial<AvaDubSettings>): Promise<AvaDubSettings> {
-  if (!settingsLoaded) await loadSettings();
-  currentSettings = { ...currentSettings, ...patch };
-  // Disable obsolete legacy DOM CC scraper (replaced by 45s Look-Ahead Transcript Engine)
-  currentSettings.useYoutubeCaptions = false;
-  await chrome.storage.local.set({ [STORAGE_KEY]: currentSettings });
-  return currentSettings;
-}
-
-async function hasOffscreenDocument(): Promise<boolean> {
-  const existingContexts = await chrome.runtime.getContexts({
-    contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
-    documentUrls: [chrome.runtime.getURL(OFFSCREEN_PATH)],
-  });
-  return existingContexts.length > 0;
-}
-
-async function ensureOffscreenDocument(): Promise<void> {
-  if (await hasOffscreenDocument()) {
-    return;
-  }
-
-  await chrome.offscreen.createDocument({
-    url: OFFSCREEN_PATH,
-    reasons: [
-      chrome.offscreen.Reason.USER_MEDIA,
-      chrome.offscreen.Reason.AUDIO_PLAYBACK,
-    ],
-    justification:
-      'Capture tab audio, run local WebGPU/WASM AI speech-to-text, translation, and neural dubbing.',
-  });
-}
+let restorePromise: Promise<void> | null = null;
 
 /**
- * Syncs authoritative live state from the persistent Offscreen Document
- * in case the MV3 Service Worker woke up from idle sleep.
+ * The browser stops this worker after about 30 seconds without events and starts it
+ * again for the next one, with empty variables. Every event waits for this restore first,
+ * so a running dub keeps its tab, settings and subtitles.
  */
-async function syncStateFromOffscreen(): Promise<void> {
-  if (!(await hasOffscreenDocument())) {
-    if (state.isRunning || state.isDownloading) {
-      state = {
-        ...state,
-        isRunning: false,
-        isDownloading: false,
-        activeTabId: null,
-        status: 'idle',
-        statusDetail: '',
-      };
-      updateBadge(false, false);
-    }
-    return;
-  }
-
-  try {
-    const res = (await chrome.runtime.sendMessage({
-      type: 'OFFSCREEN_GET_STATE',
-    } satisfies RuntimeMessage)) as {
-      ok?: boolean;
-      state?: Partial<ExtensionStateSnapshot>;
-    };
-    if (res?.ok && res.state) {
-      state = {
-        ...state,
-        ...res.state,
-        models: res.state.models
-          ? { ...state.models, ...res.state.models }
-          : state.models,
-      };
-      updateBadge(state.isRunning, state.isDownloading);
-    }
-  } catch {
-    // Ignore transient wakeup race
-  }
-}
-
-async function notifyContentTab(tabId: number, msg: RuntimeMessage): Promise<void> {
-  try {
-    await chrome.tabs.sendMessage(tabId, msg);
-  } catch {
-    try {
-      await chrome.scripting.executeScript({
-        target: { tabId },
-        files: ['content.js'],
-      });
-      await chrome.tabs.sendMessage(tabId, msg);
-    } catch {
-      // Ignore protected tabs
-    }
-  }
-}
-
-function updateBadge(isRunning: boolean, isDownloading = false): void {
-  const text = isRunning ? 'LIVE' : isDownloading ? 'DL' : '';
-  const color = isRunning ? '#10b981' : isDownloading ? '#0ea5e9' : '#64748b';
-  const key = `${text}|${color}`;
-  if (key === lastBadgeKey) return;
-  lastBadgeKey = key;
-  void chrome.action.setBadgeText({ text });
-  void chrome.action.setBadgeBackgroundColor({ color });
-}
-
-function getTabStreamId(tabId: number): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
-    chrome.tabCapture.getMediaStreamId({ targetTabId: tabId }, (id) => {
-      if (chrome.runtime.lastError || !id) {
-        reject(new Error(chrome.runtime.lastError?.message || 'Failed to capture tab audio'));
-      } else {
-        resolve(id);
-      }
+function whenRestored(): Promise<void> {
+  restorePromise ??= (async () => {
+    await loadSettings();
+    await restoreSubtitles();
+    const local = await chrome.storage.local.get(AUTO_RESULT_KEY);
+    const result = (local[AUTO_RESULT_KEY] as AutoResult | undefined) ?? null;
+    updateState({
+      recentSubtitles: sessionSubtitles.slice(-8).reverse(),
+      auto: { phase: result ? 'done' : 'idle', result },
     });
+    await syncStateFromOffscreen();
+  })().catch((err) => {
+    console.warn('[AvaDub] Could not restore the session state', err);
   });
+  return restorePromise;
 }
 
-async function acquireCleanStreamId(tabId: number): Promise<string> {
-  // Always stop any stale capture first so Chrome never throws "active stream"
-  if (await hasOffscreenDocument()) {
-    try {
-      await chrome.runtime.sendMessage({
-        type: 'OFFSCREEN_STOP_CAPTURE',
-      } satisfies RuntimeMessage);
-    } catch {
-      // Ignore
-    }
-  }
-
-  try {
-    return await getTabStreamId(tabId);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (!msg.toLowerCase().includes('active stream')) {
-      throw err;
-    }
-
-    // Force-close offscreen document to guarantee Chrome releases the tabCapture lock, then retry
-    if (await hasOffscreenDocument()) {
-      await chrome.offscreen.closeDocument();
-      await new Promise((r) => setTimeout(r, 150));
-    }
-    await ensureOffscreenDocument();
-    return await getTabStreamId(tabId);
-  }
-}
-
-async function startTabDubbing(
-  tabId: number,
-  settings: AvaDubSettings
-): Promise<void> {
-  currentSettings = await saveSettings(settings);
-  await ensureOffscreenDocument();
-
-  const streamId = await acquireCleanStreamId(tabId);
-  sessionSubtitles = [];
-
-  state = {
-    ...state,
-    isRunning: true,
-    activeTabId: tabId,
-    status: 'starting',
-    statusDetail: '',
-    lastError: null,
-    recentSubtitles: [],
-  };
-  updateBadge(true, false);
-
-  await notifyContentTab(tabId, {
-    type: 'CONTENT_SHOW_STATUS',
-    status: 'starting',
-    detail: '',
-    isRunning: true,
+// A paused video sends no more time updates, and there may be no open extension page.
+chrome.tabCapture.onStatusChanged.addListener(({ tabId, status }) => {
+  if (status !== 'stopped' && status !== 'error') return;
+  const generation = captureGeneration;
+  void whenRestored().then(() => {
+    if (generation !== captureGeneration || startingTabId !== null) return;
+    const coldWake = generation === 0 && state.activeTabId === null;
+    if (!coldWake && state.activeTabId !== tabId) return;
+    return syncStateFromOffscreen(tabId);
   });
-
-  // Returns immediately once capture starts; model loading streams progress via OFFSCREEN_STATE_EVENT
-  const response = (await chrome.runtime.sendMessage({
-    type: 'OFFSCREEN_START_CAPTURE',
-    streamId,
-    tabId,
-    settings: currentSettings,
-  } satisfies RuntimeMessage)) as { ok?: boolean; error?: string };
-
-  if (!response?.ok) {
-    state = {
-      ...state,
-      isRunning: false,
-      activeTabId: null,
-      status: 'error',
-      lastError: response?.error || 'Failed to start local AI pipeline',
-    };
-    updateBadge(false, false);
-    await notifyContentTab(tabId, { type: 'CONTENT_CLEAR_SUBTITLE' });
-    throw new Error(state.lastError ?? 'Start failed');
-  }
-
-  // Request YouTube transcript ONLY when user selected 'srt-lookahead' mode!
-  if (currentSettings.translationSourceMode !== 'live-audio') {
-    try {
-      const tabInfo = await chrome.tabs.get(tabId);
-      if (tabInfo.url && tabInfo.url.includes('youtube.com')) {
-        await chrome.scripting.executeScript({
-          target: { tabId },
-          files: ['yt-bridge.js'],
-          world: 'MAIN',
-        });
-      }
-    } catch {
-      // Ignore on non-YouTube or restricted tabs
-    }
-
-    await notifyContentTab(tabId, {
-      type: 'CONTENT_REQUEST_TRANSCRIPT',
-      sourceLang: currentSettings.sourceLang,
-    });
-  }
-}
-
-async function stopDubbing(): Promise<void> {
-  const prevTab = state.activeTabId;
-  state = {
-    ...state,
-    isRunning: false,
-    activeTabId: null,
-    status: 'idle',
-    statusDetail: '',
-    audioLevel: 0,
-  };
-  updateBadge(false, state.isDownloading);
-
-  if (await hasOffscreenDocument()) {
-    try {
-      await chrome.runtime.sendMessage({
-        type: 'OFFSCREEN_STOP_CAPTURE',
-      } satisfies RuntimeMessage);
-    } catch {
-      // Ignore
-    }
-  }
-
-  if (prevTab !== null) {
-    await notifyContentTab(prevTab, { type: 'CONTENT_CLEAR_SUBTITLE' });
-  }
-}
+});
 
 chrome.tabs.onRemoved.addListener((closedTabId) => {
-  if (state.isRunning && state.activeTabId === closedTabId) {
-    void stopDubbing();
-  }
+  void whenRestored().then(() => {
+    if ((startingTabId ?? state.activeTabId) === closedTabId) {
+      void stopDubbing();
+    }
+  });
 });
 
 chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse) => {
-  switch (message.type) {
-    case 'AVADUB_GET_STATE': {
-      void (async () => {
-        const settings = await loadSettings();
-        await syncStateFromOffscreen();
-        sendResponse({ ok: true, state, settings });
-      })();
-      return true;
+  if (typeof message?.type !== 'string') return false;
+  const fromVideo = !isOwnPage(sender);
+  if (fromVideo && !isVideoMessage(message, sender)) return false;
+  void whenRestored().then(() => {
+    // A previous tab can still have the overlay after a new session starts.
+    if (fromVideo && sender.tab?.id !== (startingTabId ?? state.activeTabId)) {
+      sendResponse({ ok: false });
+      return;
     }
-    case 'AVADUB_DETECT_HARDWARE': {
-      void (async () => {
-        await ensureOffscreenDocument();
-        const res = await chrome.runtime.sendMessage({
-          type: 'OFFSCREEN_DETECT_HARDWARE',
-        } satisfies RuntimeMessage);
-        if (res?.hardware) {
-          state = { ...state, hardware: res.hardware };
-        }
-        sendResponse({ ok: true, hardware: state.hardware });
-      })().catch((err) => sendResponse({ ok: false, error: String(err) }));
-      return true;
-    }
-    case 'AVADUB_INSPECT_STORAGE': {
-      void (async () => {
-        await ensureOffscreenDocument();
-        const res = await chrome.runtime.sendMessage({
-          type: 'OFFSCREEN_INSPECT_STORAGE',
-        } satisfies RuntimeMessage);
-        if (res?.storage) {
-          state = { ...state, storage: res.storage };
-        }
-        sendResponse({ ok: true, storage: state.storage });
-      })().catch((err) => sendResponse({ ok: false, error: String(err) }));
-      return true;
-    }
-    case 'AVADUB_DELETE_MODEL': {
-      void (async () => {
-        await ensureOffscreenDocument();
-        const res = await chrome.runtime.sendMessage({
-          type: 'OFFSCREEN_DELETE_MODEL',
-          modelId: message.modelId,
-        } satisfies RuntimeMessage);
-        if (res?.storage) {
-          state = { ...state, storage: res.storage };
-        }
-        sendResponse({ ok: true, storage: state.storage });
-      })().catch((err) => sendResponse({ ok: false, error: String(err) }));
-      return true;
-    }
-    case 'AVADUB_PRELOAD_TIER': {
-      void (async () => {
-        currentSettings = await saveSettings(message.settings);
-        await ensureOffscreenDocument();
-        const res = await chrome.runtime.sendMessage({
-          type: 'OFFSCREEN_PRELOAD_TIER',
-          tier: message.tier,
-          settings: currentSettings,
-        } satisfies RuntimeMessage);
-        sendResponse(res ?? { ok: true });
-      })().catch((err) => sendResponse({ ok: false, error: String(err) }));
-      return true;
-    }
-    case 'AVADUB_CANCEL_DOWNLOAD': {
-      void (async () => {
-        if (await hasOffscreenDocument()) {
-          await chrome.runtime.sendMessage({
-            type: 'OFFSCREEN_CANCEL_DOWNLOAD',
-          } satisfies RuntimeMessage);
-        }
-        state = {
-          ...state,
-          isDownloading: false,
-          status: state.isRunning ? state.status : 'idle',
-          statusDetail: '',
-        };
-        sendResponse({ ok: true, state });
-      })().catch((err) => sendResponse({ ok: false, error: String(err) }));
-      return true;
-    }
-    case 'AVADUB_START_TAB': {
-      void startTabDubbing(message.tabId, message.settings)
-        .then(() => sendResponse({ ok: true, state }))
-        .catch((err) =>
-          sendResponse({
-            ok: false,
-            error: err instanceof Error ? err.message : String(err),
-          })
-        );
-      return true;
-    }
-    case 'AVADUB_STOP':
-    case 'CONTENT_REQUEST_STOP': {
-      void stopDubbing()
-        .then(() => sendResponse({ ok: true, state }))
-        .catch((err) => sendResponse({ ok: false, error: String(err) }));
-      return true;
-    }
-    case 'AVADUB_RUN_DEMO': {
-      void (async () => {
-        currentSettings = await saveSettings(message.settings);
-        await ensureOffscreenDocument();
-        const res = await chrome.runtime.sendMessage({
-          type: 'OFFSCREEN_RUN_DEMO',
-          settings: currentSettings,
-        } satisfies RuntimeMessage);
-        sendResponse(res ?? { ok: true });
-      })().catch((err) =>
-        sendResponse({
-          ok: false,
-          error: err instanceof Error ? err.message : String(err),
-        })
-      );
-      return true;
-    }
-    case 'AVADUB_PREVIEW_VOICE': {
-      void (async () => {
-        await ensureOffscreenDocument();
-        const res = await chrome.runtime.sendMessage({
-          type: 'OFFSCREEN_PREVIEW_VOICE',
-          voiceId: message.voiceId,
-          targetLang: message.targetLang,
-          rate: message.rate,
-          volume: message.volume,
-        } satisfies RuntimeMessage);
-        sendResponse(res ?? { ok: true });
-      })().catch((err) =>
-        sendResponse({
-          ok: false,
-          error: err instanceof Error ? err.message : String(err),
-        })
-      );
-      return true;
-    }
-    case 'AVADUB_EXPORT_SUBTITLES': {
-      sendResponse({ ok: true, subtitles: sessionSubtitles });
-      return false;
-    }
-    case 'CONTENT_UPDATE_SETTING_PATCH':
-    case 'AVADUB_UPDATE_SETTINGS': {
-      void (async () => {
-        currentSettings = await saveSettings(message.settings);
-        if (await hasOffscreenDocument()) {
-          try {
-            await chrome.runtime.sendMessage({
-              type: 'OFFSCREEN_UPDATE_SETTINGS',
-              settings: currentSettings,
-            } satisfies RuntimeMessage);
-          } catch {
-            // Ignore
-          }
-        }
-        if (state.activeTabId !== null) {
-          await notifyContentTab(state.activeTabId, {
-            type: 'CONTENT_UPDATE_SETTINGS',
-            settings: currentSettings,
-          });
-        }
-        sendResponse({ ok: true, settings: currentSettings });
-      })();
-      return true;
-    }
-    case 'AVADUB_CLEAR_LOGS': {
-      void (async () => {
-        state = { ...state, logs: [] };
-        if (await hasOffscreenDocument()) {
-          await chrome.runtime.sendMessage({
-            type: 'OFFSCREEN_CLEAR_LOGS',
-          } satisfies RuntimeMessage);
-        }
-        sendResponse({ ok: true });
-      })();
-      return true;
-    }
-    case 'AVADUB_CLEAR_CACHE': {
-      void (async () => {
-        await ensureOffscreenDocument();
-        const res = await chrome.runtime.sendMessage({
-          type: 'OFFSCREEN_CLEAR_CACHE',
-        } satisfies RuntimeMessage);
-        if (res?.storage) {
-          state = { ...state, storage: res.storage };
-        }
-        sendResponse({ ok: true, storage: state.storage });
-      })().catch((err) => sendResponse({ ok: false, error: String(err) }));
-      return true;
-    }
-    case 'OFFSCREEN_STATE_EVENT': {
-      state = {
-        ...state,
-        ...message.state,
-        models: message.state.models
-          ? { ...state.models, ...message.state.models }
-          : state.models,
-      };
-      updateBadge(state.isRunning, state.isDownloading);
-
-      if (
-        state.activeTabId !== null &&
-        (message.state.status !== undefined || message.state.statusDetail !== undefined)
-      ) {
-        void notifyContentTab(state.activeTabId, {
-          type: 'CONTENT_SHOW_STATUS',
-          status: state.status,
-          detail: state.statusDetail,
-          isRunning: state.isRunning,
-        });
-      }
-      return false;
-    }
-    case 'OFFSCREEN_VIDEO_CONTROL': {
-      void notifyContentTab(message.tabId, {
-        type: 'CONTENT_VIDEO_CONTROL',
-        action: message.action,
-      });
-      return false;
-    }
-    case 'OFFSCREEN_SUBTITLE_EVENT': {
-      sessionSubtitles.push(message.subtitle);
-      if (sessionSubtitles.length > 500) {
-        sessionSubtitles.splice(0, sessionSubtitles.length - 500);
-      }
-      const nextSubtitles: SubtitlePayload[] = [
-        message.subtitle,
-        ...state.recentSubtitles,
-      ].slice(0, 8);
-      state = { ...state, recentSubtitles: nextSubtitles };
-
-      if (currentSettings.enableSubtitles) {
-        void notifyContentTab(message.tabId, {
-          type: 'CONTENT_SHOW_SUBTITLE',
-          subtitle: message.subtitle,
-          settings: currentSettings,
-        });
-      }
-      return false;
-    }
-    case 'CONTENT_VIDEO_TRANSCRIPT': {
-      const senderTabId = sender.tab?.id;
-      if (
-        state.isRunning &&
-        senderTabId !== undefined &&
-        senderTabId === state.activeTabId
-      ) {
-        void chrome.runtime.sendMessage({
-          type: 'OFFSCREEN_VIDEO_TRANSCRIPT',
-          pack: message.pack,
-        } satisfies RuntimeMessage);
-      }
-      return false;
-    }
-    case 'CONTENT_VIDEO_SYNC': {
-      const senderTabId = sender.tab?.id;
-      if (
-        state.isRunning &&
-        senderTabId !== undefined &&
-        senderTabId === state.activeTabId
-      ) {
-        void chrome.runtime.sendMessage({
-          type: 'OFFSCREEN_VIDEO_SYNC',
-          sync: message.sync,
-        } satisfies RuntimeMessage);
-      }
-      return false;
-    }
-    case 'CONTENT_YT_CAPTION': {
-      const senderTabId = sender.tab?.id;
-      if (
-        state.isRunning &&
-        currentSettings.useYoutubeCaptions &&
-        senderTabId !== undefined &&
-        senderTabId === state.activeTabId
-      ) {
-        void chrome.runtime.sendMessage({
-          type: 'OFFSCREEN_YT_CAPTION',
-          text: message.text,
-        } satisfies RuntimeMessage);
-      }
-      return false;
-    }
-    default:
-      return false;
-  }
+    handleMessage(message, sender, sendResponse);
+  });
+  // Only these senders wait for an answer
+  return (
+    message.type.startsWith('AVADUB_') ||
+    message.type === 'OFFSCREEN_AUTO_DONE' ||
+    message.type === 'CONTENT_REQUEST_STOP' ||
+    message.type === 'CONTENT_UPDATE_SETTING_PATCH'
+  );
 });

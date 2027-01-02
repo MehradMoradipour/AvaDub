@@ -36,23 +36,31 @@ async function main() {
     'manifest.json',
     'LICENSE',
     'THIRD_PARTY_LICENSES.md',
+    'quick.html',
     'popup.html',
     'offscreen.html',
     'ai-worker.js',
+    'speaker-worker.js',
     'service-worker.js',
     'content.js',
     'yt-bridge.js',
     'audio-processor.js',
     'icons/icon-16.png',
+    'icons/icon-32.png',
     'icons/icon-48.png',
     'icons/icon-128.png',
-    'wasm/transformers/ort-wasm-simd-threaded.jsep.mjs',
-    'wasm/transformers/ort-wasm-simd-threaded.jsep.wasm',
+    'icons/logo.svg',
+    'wasm/transformers/ort-wasm-simd-threaded.asyncify.mjs',
+    'wasm/transformers/ort-wasm-simd-threaded.asyncify.wasm',
     'wasm/ort/ort-wasm-simd-threaded.mjs',
     'wasm/ort/ort-wasm-simd-threaded.wasm',
     'wasm/piper_phonemize.js',
     'wasm/piper_phonemize.wasm',
     'wasm/piper_phonemize.data',
+    'wasm/translator.wasm',
+    'models/en-fa/model.enfa.intgemm.alphas.bin.gz',
+    'models/en-fa/vocab.enfa.spm.gz',
+    'models/en-fa/lex.50.50.enfa.s2t.bin.gz',
   ];
 
   for (const file of requiredFiles) {
@@ -66,7 +74,7 @@ async function main() {
   }
 
   // Ensure no hardcoded external CDN script URLs snuck into extension HTML pages
-  for (const htmlFile of ['popup.html', 'offscreen.html']) {
+  for (const htmlFile of ['quick.html', 'popup.html', 'offscreen.html']) {
     const html = await fs.readFile(path.join(distDir, htmlFile), 'utf8');
     if (/https?:\/\/(cdn\.|cdnjs\.|unpkg\.)/i.test(html)) {
       throw new Error(`${htmlFile} references external CDN URLs (blocked by MV3 CSP)`);

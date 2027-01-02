@@ -1,0 +1,560 @@
+/* Look and controls shared by the toolbar popup and the settings page */
+
+:root {
+  color-scheme: light dark;
+  --page: #f2f2f7;
+  --sidebar: #e9e9ef;
+  --group: #ffffff;
+  --fill: rgb(120 120 128 / 0.14);
+  --fill-strong: rgb(120 120 128 / 0.24);
+  --track: rgb(120 120 128 / 0.24);
+  --segment: #ffffff;
+  --separator: rgb(60 60 67 / 0.16);
+  --label: #1c1c1e;
+  --label-2: #6c6c70;
+  --accent: #0088ff;
+  --accent-fill: #1e6ef4;
+  --link: #1e6ef4;
+  --red: #d70015;
+  --red-fill: #e9152d;
+  --red-soft: rgb(255 56 60 / 0.12);
+  --green: #34c759;
+  --orange: #ff8d28;
+  --knob-shadow: 0 1px 3px rgb(0 0 0 / 0.24), 0 0 1px rgb(0 0 0 / 0.2);
+  --chevrons: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='14' fill='none' stroke='%238e8e93' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.2 5 4 2l2.8 3M1.2 9 4 12l2.8-3'/%3E%3C/svg%3E");
+  /* 1 for left to right and -1 for right to left */
+  --dir: 1;
+  --ui-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Tahoma, sans-serif;
+  font-size: 14px;
+}
+
+:root[dir='rtl'] {
+  --dir: -1;
+}
+
+:root.ui-size-compact {
+  font-size: 13px;
+}
+
+:root.ui-size-large {
+  font-size: 16px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #1c1c1e;
+    --sidebar: #252528;
+    --group: #2c2c2e;
+    --fill: rgb(120 120 128 / 0.26);
+    --fill-strong: rgb(120 120 128 / 0.4);
+    --track: rgb(120 120 128 / 0.4);
+    --segment: #636366;
+    --separator: rgb(84 84 88 / 0.6);
+    --label: #f5f5f7;
+    --label-2: #aeaeb2;
+    --accent: #0091ff;
+    --link: #5cb8ff;
+    --red: #ff6165;
+    --red-soft: rgb(255 66 69 / 0.18);
+    --green: #30d158;
+    --orange: #ff9230;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --separator: currentColor;
+    --label-2: var(--label);
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  background: var(--page);
+  color: var(--label);
+  font: 1rem / 1.4 var(--ui-font);
+  overflow-wrap: break-word;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button,
+select,
+summary,
+label:has(input) {
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 1px;
+}
+
+small {
+  color: var(--label-2);
+  font-size: 0.86rem;
+}
+
+a {
+  color: var(--link);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+/* A rounded box with rows, divided by thin lines */
+.group {
+  border-radius: 12px;
+  background: var(--group);
+}
+
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
+  min-height: 3.1rem;
+  padding: 7px 14px;
+}
+
+.row:not(:first-child)::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 14px;
+  border-top: 1px solid var(--separator);
+}
+
+/* The label of a row, with an optional second line */
+.text {
+  display: flex;
+  flex: 1 1 8rem;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.value {
+  color: var(--label-2);
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.button {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  min-height: 2rem;
+  padding: 3px 13px;
+  border: none;
+  border-radius: 8px;
+  background: var(--fill);
+  color: var(--label);
+  text-align: center;
+}
+
+.button:hover {
+  background: var(--fill-strong);
+  text-decoration: none;
+}
+
+.button:active {
+  opacity: 0.65;
+}
+
+.button:disabled {
+  opacity: 0.45;
+}
+
+.button.primary {
+  background: var(--accent-fill);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.button.primary:hover {
+  background: color-mix(in srgb, var(--accent-fill) 90%, #000000);
+}
+
+.button.destructive {
+  color: var(--red);
+}
+
+/* Pop-up menu that shows its value at the end of the row */
+select {
+  flex: 0 1 auto;
+  field-sizing: content;
+  min-width: 0;
+  min-height: 2rem;
+  padding-block: 3px;
+  padding-inline: 10px 24px;
+  border: none;
+  border-radius: 8px;
+  appearance: none;
+  background: var(--chevrons) no-repeat right 9px center;
+  text-overflow: ellipsis;
+}
+
+[dir='rtl'] select {
+  background-position: left 9px center;
+}
+
+select:hover {
+  background-color: var(--fill);
+}
+
+select:disabled {
+  background-image: none;
+  color: var(--label-2);
+  opacity: 1;
+}
+
+option {
+  background: var(--group);
+  color: var(--label);
+}
+
+input[role='switch'] {
+  position: relative;
+  flex: none;
+  width: 42px;
+  height: 25px;
+  border-radius: 13px;
+  appearance: none;
+  background: var(--track);
+  transition: background-color 0.2s;
+}
+
+input[role='switch']::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: 2px;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: var(--knob-shadow);
+  transition: translate 0.2s;
+}
+
+input[role='switch']:checked {
+  background: var(--accent);
+}
+
+input[role='switch']:checked::before {
+  translate: calc(17px * var(--dir));
+}
+
+input[type='range'] {
+  flex: 1 1 100%;
+  width: 100%;
+  height: 22px;
+  border-radius: 11px;
+  appearance: none;
+  background: linear-gradient(to right, var(--accent) var(--filled), var(--track) var(--filled))
+    center / 100% 5px no-repeat;
+}
+
+[dir='rtl'] input[type='range'] {
+  background-image: linear-gradient(
+    to left,
+    var(--accent) var(--filled),
+    var(--track) var(--filled)
+  );
+}
+
+input[type='range']::-webkit-slider-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  appearance: none;
+  background: #ffffff;
+  box-shadow: var(--knob-shadow);
+}
+
+.row.slider {
+  flex-wrap: wrap;
+  padding-block: 10px;
+}
+
+/* A few choices next to each other, of which one is on */
+.segmented {
+  display: flex;
+  flex: none;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--fill);
+}
+
+.segmented label {
+  position: relative;
+  flex: 1 1 0;
+  min-width: max-content;
+}
+
+.segmented input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+
+.segmented span {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  min-height: 1.85rem;
+  padding: 2px 13px;
+  border-radius: 7px;
+  text-align: center;
+  transition: background-color 0.15s;
+}
+
+.segmented input:checked + span {
+  background: var(--segment);
+  box-shadow: var(--knob-shadow);
+  font-weight: 600;
+}
+
+.segmented input:focus-visible + span {
+  outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+progress {
+  width: 100%;
+  height: 6px;
+  border: none;
+  border-radius: 3px;
+  appearance: none;
+  overflow: hidden;
+}
+
+progress::-webkit-progress-bar {
+  background: var(--track);
+}
+
+progress::-webkit-progress-value {
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+.alert {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--red-soft);
+  overflow-wrap: anywhere;
+}
+
+.hint {
+  display: block;
+  margin-top: 7px;
+  padding-inline: 14px;
+  color: var(--label-2);
+  font-size: 0.86rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* Buttons outside a box need more contrast with the page */
+.actions .button:not(.primary, :hover) {
+  background: var(--group);
+}
+
+.row.line {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1px;
+}
+
+.row.value {
+  justify-content: flex-start;
+}
+
+.text.value {
+  text-align: start;
+}
+
+summary {
+  width: fit-content;
+  color: var(--link);
+  font-size: 0.93rem;
+}
+
+/* A message at the top of the page with something to do */
+.banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 13%, var(--group));
+}
+
+.banner .text {
+  flex-basis: 0;
+}
+
+.close {
+  flex: none;
+  width: 1.8rem;
+  height: 1.8rem;
+  margin-inline-end: -8px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: var(--label-2);
+  font-size: 1.2rem;
+  line-height: 1;
+}
+
+.close:hover {
+  background: var(--fill);
+}
+
+/* A short answer to a click, which goes away by itself */
+#note {
+  position: fixed;
+  z-index: 2;
+  inset-block-end: 18px;
+  inset-inline: 0;
+  width: fit-content;
+  max-width: 90%;
+  margin-inline: auto;
+  padding: 8px 18px;
+  border-radius: 1.4rem;
+  background: var(--label);
+  color: var(--page);
+  text-align: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+
+#note.shown {
+  opacity: 1;
+}
+
+/* Bars that grow with the sound of the video */
+#sound-level {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+}
+
+#sound-level i {
+  --weight: 0.45;
+  width: 3.5px;
+  height: calc(5px + 19px * var(--level, 0) * var(--weight));
+  border-radius: 2px;
+  background: var(--accent);
+  transition: height 0.12s;
+}
+
+#sound-level i:nth-child(even) {
+  --weight: 0.75;
+}
+
+#sound-level i:nth-child(4) {
+  --weight: 1;
+}
+
+/* The way of a line from the video to the voice */
+#steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin-block-end: 0;
+  padding: 10px 6px;
+  list-style: none;
+}
+
+#steps li {
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  text-align: center;
+}
+
+#steps li::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  margin-bottom: 3px;
+  border-radius: 50%;
+  background: var(--track);
+}
+
+#steps [data-state='done']::before {
+  background: var(--green);
+}
+
+#steps [data-state='active']::before {
+  background: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+#steps [data-state='active'] span {
+  color: var(--link);
+  font-weight: 600;
+}
+
+#steps [data-state='off'] {
+  opacity: 0.55;
+}
+
+/* Work without a known end: a piece of the bar moves */
+progress:not([value]) {
+  background: linear-gradient(90deg, transparent 30%, var(--accent) 30% 70%, transparent 70%) 0 0 /
+    200% 100% var(--track);
+  animation: slide 1.6s linear infinite;
+}
+
+progress:not([value])::-webkit-progress-bar {
+  background: none;
+}
+
+@keyframes slide {
+  from {
+    background-position: 100% 0;
+  }
+
+  to {
+    background-position: -100% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before {
+    transition: none !important;
+    animation: none !important;
+  }
+}

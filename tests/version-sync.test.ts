@@ -20,9 +20,9 @@ describe('Single-source-of-truth versioning', () => {
   });
 
   it('has zero hardcoded stale version numbers in popup or cloud adapters', () => {
-    const popupTs = fs.readFileSync(path.join(root, 'src/popup/popup.ts'), 'utf8');
-    const popupHtml = fs.readFileSync(path.join(root, 'src/popup/popup.html'), 'utf8');
-    const cloudTs = fs.readFileSync(path.join(root, 'src/engines/cloud-providers.ts'), 'utf8');
+    const popupTs = fs.readFileSync(path.join(root, 'src/pages/settings/settings.ts'), 'utf8');
+    const popupHtml = fs.readFileSync(path.join(root, 'src/pages/settings/settings.html'), 'utf8');
+    const cloudTs = fs.readFileSync(path.join(root, 'src/engines/online/cloud-providers.ts'), 'utf8');
 
     expect(popupTs).not.toContain("'0.1.0'");
     expect(popupTs).not.toContain("'0.2.0'");

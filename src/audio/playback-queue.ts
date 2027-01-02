@@ -1,9 +1,12 @@
+import { getWavDurationMs } from './wav';
+
 export interface QueuedAudioItem {
   id: string;
   wavBuffer?: ArrayBuffer;
   blob?: Blob;
   audioBuffer?: AudioBuffer;
-  rate: number;
+  /** Fixed for previews and live speech. Captions follow changes in video speed. */
+  rate: number | { renderedAt: number };
   volume: number;
 }
 
@@ -20,11 +23,16 @@ export class DubPlaybackQueue {
   private queue: QueuedAudioItem[] = [];
   private isPlaying = false;
   private activeSource: AudioBufferSourceNode | null = null;
+  private activeRate: QueuedAudioItem['rate'] = 1;
+  private captionRate = 1;
   private audioCtx: AudioContext | null = null;
   private gainNode: GainNode | null = null;
   private maxQueueSize: number;
   private onSpeakingChange?: (isSpeaking: boolean) => void;
-  private stopped = false;
+  /** Time of the audio context at which the current clip ends. */
+  private endsAt = 0;
+  /** Increases on every clear(), so a clip that is still ending can't touch the next run. */
+  private runId = 0;
 
   constructor(options: PlaybackQueueOptions = {}) {
     this.maxQueueSize = options.maxQueueSize ?? 3;
@@ -47,8 +55,23 @@ export class DubPlaybackQueue {
     }
   }
 
+  private playbackRate(rate: QueuedAudioItem['rate']): number {
+    const speed = typeof rate === 'number' ? rate : this.captionRate / rate.renderedAt;
+    return Math.max(0.75, Math.min(1.6, speed));
+  }
+
+  setCaptionRate(rate: number): void {
+    if (this.captionRate === rate) return;
+    this.captionRate = rate;
+    const source = this.activeSource;
+    if (!source || !this.audioCtx || typeof this.activeRate === 'number') return;
+    const now = this.audioCtx.currentTime;
+    const remaining = Math.max(0, this.endsAt - now) * source.playbackRate.value;
+    source.playbackRate.value = this.playbackRate(this.activeRate);
+    this.endsAt = now + remaining / source.playbackRate.value;
+  }
+
   enqueue(item: QueuedAudioItem): void {
-    this.stopped = false;
     while (this.queue.length >= this.maxQueueSize) {
       this.queue.shift();
     }
@@ -59,7 +82,7 @@ export class DubPlaybackQueue {
   }
 
   clear(): void {
-    this.stopped = true;
+    this.runId += 1;
     this.queue = [];
     if (this.activeSource) {
       try {
@@ -75,29 +98,46 @@ export class DubPlaybackQueue {
     }
   }
 
+  /** How long the current clip and the waiting ones will still take. */
+  get remainingMs(): number {
+    const current = this.activeSource && this.audioCtx ? this.endsAt - this.audioCtx.currentTime : 0;
+    return this.queue.reduce(
+      (sum, { audioBuffer, wavBuffer, rate }) => {
+        const ms = audioBuffer ? audioBuffer.duration * 1000 : wavBuffer ? getWavDurationMs(wavBuffer) : 0;
+        return sum + ms / this.playbackRate(rate);
+      },
+      Math.max(0, current) * 1000
+    );
+  }
+
   get pendingCount(): number {
     return this.queue.length;
   }
 
   private async drain(): Promise<void> {
     if (this.isPlaying) return;
+    const run = this.runId;
     this.isPlaying = true;
     this.onSpeakingChange?.(true);
 
     try {
-      while (!this.stopped && this.queue.length > 0) {
+      while (run === this.runId && this.queue.length > 0) {
         const next = this.queue.shift();
         if (!next) continue;
-        await this.playOne(next);
+        await this.playOne(next, run);
       }
     } finally {
-      this.isPlaying = false;
-      this.onSpeakingChange?.(false);
+      // After clear() the state belongs to the next run (or is already reset)
+      if (run === this.runId) {
+        this.isPlaying = false;
+        this.onSpeakingChange?.(false);
+      }
     }
   }
 
-  private async playOne(item: QueuedAudioItem): Promise<void> {
-    if (!this.audioCtx) {
+  private async playOne(item: QueuedAudioItem, run: number): Promise<void> {
+    // The capture session closes its context on stop, so a later voice test needs a new one
+    if (!this.audioCtx || this.audioCtx.state === 'closed') {
       this.attachAudioContext(new AudioContext());
     }
     const ctx = this.audioCtx!;
@@ -113,14 +153,15 @@ export class DubPlaybackQueue {
       const arrayBuf = await item.blob.arrayBuffer();
       buffer = await ctx.decodeAudioData(arrayBuf.slice(0));
     }
-    if (!buffer || this.stopped) return;
+    if (!buffer || run !== this.runId) return;
 
     this.setVolume(item.volume);
 
     await new Promise<void>((resolve) => {
       const src = ctx.createBufferSource();
       src.buffer = buffer!;
-      src.playbackRate.value = Math.max(0.75, Math.min(1.6, item.rate));
+      this.activeRate = item.rate;
+      src.playbackRate.value = this.playbackRate(item.rate);
       src.connect(this.gainNode ?? ctx.destination);
       this.activeSource = src;
       src.onended = () => {
@@ -130,6 +171,7 @@ export class DubPlaybackQueue {
         resolve();
       };
       src.start();
+      this.endsAt = ctx.currentTime + buffer!.duration / src.playbackRate.value;
     });
   }
 }

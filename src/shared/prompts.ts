@@ -1,5 +1,4 @@
-import { ENGLISH_LANG_LABELS } from './tiers';
-import type { LanguageCode, TargetLanguageCode } from './types';
+import { ENGLISH_LANG_LABELS, type LanguageCode, type TargetLanguageCode } from './languages';
 
 export interface TranslationPromptContext {
   title?: string;
@@ -10,7 +9,7 @@ export interface TranslationPromptContext {
 }
 
 /**
- * Canonical spoken dubbing prompt shared across local WebLLM (Gemma 2) and cloud APIs (Gemini / OpenAI).
+ * Canonical spoken dubbing prompt shared across local WebLLM models and cloud APIs (Gemini / OpenAI).
  * Strictly separates Iranian Persian (fa / Tehran fa-IR) from Afghan Dari (prs / Kabul fa-AF)
  * and dynamically supports any source video language.
  */

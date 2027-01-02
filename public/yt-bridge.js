@@ -8,6 +8,7 @@
   window.__avadubYtBridgeInstalled = true;
 
   const transcriptCache = new Map(); // `${videoId}:${lang}` & `${videoId}:latest`
+  let request = null;
 
   function getCurrentVideoId() {
     try {
@@ -34,25 +35,28 @@
   }
 
   function emitEntry(entry) {
+    if (!request || request.videoId !== entry.videoId || getCurrentVideoId() !== entry.videoId) return;
     window.postMessage(
       {
         source: 'avadub-yt-bridge',
         type: 'TIMEDTEXT_CAPTURED',
+        nonce: request.nonce,
         ...entry,
         title: getCurrentVideoTitle() || entry.title,
       },
-      '*'
+      window.location.origin
     );
   }
 
   function recordTimedText(rawUrl, responseText) {
-    if (!rawUrl || !responseText || responseText.length < 40) return;
+    if (!rawUrl || !responseText || responseText.length < 40 || responseText.length > 8_000_000) return;
     if (!rawUrl.includes('/api/timedtext')) return;
     try {
       const u = new URL(rawUrl, window.location.origin);
+      if (u.origin !== window.location.origin || u.pathname !== '/api/timedtext') return;
       const vid = u.searchParams.get('v') || getCurrentVideoId();
       const lang = (u.searchParams.get('lang') || 'en').toLowerCase();
-      if (!vid) return;
+      if (!vid || vid !== getCurrentVideoId()) return;
       if (!responseText.trim().startsWith('{')) return;
 
       const entry = {
@@ -63,6 +67,7 @@
       };
       transcriptCache.set(`${vid}:${lang}`, entry);
       transcriptCache.set(`${vid}:latest`, entry);
+      while (transcriptCache.size > 8) transcriptCache.delete(transcriptCache.keys().next().value);
       emitEntry(entry);
     } catch {
       // Ignore malformed URLs
@@ -174,12 +179,16 @@
 
   // Respond to transcript requests from AvaDub's isolated content script
   window.addEventListener('message', (event) => {
-    if (event.source !== window || !event.data || event.data.source !== 'avadub-content') return;
-    if (event.data.type !== 'REQUEST_TRANSCRIPT') return;
+    if (event.source !== window || event.origin !== window.location.origin ||
+        !event.data || event.data.source !== 'avadub-content') return;
+    const { type, nonce, lang } = event.data;
+    if (type !== 'REQUEST_TRANSCRIPT' || typeof nonce !== 'string' || !/^[a-f0-9-]{36}$/.test(nonce) ||
+        typeof lang !== 'string' || !/^(auto|[a-z]{2}|prs)$/.test(lang)) return;
 
     const vid = getCurrentVideoId();
     if (!vid) return;
-    const rawPref = event.data.lang ? String(event.data.lang).toLowerCase() : 'auto';
+    request = { videoId: vid, nonce };
+    const rawPref = lang;
     // YouTube labels both Iranian Persian and Dari tracks under 'fa'
     const prefLang = rawPref === 'prs' ? 'fa' : rawPref;
 

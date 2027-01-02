@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { YouTubeCaptionDeduplicator } from '../src/content/yt-captions';
-import { formatBytes } from '../src/engines/model-cache';
-import { preparePersianForTts } from '../src/shared/persian';
+import { formatBytes } from '../src/engines/files/model-cache';
+import { preparePersianForTts } from '../src/shared/persian/persian';
 
 describe('YouTube caption deduplicator, Persian TTS prep, and storage formatting', () => {
   it('formats byte counts cleanly for storage display', () => {
@@ -17,7 +17,7 @@ describe('YouTube caption deduplicator, Persian TTS prep, and storage formatting
     expect(out).toContain('اِی آی');
     expect(out).toContain('پَنجاه درصد');
     expect(out).toContain('کتاب‌ها');
-    expect(out).toContain('می‌خواند');
+    expect(out).toContain('می‌خونه');
   });
 
   it('emits YouTube live caption sentences once without repeating rolling words', () => {

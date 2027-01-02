@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AvaDub</title>
+    <link rel="icon" href="/icons/icon-32.png" />
+    <link rel="stylesheet" href="../common/ui.css" />
+    <link rel="stylesheet" href="./settings.css" />
+  </head>
+  <body>
+    <nav data-t-label="settings.title">
+      <a href="#general">
+        <svg viewBox="0 0 20 20" style="--tint: #8e8e93">
+          <path d="M4 6h5M13 6h3M4 14h3M11 14h5" />
+          <circle cx="11" cy="6" r="1.8" />
+          <circle cx="9" cy="14" r="1.8" />
+        </svg>
+        <span data-t="settings.panes.general"></span>
+      </a>
+      <a href="#sound">
+        <svg viewBox="0 0 20 20" style="--tint: #ff2d55">
+          <path d="M4 8v4h2.5L10 15V5L6.5 8zM12.8 7.5a3.6 3.6 0 0 1 0 5M15 5.5a6.5 6.5 0 0 1 0 9" />
+        </svg>
+        <span data-t="settings.panes.sound"></span>
+      </a>
+      <a href="#models">
+        <svg viewBox="0 0 20 20" style="--tint: #6155f5">
+          <path d="M10 3.5 16 6.8v6.4l-6 3.3-6-3.3V6.8zM4.2 7 10 10l5.8-3M10 10v6.2" />
+        </svg>
+        <span data-t="settings.panes.models"></span>
+      </a>
+      <a href="#keys">
+        <svg viewBox="0 0 20 20" style="--tint: #ff8d28">
+          <circle cx="7" cy="13" r="3" />
+          <path d="m9.2 10.8 6-6M12.5 7.5l2 2" />
+        </svg>
+        <span data-t="settings.panes.keys"></span>
+        <b id="keys-badge" class="badge" hidden>1</b>
+      </a>
+      <a href="#words">
+        <svg viewBox="0 0 20 20" style="--tint: #ac7f5e">
+          <path d="M10 5.5C8.5 4.3 6.5 4 4 4v11c2.5 0 4.5.3 6 1.5 1.5-1.2 3.5-1.5 6-1.5V4c-2.5 0-4.5.3-6 1.5zM10 5.5v11" />
+        </svg>
+        <span data-t="settings.panes.words"></span>
+      </a>
+      <a href="#activity">
+        <svg viewBox="0 0 20 20" style="--tint: #34c759">
+          <path d="M4 9v2M7 6.5v7M10 4v12M13 7v6M16 9v2" />
+        </svg>
+        <span data-t="settings.panes.activity"></span>
+      </a>
+      <a href="#help">
+        <svg viewBox="0 0 20 20" style="--tint: #0088ff">
+          <path d="M7.5 7.8a2.5 2.5 0 1 1 3.7 2.2c-.8.5-1.2.9-1.2 1.8M10 14.6v.1" />
+        </svg>
+        <span data-t="settings.panes.help"></span>
+        <b id="help-badge" class="badge" hidden>1</b>
+      </a>
+    </nav>
+
+    <main>
+      <section id="update-banner" class="banner" role="status" hidden>
+        <span id="update-text" class="text"></span>
+        <a id="update-notes" class="button" target="_blank" rel="noopener" data-t="settings.whatsNew"></a>
+        <button id="update-now" class="button primary" type="button" data-t="banners.updateNow"></button>
+        <button id="update-extensions" class="button primary" type="button" data-t="settings.openExtensions"></button>
+        <button id="update-close" class="close" type="button" data-t-label="banners.close">×</button>
+      </section>
+      <section id="setup-banner" class="banner" hidden>
+        <span class="text">
+          <strong data-t="banners.setup"></strong>
+          <small id="setup-text"></small>
+        </span>
+        <button id="setup-start" class="button primary" type="button" data-t="banners.setupStart"></button>
+        <button id="setup-close" class="close" type="button" data-t-label="banners.close">×</button>
+      </section>
+      <h1 id="pane-title"></h1>
+
+      <div id="problem" class="alert" role="alert" hidden>
+        <strong data-t="quick.problem"></strong>
+        <p id="problem-detail" dir="auto"></p>
+        <div class="actions">
+          <button class="button report" type="button" data-t="settings.report"></button>
+          <button id="problem-close" class="button" type="button" data-t="settings.close"></button>
+        </div>
+      </div>
+
+      <section id="pane-general">
+        <h2 data-t="settings.appearance"></h2>
+        <div class="group">
+          <div class="row">
+            <span class="text" data-t="settings.appLanguage"></span>
+            <div class="segmented" role="radiogroup" data-t-label="settings.appLanguage">
+              <label>
+                <input type="radio" name="ui-language" value="fa" data-setting="uiLanguage" />
+                <span lang="fa">فارسی</span>
+              </label>
+              <label>
+                <input type="radio" name="ui-language" value="en" data-setting="uiLanguage" />
+                <span lang="en">English</span>
+              </label>
+            </div>
+          </div>
+          <div class="row">
+            <span class="text">
+              <span data-t="settings.textSize"></span>
+              <small data-t="settings.textSizeHint"></small>
+            </span>
+            <div class="segmented" role="radiogroup" data-t-label="settings.textSize">
+              <label>
+                <input type="radio" name="size" value="compact" data-setting="uiFontSize" />
+                <span data-t="settings.textSizes.compact"></span>
+              </label>
+              <label>
+                <input type="radio" name="size" value="normal" data-setting="uiFontSize" />
+                <span data-t="settings.textSizes.normal"></span>
+              </label>
+              <label>
+                <input type="radio" name="size" value="large" data-setting="uiFontSize" />
+                <span data-t="settings.textSizes.large"></span>
+              </label>
+            </div>
+          </div>
+          <label class="row">
+            <span class="text">
+              <span data-t="settings.font"></span>
+              <small data-t="settings.fontHint"></small>
+            </span>
+            <select id="font" data-setting="uiFontFamily"></select>
+          </label>
+        </div>
+
+        <h2 data-t="settings.translation"></h2>
+        <div class="group">
+          <label class="row">
+            <span class="text" data-t="quick.sourceLanguage"></span>
+            <select id="source-lang" data-setting="sourceLang"></select>
+          </label>
+          <label class="row">
+            <span class="text" data-t="quick.targetLanguage"></span>
+            <select id="target-lang" data-setting="targetLang"></select>
+          </label>
+          <label class="row">
+            <span class="text" data-t="quick.output"></span>
+            <select id="output" data-setting="outputMode"></select>
+          </label>
+          <label class="row">
+            <span class="text">
+              <span data-t="settings.originalText"></span>
+              <small data-t="settings.originalTextHint"></small>
+            </span>
+            <input type="checkbox" role="switch" data-setting="showSourceSubtitle" />
+          </label>
+        </div>
+        <div class="actions">
+          <button id="swap" class="button" type="button" data-t="settings.swap"></button>
+        </div>
+
+        <h2 data-t="settings.video"></h2>
+        <div class="group">
+          <label class="row">
+            <span class="text">
+              <span data-t="settings.useCaptions"></span>
+              <small data-t="settings.useCaptionsHint"></small>
+            </span>
+            <input
+              type="checkbox"
+              role="switch"
+              data-setting="translationSourceMode"
+              data-on="srt-lookahead"
+              data-off="live-audio"
+            />
+          </label>
+          <label class="row">
+            <span class="text">
+              <span data-t="settings.pauseLoading"></span>
+              <small data-t="settings.pauseLoadingHint"></small>
+            </span>
+            <input type="checkbox" role="switch" data-setting="autoPauseVideo" />
+          </label>
+          <label class="row">
+            <span class="text">
+              <span data-t="settings.pauseBehind"></span>
+              <small data-t="settings.pauseBehindHint"></small>
+            </span>
+            <input type="checkbox" role="switch" data-setting="smartSyncPause" />
+          </label>
+        </div>
+      </section>
+
+      <section id="pane-sound">
+        <h2 data-t="settings.volume"></h2>
+        <div class="group">
+          <label class="row slider">
+            <span class="text" data-t="quick.dubVolume"></span>
+            <span class="value"></span>
+            <input type="range" min="0" max="150" step="5" data-setting="dubVolume" />
+          </label>
+          <label class="row slider">
+            <span class="text" data-t="quick.originalVolume"></span>
+            <span class="value"></span>
+            <input type="range" min="0" max="100" step="5" data-setting="originalVolume" />
+          </label>
+          <label class="row slider">
+            <span class="text" data-t="settings.speed"></span>
+            <span class="value"></span>
+            <input type="range" min="75" max="150" step="5" data-setting="dubRate" />
+          </label>
+        </div>
+
+        <h2 data-t="settings.voice"></h2>
+        <div class="group">
+          <div class="row">
+            <span class="text">
+              <span id="voice-name"></span>
+              <small id="voice-provider"></small>
+            </span>
+            <button id="play-sample" class="button" type="button"></button>
+          </div>
+          <label class="row">
+            <span class="text">
+              <span data-t="settings.matchSpeaker"></span>
+              <small data-t="settings.matchSpeakerHint"></small>
+            </span>
+            <input type="checkbox" role="switch" data-setting="autoGenderVoice" />
+          </label>
+          <label class="row speaker-voice">
+            <span class="text" data-t="settings.femaleVoice"></span>
+            <select id="female-voice" data-setting="femaleVoiceId"></select>
+          </label>
+          <label class="row speaker-voice">
+            <span class="text" data-t="settings.maleVoice"></span>
+            <select id="male-voice" data-setting="maleVoiceId"></select>
+          </label>
+        </div>
+      </section>
+
+      <section id="pane-models">
+        <h2 data-t="settings.onThisComputer"></h2>
+        <div id="local-presets" class="group" role="radiogroup" data-t-label="settings.onThisComputer"></div>
+        <div id="auto-card" class="group">
+          <div class="row slider">
+            <span class="text" role="status">
+              <span id="auto-title"></span>
+              <small id="auto-detail"></small>
+            </span>
+            <button id="auto-start" class="button" type="button"></button>
+            <button id="auto-cancel" class="button" type="button" data-t="settings.cancel"></button>
+            <progress id="auto-progress" max="100"></progress>
+          </div>
+          <div id="auto-result"></div>
+        </div>
+        <p class="hint" data-t="settings.onThisComputerHint"></p>
+
+        <h2 data-t="settings.levels"></h2>
+        <div id="level-presets" class="group" role="radiogroup" data-t-label="settings.levels"></div>
+        <p class="hint" data-t="settings.levelsHint"></p>
+
+        <h2 data-t="settings.withKey"></h2>
+        <div id="online-presets" class="group" role="radiogroup" data-t-label="settings.withKey"></div>
+        <div class="group single">
+          <div class="row">
+            <span class="text">
+              <span data-t="settings.allLocal"></span>
+              <small data-t="settings.allLocalHint"></small>
+            </span>
+            <button id="all-local" class="button" type="button"></button>
+          </div>
+        </div>
+        <p class="hint" data-t="settings.withKeyHint"></p>
+
+        <div id="download-section">
+          <h2 data-t="settings.download"></h2>
+          <div class="group">
+            <div class="row slider">
+              <span id="download-text" class="text" role="status"></span>
+              <button id="download-start" class="button primary" type="button"></button>
+              <button id="download-cancel" class="button" type="button" data-t="settings.cancel"></button>
+              <progress id="download-progress" max="100" value="0"></progress>
+            </div>
+          </div>
+          <p id="download-hint" class="hint" data-t="settings.downloadHint"></p>
+        </div>
+
+        <h2 data-t="settings.stages.asr"></h2>
+        <div class="group" data-stage="asr"></div>
+        <h2 data-t="settings.stages.mt"></h2>
+        <div class="group" data-stage="mt"></div>
+        <h2 data-t="settings.stages.tts"></h2>
+        <div class="group" data-stage="tts"></div>
+
+        <div class="group single">
+          <label class="row">
+            <span class="text">
+              <span data-t="settings.experimentalShow"></span>
+              <small data-t="settings.experimentalHint"></small>
+            </span>
+            <input id="experimental" type="checkbox" role="switch" />
+          </label>
+        </div>
+
+        <h2 id="own-title"></h2>
+        <div class="group">
+          <form id="own-form" class="row">
+            <input
+              id="own-link"
+              type="text"
+              dir="ltr"
+              placeholder="https://huggingface.co/…"
+              data-t-label="settings.ownLink"
+            />
+            <button id="own-check" class="button" type="submit" data-t="settings.ownCheck"></button>
+          </form>
+          <div id="own-answer" class="row" role="status" hidden></div>
+        </div>
+        <div id="own-models" class="group single" hidden></div>
+        <details>
+          <summary data-t="settings.ownGuide"></summary>
+          <div id="own-guide"></div>
+        </details>
+
+        <h2 data-t="settings.storage"></h2>
+        <div id="installed" class="group"></div>
+        <p class="hint" data-t="settings.storageHint"></p>
+        <div class="actions">
+          <button
+            id="delete-all"
+            class="button destructive"
+            type="button"
+            data-t="settings.deleteAll"
+          ></button>
+        </div>
+      </section>
+
+      <section id="pane-keys">
+        <p class="hint" data-t="settings.keysHint"></p>
+        <h2>Google Gemini</h2>
+        <div class="group">
+          <label class="row">
+            <span class="text">
+              <span data-t="settings.key"></span>
+              <small data-key-status="gemini"></small>
+            </span>
+            <input type="password" data-setting="geminiApiKey" />
+          </label>
+        </div>
+        <a class="hint" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" data-t="settings.getKey"></a>
+
+        <h2>Azure Speech</h2>
+        <div class="group">
+          <label class="row">
+            <span class="text">
+              <span data-t="settings.key"></span>
+              <small data-key-status="azure"></small>
+            </span>
+            <input type="password" data-setting="azureSpeechKey" />
+          </label>
+          <label class="row">
+            <span class="text" data-t="settings.region"></span>
+            <select id="azure-region" data-setting="azureSpeechRegion"></select>
+          </label>
+        </div>
+        <a class="hint" href="https://portal.azure.com/#create/Microsoft.CognitiveServicesSpeechServices" target="_blank" rel="noopener" data-t="settings.getKey"></a>
+
+        <h2>OpenAI</h2>
+        <div class="group">
+          <label class="row">
+            <span class="text">
+              <span data-t="settings.key"></span>
+              <small data-key-status="openai"></small>
+            </span>
+            <input type="password" data-setting="openaiApiKey" />
+          </label>
+        </div>
+        <a class="hint" href="https://platform.openai.com/api-keys" target="_blank" rel="noopener" data-t="settings.getKey"></a>
+
+        <h2>ElevenLabs</h2>
+        <div class="group">
+          <label class="row">
+            <span class="text">
+              <span data-t="settings.key"></span>
+              <small data-key-status="elevenlabs"></small>
+            </span>
+            <input type="password" data-setting="elevenlabsApiKey" />
+          </label>
+        </div>
+        <a class="hint" href="https://elevenlabs.io/app/api/api-keys" target="_blank" rel="noopener" data-t="settings.getKey"></a>
+
+        <h2 data-t="settings.usage"></h2>
+        <div class="group">
+          <div class="row">
+            <span class="text" data-t="settings.usageSession"></span>
+            <span id="usage-session" class="value"></span>
+          </div>
+          <div class="row">
+            <span class="text" data-t="settings.usageMinute"></span>
+            <span id="usage-minute" class="value"></span>
+          </div>
+        </div>
+        <p id="usage-limit" class="hint warning" role="status"></p>
+      </section>
+
+      <section id="pane-words">
+        <h2 data-t="settings.wordsTitle"></h2>
+        <!-- Not named like its pane, or the address #words would put the cursor into it -->
+        <textarea
+          id="word-list"
+          class="group"
+          rows="12"
+          spellcheck="false"
+          dir="auto"
+          data-setting="customGlossaryText"
+          data-t-label="settings.wordsTitle"
+        ></textarea>
+        <p class="hint" data-t="settings.wordsHint"></p>
+        <p id="words-count" class="hint"></p>
+      </section>
+
+      <section id="pane-activity">
+        <h2 data-t="settings.now"></h2>
+        <div class="group">
+          <div class="row">
+            <span id="sound-level" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+            <span id="activity-text" class="text" role="status"></span>
+            <button id="play-example" class="button" type="button"></button>
+            <button id="stop" class="button destructive" type="button" data-t="quick.stop"></button>
+          </div>
+          <ol id="steps"></ol>
+          <div id="last-line"></div>
+        </div>
+
+        <h2 data-t="settings.computer"></h2>
+        <div id="facts" class="group"></div>
+        <p id="memory-low" class="hint" data-t="live.memoryLow" hidden></p>
+        <div id="speaker-row" class="group single">
+          <div class="row">
+            <span class="text" data-t="settings.speaker"></span>
+            <span id="speaker" class="value"></span>
+          </div>
+        </div>
+
+        <h2 data-t="live.recent"></h2>
+        <div id="recent" class="group"></div>
+        <div class="actions">
+          <button id="export-srt" class="button" type="button" data-t="live.exportSrt"></button>
+          <button id="export-vtt" class="button" type="button" data-t="live.exportVtt"></button>
+        </div>
+
+        <h2 data-t="settings.developer"></h2>
+        <div class="group">
+          <label class="row">
+            <span class="text">
+              <span data-t="settings.developerLog"></span>
+              <small data-t="settings.developerLogHint"></small>
+            </span>
+            <input id="developer-mode" type="checkbox" role="switch" />
+          </label>
+        </div>
+        <div id="comparison">
+          <h2 data-t="settings.compare"></h2>
+          <div id="compare-models" class="group"></div>
+          <div class="group single">
+            <div class="row slider">
+              <span id="compare-text" class="text" role="status"></span>
+              <button id="compare-start" class="button" type="button" data-t="settings.compareStart"></button>
+              <button id="compare-cancel" class="button" type="button" data-t="settings.cancel"></button>
+              <progress id="compare-progress" max="100" value="0"></progress>
+            </div>
+          </div>
+          <p class="hint" data-t="settings.compareHint"></p>
+        </div>
+      </section>
+
+      <section id="pane-help">
+        <div class="about">
+          <img src="/icons/logo.svg" alt="" width="88" height="88" />
+          <strong data-t="appName"></strong>
+          <span id="version" class="value"></span>
+          <div class="actions">
+            <button id="check-updates" class="button" type="button"></button>
+            <a id="whats-new" class="button" target="_blank" rel="noopener" data-t="settings.whatsNew"></a>
+          </div>
+          <small dir="ltr">
+            Voices powered by
+            <a href="https://huggingface.co/mehdi-hf/tiny-ava" target="_blank" rel="noopener">tiny-ava</a>
+            (Mehdi Allahyari / OncillaAI)
+          </small>
+        </div>
+        <div class="group">
+          <label class="row">
+            <span class="text">
+              <span data-t="settings.startupAlerts"></span>
+              <small data-t="settings.startupAlertsHint"></small>
+            </span>
+            <input id="notify-updates" type="checkbox" role="switch" disabled />
+          </label>
+          <div class="row">
+            <small class="text" data-t="settings.updateSteps"></small>
+            <button id="open-extensions" class="button" type="button" data-t="settings.openExtensions"></button>
+          </div>
+        </div>
+
+        <h2 data-t="settings.problems"></h2>
+        <div class="group">
+          <div class="row">
+            <small class="text" data-t="settings.reportHint"></small>
+            <button class="button report" type="button" data-t="settings.report"></button>
+          </div>
+          <div class="row">
+            <small class="text" data-t="settings.sessionsHint"></small>
+            <button id="save-sessions" class="button" type="button" data-t="settings.saveSessions"></button>
+          </div>
+        </div>
+
+        <h2 data-t="settings.log"></h2>
+        <div id="log" class="group" dir="ltr" tabindex="0" data-t-label="settings.log"></div>
+        <div class="actions">
+          <button id="copy-log" class="button" type="button" data-t="settings.copyLog"></button>
+          <button id="clear-log" class="button destructive" type="button" data-t="settings.clearLog"></button>
+        </div>
+        <p class="hint" data-t="settings.privacy"></p>
+      </section>
+    </main>
+
+    <p id="note" role="status"></p>
+
+    <!-- One for each step: speech recognition, translation and voice -->
+    <template id="stage-template">
+      <label class="row">
+        <span class="text" data-t="settings.provider"></span>
+        <select class="provider"></select>
+      </label>
+      <label class="row">
+        <span class="text model-label"></span>
+        <select class="model"></select>
+      </label>
+      <label class="row gemini-voice" hidden>
+        <span class="text" data-t="settings.voiceModel"></span>
+        <select data-setting="geminiTtsModelId"></select>
+      </label>
+      <label class="row custom-voice" hidden>
+        <span class="text">
+          <span data-t="settings.customVoice"></span>
+          <small data-t="settings.customVoiceHint"></small>
+        </span>
+        <input type="text" data-setting="elevenlabsCustomVoiceId" />
+      </label>
+      <div class="row slider">
+        <span class="text" data-t="settings.status"></span>
+        <span class="value status"></span>
+        <a class="button add-key" href="#keys" data-t="settings.addKey" hidden></a>
+        <button class="button destructive delete" type="button" data-t="settings.delete" hidden></button>
+        <progress max="100" value="0" hidden></progress>
+      </div>
+    </template>
+
+    <dialog id="confirm" role="alertdialog" aria-labelledby="confirm-title">
+      <form method="dialog">
+        <strong id="confirm-title"></strong>
+        <p id="confirm-hint"></p>
+        <div>
+          <button class="button" value="cancel" autofocus data-t="settings.cancel"></button>
+          <button class="button destructive" value="delete" data-t="settings.deleteConfirm"></button>
+        </div>
+      </form>
+    </dialog>
+
+    <script type="module" src="./settings.ts"></script>
+  </body>
+</html>
