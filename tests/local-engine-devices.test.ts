@@ -27,6 +27,59 @@ afterEach(() => {
 });
 
 describe('Local engine selection with simulated devices', () => {
+  it('shares overlapping initialization and releases a replaced ASR pipeline once', async () => {
+    const asr = new LocalWhisperASR();
+    const first = Object.assign(vi.fn(), { dispose: vi.fn() });
+    const second = Object.assign(vi.fn(), { dispose: vi.fn() });
+    mocks.pipeline.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    await Promise.all([asr.init(LISTENING_MODEL_ID, false), asr.init(LISTENING_MODEL_ID, false)]);
+    expect(mocks.pipeline).toHaveBeenCalledOnce();
+    await asr.init(LISTENING_MODEL_ID, true);
+    expect(first.dispose).toHaveBeenCalledOnce();
+    expect(first.dispose.mock.invocationCallOrder[0]).toBeLessThan(mocks.pipeline.mock.invocationCallOrder[1]);
+    expect(second.dispose).not.toHaveBeenCalled();
+    await Promise.all([asr.dispose(), asr.dispose()]);
+    expect(second.dispose).toHaveBeenCalledOnce();
+  });
+
+  it('waits for the last transcription before freeing the model', async () => {
+    const asr = new LocalWhisperASR();
+    let finish!: (value: { text: string }) => void;
+    const result = new Promise<{ text: string }>(resolve => { finish = resolve; });
+    const model = Object.assign(vi.fn(() => result), { dispose: vi.fn() });
+    mocks.pipeline.mockResolvedValueOnce(model);
+    await asr.init(LISTENING_MODEL_ID, true);
+    const line = asr.transcribe(new Float32Array(1600), 'en');
+    await vi.waitFor(() => expect(model).toHaveBeenCalledOnce());
+    const released = asr.dispose();
+    await Promise.resolve();
+    expect(model.dispose).not.toHaveBeenCalled();
+    finish({ text: 'Hello world' });
+    await expect(line).resolves.toMatchObject({ text: 'Hello world' });
+    await released;
+    expect(model.dispose).toHaveBeenCalledOnce();
+    await expect(asr.transcribe(new Float32Array(1600), 'en')).rejects.toThrow('not initialized');
+  });
+
+  it('cannot revive a disposed model when a preload finishes late', async () => {
+    const asr = new LocalWhisperASR();
+    const model = Object.assign(vi.fn(), { dispose: vi.fn() });
+    mocks.pipeline.mockResolvedValueOnce(model);
+    await Promise.all([asr.init(LISTENING_MODEL_ID, true), asr.dispose()]);
+    await expect(asr.transcribe(new Float32Array(1600), 'en')).rejects.toThrow('not initialized');
+    expect(model.dispose).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the engine reusable after a failed disposal', async () => {
+    const asr = new LocalWhisperASR();
+    const model = Object.assign(vi.fn(), { dispose: vi.fn().mockRejectedValue(new Error('device lost')) });
+    mocks.pipeline.mockResolvedValueOnce(model).mockResolvedValueOnce(vi.fn());
+    await asr.init(LISTENING_MODEL_ID, true);
+    await expect(asr.dispose()).rejects.toThrow('device lost');
+    await asr.init(LISTENING_MODEL_ID, true);
+    expect(mocks.pipeline).toHaveBeenCalledTimes(2);
+  });
+
   it('only reports ready once the pipeline has returned its selected backend', async () => {
     const asr = new LocalWhisperASR();
     const progress = vi.fn();
@@ -42,7 +95,7 @@ describe('Local engine selection with simulated devices', () => {
   it('reuses the working CPU fallback on repeated GPU requests until disposal', async () => {
     const asr = new LocalWhisperASR();
     const progress = vi.fn();
-    const recognize = vi.fn().mockResolvedValue({ text: 'Hello world' });
+    const recognize = Object.assign(vi.fn().mockResolvedValue({ text: 'Hello world' }), { dispose: vi.fn() });
     mocks.pipeline.mockRejectedValueOnce(new Error('Device unavailable')).mockResolvedValue(recognize);
     await asr.init(LISTENING_MODEL_ID, true, progress);
     await asr.init(LISTENING_MODEL_ID, true, progress);
@@ -52,6 +105,7 @@ describe('Local engine selection with simulated devices', () => {
     await asr.transcribe(new Float32Array(1600), 'en');
     expect(recognize).toHaveBeenCalledOnce();
     await asr.dispose();
+    expect(recognize.dispose).toHaveBeenCalledOnce();
     await asr.init(LISTENING_MODEL_ID, true, progress);
     expect(mocks.pipeline).toHaveBeenCalledTimes(3);
     expect(progress).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'ready', device: 'webgpu' }));
@@ -60,7 +114,7 @@ describe('Local engine selection with simulated devices', () => {
   it('allows a GPU upgrade after an ordinary CPU load', async () => {
     const asr = new LocalWhisperASR();
     const progress = vi.fn();
-    mocks.pipeline.mockResolvedValue(vi.fn());
+    mocks.pipeline.mockResolvedValue(Object.assign(vi.fn(), { dispose: vi.fn() }));
     await asr.init(LISTENING_MODEL_ID, false, progress);
     await asr.init(LISTENING_MODEL_ID, true, progress);
     expect(mocks.pipeline.mock.calls.map(call => call[2].device)).toEqual(['wasm', 'webgpu']);

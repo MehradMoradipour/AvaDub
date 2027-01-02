@@ -8,10 +8,11 @@ import {
 import { cleanAsrTranscript } from '../../shared/persian/persian';
 import type { ASREngine, ASRResult, ProgressCallback } from '../../shared/providers';
 
-type AsrPipelineFn = (
-  audio: Float32Array,
-  options?: Record<string, unknown>
-) => Promise<{ text?: string } | Array<{ text?: string }>>;
+interface AsrPipelineFn {
+  (audio: Float32Array, options?: Record<string, unknown>):
+    Promise<{ text?: string } | Array<{ text?: string }>>;
+  dispose(): Promise<void>;
+}
 
 let customWasmBaseUrl: string | null = null;
 
@@ -127,7 +128,26 @@ export class LocalWhisperASR implements ASREngine {
   private fallbackFor: string | null = null;
   private loadedModelId = '';
 
-  async init(
+  // Worker messages can overlap. A release must wait for the inference that owns
+  // the session, and a pending load must not restore a model after a release.
+  private pending = Promise.resolve();
+
+  private inOrder<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.pending.then(operation);
+    // Report failures to this caller while allowing the next operation to run.
+    this.pending = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  init(
+    chosenModelId: string,
+    hasWebGPU: boolean,
+    onProgress?: ProgressCallback
+  ): Promise<void> {
+    return this.inOrder(() => this.load(chosenModelId, hasWebGPU, onProgress));
+  }
+
+  private async load(
     chosenModelId: string,
     hasWebGPU: boolean,
     onProgress?: ProgressCallback
@@ -150,6 +170,7 @@ export class LocalWhisperASR implements ASREngine {
       return;
     }
 
+    if (this.transcriber) await this.release();
     onProgress?.({
       stage: 'asr',
       modelId,
@@ -214,7 +235,11 @@ export class LocalWhisperASR implements ASREngine {
     });
   }
 
-  async transcribe(
+  transcribe(pcm16k: Float32Array, sourceLang: LanguageCode): Promise<ASRResult> {
+    return this.inOrder(() => this.recognize(pcm16k, sourceLang));
+  }
+
+  private async recognize(
     pcm16k: Float32Array,
     sourceLang: LanguageCode
   ): Promise<ASRResult> {
@@ -251,11 +276,17 @@ export class LocalWhisperASR implements ASREngine {
     };
   }
 
-  async dispose(): Promise<void> {
+  dispose(): Promise<void> {
+    return this.inOrder(() => this.release());
+  }
+
+  private async release(): Promise<void> {
+    const transcriber = this.transcriber;
     this.transcriber = null;
     this.loadedKey = null;
     this.fallbackFor = null;
     this.loadedModelId = '';
+    await transcriber?.dispose();
   }
 }
 
